@@ -284,6 +284,44 @@ bool uart_ll_is_tx_idle(uart_dev_t* /*hw*/)
     return s.txFifo == 0 && s.txShiftLeftUs <= 0;
 }
 
+struct fake_esp_timer {
+    esp_timer_cb_t callback = nullptr;
+    void* arg = nullptr;
+    bool running = false;
+};
+
+namespace {
+fake_esp_timer g_timer;
+}  // namespace
+
+esp_err_t esp_timer_create(const esp_timer_create_args_t* args, esp_timer_handle_t* out)
+{
+    g_timer = fake_esp_timer{args->callback, args->arg, false};
+    *out = &g_timer;
+    return ESP_OK;
+}
+
+esp_err_t esp_timer_start_periodic(esp_timer_handle_t timer, uint64_t)
+{
+    timer->running = true;
+    return ESP_OK;
+}
+
+esp_err_t esp_timer_stop(esp_timer_handle_t timer)
+{
+    timer->running = false;
+    return ESP_OK;
+}
+
+bool fake_idf::fire_timer()
+{
+    if (!g_timer.running) {
+        return false;
+    }
+    g_timer.callback(g_timer.arg);
+    return true;
+}
+
 uint32_t uart_ll_get_intraw_mask(uart_dev_t* /*hw*/) { return fake_idf::state().uartIntRaw; }
 
 uint32_t uart_ll_get_intr_ena_status(uart_dev_t* /*hw*/) { return fake_idf::state().uartIntEna; }

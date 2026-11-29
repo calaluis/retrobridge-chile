@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "driver/uart.h"
+#include "esp_timer.h"
 #include "fake_idf.hpp"
 #include "hal/uart_ll.h"
 #include "rb/esp/esp_sio_uart.hpp"
@@ -310,6 +311,34 @@ void test_a_new_write_or_a_stuck_line_ends_the_probe()
     }
 }
 
+void test_a_reply_timeline_is_sampled_and_released()
+{
+    EspSioUart line{kPins, EspSioUart::kSharedTxRing};
+    timedOutReply(line);  // 256 B with the interrupt held: sample 0 in write(), then the 1 ms timer
+    auto& s = fake_idf::state();
+    TEST_ASSERT_NULL(line.completedTxTrace());  // the sampler has not seen the end yet
+    s.txIsrHeld = false;
+    for (int i = 0; i < 400 && fake_idf::fire_timer(); ++i) {
+        fake_idf::tx_advance(1000);
+    }
+    const rb::esp::TxTrace* t = line.completedTxTrace();
+    TEST_ASSERT_NOT_NULL(t);
+    TEST_ASSERT_FALSE(t->ok);
+    TEST_ASSERT_EQUAL_UINT32(256, t->bytes);
+    TEST_ASSERT_EQUAL_UINT32(154000, t->waitEndUs);
+    TEST_ASSERT_TRUE(t->count > 2);
+    TEST_ASSERT_EQUAL_UINT8(0, t->samples[0].fifo);  // held: nothing reached the FIFO
+    TEST_ASSERT_FALSE((t->samples[0].flags & rb::esp::kSampleRingEmpty) != 0);
+    const auto a = rb::esp::analyzeTxTrace(*t, EspSioUart::kTracePeriodUs);
+    TEST_ASSERT_TRUE(a.waitingDataUs >= 154000);  // idle with the reply in the ring until released
+    TEST_ASSERT_TRUE(a.endUs > 0);
+    line.releaseTxTrace(t);
+    TEST_ASSERT_NULL(line.completedTxTrace());
+    const std::array<uint8_t, 8> small{};
+    TEST_ASSERT_TRUE(line.write(Span<const uint8_t>{small}).ok());  // under kTraceMinBytes: not traced
+    TEST_ASSERT_FALSE(fake_idf::fire_timer());
+}
+
 // ---- menu-cinta T9a.7b: the disk lends DATA IN without deleting UART2 (plan decision 1, "Reanudar el disco") ----
 
 namespace {
@@ -566,6 +595,7 @@ int main()
     RUN_TEST(test_write_ends_at_the_same_line_time_with_the_tx_ring);
     RUN_TEST(test_a_tx_timeout_is_captured_and_its_late_end_measured);
     RUN_TEST(test_a_new_write_or_a_stuck_line_ends_the_probe);
+    RUN_TEST(test_a_reply_timeline_is_sampled_and_released);
     RUN_TEST(test_park_waits_for_an_empty_tx);
     RUN_TEST(test_a_parked_line_neither_writes_nor_reads_frames);
     RUN_TEST(test_reads_while_parked_are_counted_and_parked_is_published);

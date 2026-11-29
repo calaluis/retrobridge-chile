@@ -6,6 +6,7 @@
 #include "driver/uart.h"
 #include "esp_log.h"
 #include "hal/uart_ll.h"
+#include "rb/core/uart2_activity.hpp"
 #include "rb/esp/gpio_route.hpp"
 
 namespace rb::esp {
@@ -198,7 +199,11 @@ bool EspDataIn::drained() const
     return !enabled() || txEmpty();
 }
 
-bool EspDataIn::txEmpty() const noexcept { return uart_wait_tx_done(kUart, 0) == ESP_OK; }
+bool EspDataIn::txEmpty() const noexcept
+{
+    rb::core::noteUart2(rb::core::g_uart2Activity.dataInWaits);  // exp/126-uart-diag
+    return uart_wait_tx_done(kUart, 0) == ESP_OK;
+}
 
 bool EspDataIn::setBaud(uint32_t baud)
 {
@@ -208,6 +213,7 @@ bool EspDataIn::setBaud(uint32_t baud)
     if (baud == baud_) {
         return true;
     }
+    rb::core::noteUart2(rb::core::g_uart2Activity.dataInWaits);  // exp/126-uart-diag
     if (uart_wait_tx_done(kUart, 0) != ESP_OK) {
         return false;  // bytes still going out at the old rate: try again later
     }
@@ -229,6 +235,7 @@ bool EspDataIn::send(rb::core::Span<const uint8_t> bytes)
     if (shared_ && !sharedRoom(bytes.size())) {
         return false;  // busy, nothing taken: the player keeps the bytes for a later tick
     }
+    rb::core::noteUart2(rb::core::g_uart2Activity.dataInWrites);  // exp/126-uart-diag
     const int written = uart_write_bytes(kUart, bytes.data(), bytes.size());
     const bool all = written == static_cast<int>(bytes.size());
     (void)traced("uart_write_bytes", all ? ESP_OK : ESP_FAIL);

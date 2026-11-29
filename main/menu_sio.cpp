@@ -144,6 +144,52 @@ rb::esp::EspSioUart* g_line = nullptr;
 
 // exp/126-uart-diag (diagnosis of PR #128, not for merge): watches a timed-out reply off the SIO task and
 // prints it here, never in the SIO path.
+// exp/126-uart-diag step 3: every failed reply's timeline, and the first kGoodTracesShown good ones.
+void printTxTrace(const rb::esp::TxTrace& t)
+{
+    static uint32_t goodShown = 0;
+    constexpr uint32_t kGoodTracesShown = 3;
+    if (t.ok && goodShown >= kGoodTracesShown) {
+        return;
+    }
+    goodShown += t.ok ? 1 : 0;
+    const rb::esp::TxTraceAnalysis a = rb::esp::analyzeTxTrace(t, rb::esp::EspSioUart::kTracePeriodUs);
+    ESP_LOGW("rb_tx_trace",
+             "%s %u B linea %u us: write_bytes %u us, espera fin %u us; primera actividad %ld us, fin %ld us; "
+             "espera_datos %u us (max %u), hw_detenido %u us (max %u); muestras %u%s perdidas %u hueco_max %u us; "
+             "dataIn escrituras %u esperas %u; inicio_timer %u us callback_max %u us; omitidas %u",
+             t.ok ? "BIEN" : "CORTADA", static_cast<unsigned>(t.bytes), static_cast<unsigned>(t.lineUs),
+             static_cast<unsigned>(t.writeReturnUs), static_cast<unsigned>(t.waitEndUs),
+             static_cast<long>(a.firstActiveUs), static_cast<long>(a.endUs), static_cast<unsigned>(a.waitingDataUs),
+             static_cast<unsigned>(a.longestWaitingDataUs), static_cast<unsigned>(a.stoppedUs),
+             static_cast<unsigned>(a.longestStoppedUs), static_cast<unsigned>(t.count), t.full ? " (llena)" : "",
+             static_cast<unsigned>(a.missedSamples), static_cast<unsigned>(a.maxGapUs),
+             static_cast<unsigned>(a.dataInWrites), static_cast<unsigned>(a.dataInWaits),
+             static_cast<unsigned>(t.timerStartCostUs), static_cast<unsigned>(t.callbackMaxUs),
+             static_cast<unsigned>(g_line->skippedTxTraces()));
+    // The samples where something changed (FIFO by 8 or more, or a flag), 8 per line: t_us:fifo:flags.
+    char line[200];
+    int used = 0;
+    int last = -100;
+    uint8_t lastFlags = 0xff;
+    for (std::size_t i = 0; i < t.count; ++i) {
+        const rb::esp::TxSample& s = t.samples[i];
+        const bool changed = s.flags != lastFlags || s.fifo + 8 <= last || s.fifo >= last + 8 || i + 1 == t.count;
+        if (!changed) {
+            continue;
+        }
+        last = s.fifo;
+        lastFlags = s.flags;
+        used += std::snprintf(line + used, sizeof(line) - static_cast<std::size_t>(used), " %lu:%u:%u",
+                              static_cast<unsigned long>(s.atUs), static_cast<unsigned>(s.fifo),
+                              static_cast<unsigned>(s.flags));
+        if (used > 150 || i + 1 == t.count) {
+            ESP_LOGW("rb_tx_trace", "muestras%s", line);
+            used = 0;
+        }
+    }
+}
+
 void txProbeTask(void*)
 {
     using Probe = rb::esp::EspSioUart::TxTimeoutProbe;
@@ -165,6 +211,12 @@ void txProbeTask(void*)
                      static_cast<unsigned long>(p.conf0), static_cast<unsigned long>(p.idleConf),
                      static_cast<unsigned long>(p.rs485Conf), after, static_cast<unsigned>(p.afterUs),
                      static_cast<unsigned>(p.dropped));
+        }
+        if (g_line != nullptr) {
+            if (const rb::esp::TxTrace* t = g_line->completedTxTrace()) {
+                printTxTrace(*t);
+                g_line->releaseTxTrace(t);
+            }
         }
         vTaskDelay(1);
     }

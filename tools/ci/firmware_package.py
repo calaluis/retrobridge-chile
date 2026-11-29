@@ -192,8 +192,8 @@ MENU_SIO_CALLS = (
     (_SIO_UART, "uart_get_word_length", 1), (_SIO_UART, "uart_get_parity", 1), (_SIO_UART, "uart_get_stop_bits", 1),
     # exp/126-uart-diag (diagnosis of PR #128, not for merge): the TX-timeout probe only reads the ring bound,
     # the TX FIFO, the TX state machine and the interrupt bits. It writes no register.
-    (_SIO_UART, "uart_get_tx_buffer_free_size", 3), (_SIO_UART, "uart_ll_get_txfifo_len", 2),
-    (_SIO_UART, "uart_ll_is_tx_idle", 2), (_SIO_UART, "uart_ll_get_intraw_mask", 1),
+    (_SIO_UART, "uart_get_tx_buffer_free_size", 4), (_SIO_UART, "uart_ll_get_txfifo_len", 3),
+    (_SIO_UART, "uart_ll_is_tx_idle", 3), (_SIO_UART, "uart_ll_get_intraw_mask", 1),
     (_SIO_UART, "uart_ll_get_intr_ena_status", 1),
     (_MENU_MAIN, "gpio_set_direction", 1), (_MENU_MAIN, "gpio_pullup_en", 1), (_MENU_MAIN, "gpio_get_level", 1),
 )

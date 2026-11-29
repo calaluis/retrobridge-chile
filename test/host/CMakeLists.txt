@@ -396,7 +396,11 @@ target_include_directories(test_cassette_tick PRIVATE ${rb_root}/components/rb_e
 target_link_libraries(test_cassette_tick PRIVATE fake_idf rb_cassette rb_board)
 
 # EspSioUart against the fake ESP-IDF (menu-sio-fisico T4).
-rb_add_host_test(test_esp_sio_uart esp_sio/test_esp_sio_uart.cpp ${rb_root}/components/rb_esp_sio/src/esp_sio_uart.cpp)
+rb_add_host_test(test_esp_sio_uart esp_sio/test_esp_sio_uart.cpp ${rb_root}/components/rb_esp_sio/src/esp_sio_uart.cpp
+                 ${rb_root}/components/rb_esp_sio/src/tx_trace.cpp)
+# exp/126-uart-diag: the SIO reply trace analysis.
+rb_add_host_test(test_tx_trace esp_sio/test_tx_trace.cpp ${rb_root}/components/rb_esp_sio/src/tx_trace.cpp)
+target_include_directories(test_tx_trace PRIVATE ${rb_root}/components/rb_esp_sio/include)
 target_include_directories(test_esp_sio_uart PRIVATE ${rb_root}/components/rb_esp_sio/include)
 target_link_libraries(test_esp_sio_uart PRIVATE fake_idf)
 

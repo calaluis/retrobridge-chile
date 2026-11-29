@@ -1,6 +1,8 @@
 #pragma once
 
 #include <atomic>
+
+#include "rb/esp/tx_trace.hpp"
 #include <cstddef>
 #include <cstdint>
 
@@ -87,6 +89,17 @@ public:
     // kProbeGiveUpMs passed.
     bool pollTxTimeout(TxTimeoutProbe& out) noexcept;
 
+    // exp/126-uart-diag step 3: the timeline of every write() of kTraceMinBytes or more, sampled by a 1 ms
+    // esp_timer into a fixed RAM slot; nothing is printed while it goes out. completedTxTrace() (another
+    // task) returns a finished one (sampler ended and write() returned), or nullptr; releaseTxTrace() frees it.
+    static constexpr std::size_t kTraceMinBytes = 64;
+    static constexpr uint32_t kTracePeriodUs = 1000;
+    static constexpr uint32_t kTraceMaxUs = 600000;
+    const TxTrace* completedTxTrace() noexcept;
+    void releaseTxTrace(const TxTrace* trace) noexcept;
+    uint32_t skippedTxTraces() const noexcept { return traceSkipped_.load(std::memory_order_acquire); }
+    void sampleTrace() noexcept;  // the esp_timer callback
+
     explicit EspSioUart(Pins pins, int txRing = kUartTxBuffer) noexcept : pins_(pins), txRing_(txRing) {}
     EspSioUart(const EspSioUart&) = delete;
     EspSioUart& operator=(const EspSioUart&) = delete;
@@ -130,6 +143,14 @@ private:
     uint32_t probeWritesAtCapture_ = 0;
     int64_t probeTimeoutUs_ = 0;
     int32_t ringFreeEmpty_ = -1;
+    void takeSample(TxTrace& trace, uint32_t atUs) noexcept;
+    void* traceTimer_ = nullptr;                // esp_timer_handle_t
+    std::atomic<uint32_t> traceSampling_{2};    // slot the sampler fills; 2: none
+    std::atomic<uint32_t> traceBusy_[2]{};      // 1 from write() picking it until releaseTxTrace()
+    std::atomic<uint32_t> traceWriteDone_[2]{};
+    std::atomic<uint32_t> traceSamplerDone_[2]{};
+    std::atomic<uint32_t> traceSkipped_{0};     // traced-size writes with both slots still busy
+    int64_t traceEntryUs_ = 0;                  // published by the release store of traceSampling_
 };
 
 }  // namespace rb::esp

@@ -50,6 +50,36 @@ public:
     };
     const WriteFailures& writeFailures() const noexcept { return failures_; }
 
+    // exp/126-uart-diag (diagnosis of PR #128, not for merge): UART2 as it was when a write() timed out
+    // (txNotDone), and what the line did afterwards. write() only takes the snapshot: register and ring
+    // reads, no log, no wait. pollTxTimeout() runs in another task, which prints it.
+    struct TxTimeoutProbe {
+        enum class After : uint8_t { Pending, Idle, Overtaken, StillBusy };
+        uint32_t number = 0;       // which txNotDone this is
+        uint32_t bytes = 0;        // size of the write
+        uint32_t lineMs = 0;       // its line time at the disk's rate
+        uint32_t elapsedUs = 0;    // write() start -> uart_wait_tx_done() gave up
+        int txRing = 0;            // TX ring size; 0: no ring
+        // uart_get_tx_buffer_free_size() at the timeout and with the ring empty (read at begin()). It is the
+        // driver's bound for the next write, not the bytes left: it only says empty (== ringFreeEmpty) or
+        // not. -1: no ring, or the call failed.
+        int32_t ringFree = -1;
+        int32_t ringFreeEmpty = -1;
+        uint32_t fifoBytes = 0;    // bytes in the TX FIFO at the timeout (128 - uart_ll_get_txfifo_len())
+        bool txIdle = false;       // uart_ll_is_tx_idle(): FIFO empty and the TX state machine idle
+        uint32_t intRaw = 0;       // raw interrupt bits at the timeout
+        uint32_t intEna = 0;       // enabled interrupt bits at the timeout
+        After after = After::Pending;
+        // Timeout -> when the watcher saw `after`. Includes its poll period (1 tick) and its scheduling.
+        uint32_t afterUs = 0;
+        uint32_t dropped = 0;      // timeouts not captured so far (one probe at a time)
+    };
+    static constexpr uint32_t kProbeGiveUpMs = 2000;
+    // From a task other than the SIO one. True once, with `out` filled, when the pending probe is
+    // resolved: the line idle (FIFO, state machine and ring empty), another write() started, or
+    // kProbeGiveUpMs passed.
+    bool pollTxTimeout(TxTimeoutProbe& out) noexcept;
+
     explicit EspSioUart(Pins pins, int txRing = kUartTxBuffer) noexcept : pins_(pins), txRing_(txRing) {}
     EspSioUart(const EspSioUart&) = delete;
     EspSioUart& operator=(const EspSioUart&) = delete;
@@ -85,6 +115,14 @@ private:
     bool ready_ = false;
     bool parked_ = false;
     WriteFailures failures_{};
+    void captureTxTimeout(int64_t startUs, int64_t nowUs, uint32_t bytes, uint32_t lineMs) noexcept;
+    TxTimeoutProbe probe_{};                   // owned by write() while probeState_ is 0, by the poller at 1
+    std::atomic<uint32_t> probeState_{0};      // 0 free, 1 captured
+    std::atomic<uint32_t> writesStarted_{0};   // written by the SIO task only
+    std::atomic<uint32_t> probeDropped_{0};    // written by the SIO task only
+    uint32_t probeWritesAtCapture_ = 0;
+    int64_t probeTimeoutUs_ = 0;
+    int32_t ringFreeEmpty_ = -1;
 };
 
 }  // namespace rb::esp

@@ -109,6 +109,8 @@ struct State {
     int64_t txWriteBlockedUs = 0;        // the longest single uart_write_bytes() call, in model time
     int txMaxInFlight = 0;               // most data bytes ever in ring + FIFO + shift register
     unsigned uartInstalls = 0;
+    uint32_t uartIntRaw = 0;           // exp/126-uart-diag: uart_ll_get_intraw_mask()
+    uint32_t uartIntEna = 0;           // exp/126-uart-diag: uart_ll_get_intr_ena_status()
     unsigned uartDeletes = 0;
 
     // --- GPIO matrix of the DATA IN pin (menu-cinta T9a.2, Fault recovery) --------------------

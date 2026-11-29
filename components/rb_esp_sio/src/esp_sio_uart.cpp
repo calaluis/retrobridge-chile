@@ -7,6 +7,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/uart_ll.h"
+#include "soc/soc_caps.h"
 
 namespace rb::esp {
 
@@ -59,6 +61,10 @@ bool EspSioUart::begin() noexcept
         return false;
     }
     ready_ = true;
+    size_t emptyFree = 0;  // exp/126-uart-diag: the ring's bound when empty, for the probe
+    ringFreeEmpty_ = txRing_ > 0 && uart_get_tx_buffer_free_size(kUart, &emptyFree) == ESP_OK
+                         ? static_cast<int32_t>(emptyFree)
+                         : -1;
     ESP_LOGI(kTag, "SIO line: UART2 19200 TX GPIO%d RX GPIO%d, COMMAND GPIO%d", pins_.dataIn, pins_.dataOut,
              pins_.command);
     return true;
@@ -161,6 +167,7 @@ rb::core::Result<void> EspSioUart::write(rb::core::Span<const uint8_t> bytes)
         failures_.lastBytes.store(static_cast<uint32_t>(bytes.size()), std::memory_order_release);
         return rb::core::Failure{rb::core::ErrorCode::TransportError};
     }
+    writesStarted_.store(writesStarted_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
     const int64_t start = esp_timer_get_time();
     const int n = uart_write_bytes(kUart, bytes.data(), bytes.size());
     const uint32_t lineMs = (rb::sio::SioLineTransport::byteTimeUs(bytes.size()) + 999u) / 1000u;
@@ -170,6 +177,9 @@ rb::core::Result<void> EspSioUart::write(rb::core::Span<const uint8_t> bytes)
     if (tookMs > failures_.maxWriteMs.load(std::memory_order_relaxed)) {
         failures_.maxWriteMs.store(tookMs, std::memory_order_release);
     }
+    if (written && !done) {
+        captureTxTimeout(start, esp_timer_get_time(), static_cast<uint32_t>(bytes.size()), lineMs);
+    }
     if (!written || !done) {
         bump(written ? failures_.txNotDone : failures_.shortWrite);
         failures_.lastBytes.store(static_cast<uint32_t>(bytes.size()), std::memory_order_release);
@@ -177,6 +187,62 @@ rb::core::Result<void> EspSioUart::write(rb::core::Span<const uint8_t> bytes)
         return rb::core::Failure{rb::core::ErrorCode::TransportError};
     }
     return {};
+}
+
+void EspSioUart::captureTxTimeout(int64_t startUs, int64_t nowUs, uint32_t bytes, uint32_t lineMs) noexcept
+{
+    if (probeState_.load(std::memory_order_acquire) != 0) {
+        probeDropped_.store(probeDropped_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        return;
+    }
+    uart_dev_t* hw = UART_LL_GET_HW(kUart);
+    TxTimeoutProbe& p = probe_;
+    p = TxTimeoutProbe{};
+    p.intRaw = uart_ll_get_intraw_mask(hw);
+    p.intEna = uart_ll_get_intr_ena_status(hw);
+    p.fifoBytes = SOC_UART_FIFO_LEN - uart_ll_get_txfifo_len(hw);
+    p.txIdle = uart_ll_is_tx_idle(hw);
+    size_t free = 0;
+    p.ringFree =
+        txRing_ > 0 && uart_get_tx_buffer_free_size(kUart, &free) == ESP_OK ? static_cast<int32_t>(free) : -1;
+    p.ringFreeEmpty = ringFreeEmpty_;
+    p.txRing = txRing_;
+    p.number = failures_.txNotDone.load(std::memory_order_relaxed) + 1;
+    p.bytes = bytes;
+    p.lineMs = lineMs;
+    p.elapsedUs = static_cast<uint32_t>(nowUs - startUs);
+    probeWritesAtCapture_ = writesStarted_.load(std::memory_order_relaxed);
+    probeTimeoutUs_ = nowUs;
+    probeState_.store(1, std::memory_order_release);
+}
+
+bool EspSioUart::pollTxTimeout(TxTimeoutProbe& out) noexcept
+{
+    if (probeState_.load(std::memory_order_acquire) != 1) {
+        return false;
+    }
+    const int64_t now = esp_timer_get_time();
+    uart_dev_t* hw = UART_LL_GET_HW(kUart);
+    size_t free = 0;
+    const bool ringEmpty = txRing_ == 0 || (uart_get_tx_buffer_free_size(kUart, &free) == ESP_OK &&
+                                            static_cast<int32_t>(free) == ringFreeEmpty_);
+    TxTimeoutProbe::After after = TxTimeoutProbe::After::Pending;
+    if (writesStarted_.load(std::memory_order_acquire) != probeWritesAtCapture_) {
+        after = TxTimeoutProbe::After::Overtaken;  // another write() began: what follows is not this one's
+    } else if (ringEmpty && uart_ll_get_txfifo_len(hw) == SOC_UART_FIFO_LEN && uart_ll_is_tx_idle(hw)) {
+        after = TxTimeoutProbe::After::Idle;
+    } else if (now - probeTimeoutUs_ >= static_cast<int64_t>(kProbeGiveUpMs) * 1000) {
+        after = TxTimeoutProbe::After::StillBusy;
+    }
+    if (after == TxTimeoutProbe::After::Pending) {
+        return false;
+    }
+    out = probe_;
+    out.after = after;
+    out.afterUs = static_cast<uint32_t>(now - probeTimeoutUs_);
+    out.dropped = probeDropped_.load(std::memory_order_acquire);
+    probeState_.store(0, std::memory_order_release);
+    return true;
 }
 
 void EspSioUart::flushInput() { (void)flushed(); }

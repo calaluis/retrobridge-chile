@@ -226,6 +226,80 @@ void test_write_ends_at_the_same_line_time_with_the_tx_ring()
     }
 }
 
+// ---- exp/126-uart-diag: the TX-timeout probe (diagnosis of PR #128) ----
+
+namespace {
+using Probe = EspSioUart::TxTimeoutProbe;
+
+// A 256-byte reply on the shared ring with the TX interrupt held: uart_wait_tx_done() times out.
+void timedOutReply(EspSioUart& line)
+{
+    auto& s = fake_idf::state();
+    s.txModel = true;
+    TEST_ASSERT_TRUE(line.begin());
+    s.txIsrHeld = true;
+    s.uartIntRaw = 0x2;
+    s.uartIntEna = 0x1;
+    std::vector<uint8_t> bytes(256, 0x41);
+    TEST_ASSERT_FALSE(line.write(Span<const uint8_t>{bytes.data(), bytes.size()}).ok());
+    TEST_ASSERT_EQUAL_UINT32(1, line.writeFailures().txNotDone.load());
+}
+}  // namespace
+
+void test_a_tx_timeout_is_captured_and_its_late_end_measured()
+{
+    EspSioUart line{kPins, EspSioUart::kSharedTxRing};
+    timedOutReply(line);
+    auto& s = fake_idf::state();
+    Probe p;
+    TEST_ASSERT_FALSE(line.pollTxTimeout(p));  // the ring still holds the reply
+    s.txIsrHeld = false;
+    fake_idf::tx_advance(200000);
+    TEST_ASSERT_TRUE(fake_idf::tx_empty());
+    TEST_ASSERT_TRUE(line.pollTxTimeout(p));
+    TEST_ASSERT_EQUAL_UINT32(1, p.number);
+    TEST_ASSERT_EQUAL_UINT32(256, p.bytes);
+    TEST_ASSERT_EQUAL_UINT32(134, p.lineMs);
+    TEST_ASSERT_EQUAL_UINT32(154000, p.elapsedUs);  // lineMs + kTxDoneMarginMs, as the fake waits
+    TEST_ASSERT_EQUAL_INT(EspSioUart::kSharedTxRing, p.txRing);
+    TEST_ASSERT_TRUE(p.ringFree < p.ringFreeEmpty);  // not empty at the timeout
+    TEST_ASSERT_EQUAL_INT32(2020, p.ringFreeEmpty);
+    TEST_ASSERT_EQUAL_UINT32(0, p.fifoBytes);  // held interrupt: nothing reached the FIFO
+    TEST_ASSERT_TRUE(p.txIdle);
+    TEST_ASSERT_EQUAL_HEX32(0x2, p.intRaw);
+    TEST_ASSERT_EQUAL_HEX32(0x1, p.intEna);
+    TEST_ASSERT_TRUE(p.after == Probe::After::Idle);
+    TEST_ASSERT_EQUAL_UINT32(200000, p.afterUs);
+    TEST_ASSERT_FALSE(line.pollTxTimeout(p));  // reported once
+}
+
+void test_a_new_write_or_a_stuck_line_ends_the_probe()
+{
+    {
+        EspSioUart line{kPins, EspSioUart::kSharedTxRing};
+        timedOutReply(line);
+        const std::array<uint8_t, 1> ack{0x41};
+        (void)line.write(Span<const uint8_t>{ack});  // times out too: dropped, the first is still pending
+        Probe p;
+        TEST_ASSERT_TRUE(line.pollTxTimeout(p));
+        TEST_ASSERT_TRUE(p.after == Probe::After::Overtaken);
+        TEST_ASSERT_EQUAL_UINT32(1, p.dropped);
+    }
+    fake_idf::reset();
+    fake_idf::state().commandPin = 39;
+    {
+        EspSioUart line{kPins, EspSioUart::kSharedTxRing};
+        timedOutReply(line);
+        Probe p;
+        fake_idf::state().nowUs += static_cast<int64_t>(EspSioUart::kProbeGiveUpMs) * 1000 - 1;
+        TEST_ASSERT_FALSE(line.pollTxTimeout(p));
+        fake_idf::state().nowUs += 1;
+        TEST_ASSERT_TRUE(line.pollTxTimeout(p));
+        TEST_ASSERT_TRUE(p.after == Probe::After::StillBusy);
+        TEST_ASSERT_EQUAL_UINT32(EspSioUart::kProbeGiveUpMs * 1000, p.afterUs);
+    }
+}
+
 // ---- menu-cinta T9a.7b: the disk lends DATA IN without deleting UART2 (plan decision 1, "Reanudar el disco") ----
 
 namespace {
@@ -480,6 +554,8 @@ int main()
     RUN_TEST(test_a_whole_frame_through_the_transport);
     RUN_TEST(test_a_late_fall_still_keeps_the_first_bytes);
     RUN_TEST(test_write_ends_at_the_same_line_time_with_the_tx_ring);
+    RUN_TEST(test_a_tx_timeout_is_captured_and_its_late_end_measured);
+    RUN_TEST(test_a_new_write_or_a_stuck_line_ends_the_probe);
     RUN_TEST(test_park_waits_for_an_empty_tx);
     RUN_TEST(test_a_parked_line_neither_writes_nor_reads_frames);
     RUN_TEST(test_reads_while_parked_are_counted_and_parked_is_published);

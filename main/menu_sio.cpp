@@ -141,6 +141,31 @@ public:
 WifiGate g_wifiGate;
 rb::host::HostImageRepository g_repository{rb::esp::SdCardStorage::kMountPoint, g_menuImage};
 rb::esp::EspSioUart* g_line = nullptr;
+
+// exp/126-uart-diag (diagnosis of PR #128, not for merge): watches a timed-out reply off the SIO task and
+// prints it here, never in the SIO path.
+void txProbeTask(void*)
+{
+    using Probe = rb::esp::EspSioUart::TxTimeoutProbe;
+    Probe p;
+    for (;;) {
+        if (g_line != nullptr && g_line->pollTxTimeout(p)) {
+            const char* after = p.after == Probe::After::Idle        ? "linea_libre"
+                                : p.after == Probe::After::Overtaken ? "otra_escritura"
+                                                                     : "sigue_ocupada";
+            ESP_LOGW("rb_tx_probe",
+                     "TX timeout n=%u: %u B, linea %u ms, espera %u us; anillo %d libre %ld vacio %ld; "
+                     "FIFO %u B, tx_inactivo %d, int_raw 0x%08lx int_ena 0x%08lx; despues %s a %u us; perdidas %u",
+                     static_cast<unsigned>(p.number), static_cast<unsigned>(p.bytes),
+                     static_cast<unsigned>(p.lineMs), static_cast<unsigned>(p.elapsedUs), p.txRing,
+                     static_cast<long>(p.ringFree), static_cast<long>(p.ringFreeEmpty),
+                     static_cast<unsigned>(p.fifoBytes), p.txIdle ? 1 : 0, static_cast<unsigned long>(p.intRaw),
+                     static_cast<unsigned long>(p.intEna), after, static_cast<unsigned>(p.afterUs),
+                     static_cast<unsigned>(p.dropped));
+        }
+        vTaskDelay(1);
+    }
+}
 rb::sio::SioLineTransport* g_transport = nullptr;
 rb::host::MenuCatalog* g_catalog = nullptr;  // ~129 KB: PSRAM; read and written only by the SIO task after start()
 rb::host::MenuStation* g_station = nullptr;
@@ -997,6 +1022,11 @@ bool start(const rb::board::BoardProfile& board)
         g_station = nullptr;
         line.end();
         return false;
+    }
+    // exp/126-uart-diag: on core 0, away from the SIO task (core 1).
+    if (xTaskCreatePinnedToCore(txProbeTask, "rb_tx_probe", 3072, nullptr, tskIDLE_PRIORITY + 3, nullptr, 0) !=
+        pdPASS) {
+        ESP_LOGE(kTag, "TX probe task not created");
     }
     ESP_LOGI(kTag, "D1: menu. Switch the 65XE on.");
     ESP_LOGI(kTag, "D1 ready at %lld ms (before the microSD and the catalog)", msOf(g_readyUs));

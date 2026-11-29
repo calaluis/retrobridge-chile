@@ -10,3 +10,7 @@ uart_dev_t* fake_uart_hw(int num);
 #define UART_LL_GET_HW(num) fake_uart_hw(num)
 // As ESP-IDF 6.1 (esp32): the free room in the TX FIFO, 128 - bytes waiting in it.
 uint32_t uart_ll_get_txfifo_len(uart_dev_t* hw);
+// exp/126-uart-diag: FIFO empty and nothing in the shift register; interrupt bits as fake_idf holds them.
+bool uart_ll_is_tx_idle(uart_dev_t* hw);
+uint32_t uart_ll_get_intraw_mask(uart_dev_t* hw);
+uint32_t uart_ll_get_intr_ena_status(uart_dev_t* hw);

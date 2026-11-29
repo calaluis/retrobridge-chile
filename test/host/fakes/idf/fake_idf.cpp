@@ -1,4 +1,5 @@
 #include "fake_idf.hpp"
+#include "hal/uart_ll.h"
 
 #include <algorithm>
 #include <chrono>
@@ -265,6 +266,27 @@ esp_err_t uart_driver_delete(uart_port_t)
     fake_idf::state().uartInstalled = false;
     return ESP_OK;
 }
+
+namespace {
+uart_dev_t g_uart2{2};
+}  // namespace
+
+uart_dev_t* fake_uart_hw(int /*num*/) { return &g_uart2; }
+
+uint32_t uart_ll_get_txfifo_len(uart_dev_t* /*hw*/)
+{
+    return static_cast<uint32_t>(fake_idf::kTxFifo - fake_idf::state().txFifo);
+}
+
+bool uart_ll_is_tx_idle(uart_dev_t* /*hw*/)
+{
+    const auto& s = fake_idf::state();
+    return s.txFifo == 0 && s.txShiftLeftUs <= 0;
+}
+
+uint32_t uart_ll_get_intraw_mask(uart_dev_t* /*hw*/) { return fake_idf::state().uartIntRaw; }
+
+uint32_t uart_ll_get_intr_ena_status(uart_dev_t* /*hw*/) { return fake_idf::state().uartIntEna; }
 
 esp_err_t uart_get_tx_buffer_free_size(uart_port_t, size_t* size)
 {

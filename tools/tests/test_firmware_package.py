@@ -966,6 +966,12 @@ bool resume() {
            uart_get_word_length(kUart, &bits) == ESP_OK && uart_get_parity(kUart, &parity) == ESP_OK &&
            uart_get_stop_bits(kUart, &stop) == ESP_OK;
 }
+// exp/126-uart-diag: the TX-timeout probe (reads only).
+void begin2() { (void)uart_get_tx_buffer_free_size(kUart, &f); }
+void capture() { r = uart_ll_get_intraw_mask(hw); e = uart_ll_get_intr_ena_status(hw); n = uart_ll_get_txfifo_len(hw);
+    i = uart_ll_is_tx_idle(hw); (void)uart_get_tx_buffer_free_size(kUart, &f); }
+bool poll() { return uart_get_tx_buffer_free_size(kUart, &f) == ESP_OK && uart_ll_get_txfifo_len(hw) == 128 &&
+    uart_ll_is_tx_idle(hw); }
 """
 MENU_MAIN_SOURCE = """constexpr gpio_num_t kButtonA = GPIO_NUM_0;  // "gpio_set_level(" in a string is ignored
 void task() { const bool down = gpio_get_level(kButtonA) == 0; }

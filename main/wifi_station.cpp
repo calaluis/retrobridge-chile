@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
+#include "diag_web.hpp"
 #include "rb/menu/wifi_config.hpp"
 
 namespace rb::menusio {
@@ -53,6 +54,10 @@ bool readWifiFile(const char* path, wifi_config_t& config)
     std::memcpy(config.sta.ssid, wifi.name(), wifi.nameLength());
     std::memcpy(config.sta.password, wifi.key(), wifi.keyLength());
     config.sta.threshold.authmode = wifi.hasKey() ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    diagweb::addSecret(wifi.name(), wifi.nameLength());  // diag-web: before any line can name them
+    if (wifi.hasKey()) {
+        diagweb::addSecret(wifi.key(), wifi.keyLength());
+    }
     ESP_LOGI(kTag, "Wi-Fi: network '%s', key of %u bytes", wifi.name(), static_cast<unsigned>(wifi.keyLength()));
     wifi.wipe();  // the key stays only in the driver's RAM copy
     return true;
@@ -144,6 +149,7 @@ void runWifiStation(const char* path) noexcept
             (xEventGroupWaitBits(g_events, kGotIp | kDisconnected, pdFALSE, pdFALSE, kConnectWait) & kGotIp) != 0) {
             setState(WifiState::Connected);
             ESP_LOGI(kTag, "Wi-Fi connected in %lld ms", msNow() - from);
+            diagweb::startServer();  // diag-web: once, on the first IP; off without its token file
             // Stay here until the link drops; then try again.
             xEventGroupWaitBits(g_events, kDisconnected, pdFALSE, pdFALSE, portMAX_DELAY);
             setState(WifiState::Connecting);  // at once: the menu must not start TNFS during the pause

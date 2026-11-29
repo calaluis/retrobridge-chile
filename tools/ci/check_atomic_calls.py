@@ -90,7 +90,18 @@ UART = {
 MENU = {
     "rb::host::MenuSioTransport::|rb::host::(anonymous namespace)::bump(": "store",
 }
-PROFILES = {"handover": REQUIRED, "progress": PROGRESS, "probe": PROBE, "tick": TICK, "uart": UART, "menu": MENU}
+# diag-web: the log ring's redactor (secrets published by the network task, read by every logging task) and the
+# capture counters (written by every logging task, read by the HTTP task). The ring itself takes a critical section
+# in main/diag_web.cpp, outside these objects.
+REDACTOR = {
+    "rb::diag::Redactor::addSecret(": "store",
+    "rb::diag::Redactor::apply(": "load",
+}
+CAPTURE = {
+    "rb::diag::LineCapture::capture(": "store",
+}
+PROFILES = {"handover": REQUIRED, "progress": PROGRESS, "probe": PROBE, "tick": TICK, "uart": UART, "menu": MENU,
+            "redactor": REDACTOR, "capture": CAPTURE}
 FUNCTION = re.compile(r"^[0-9a-f]+ <(.+)>:$")
 INSTRUCTION = re.compile(r"^\s*[0-9a-f]+:\s+[0-9a-f]+\s+([a-z0-9.]+)")
 

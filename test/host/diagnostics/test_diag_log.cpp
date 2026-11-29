@@ -1,0 +1,521 @@
+// diag-web: the RAM log ring, the redaction, the capture hook and the read-only API of the web panel.
+
+#include <atomic>
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "rb/diag/diag_api.hpp"
+#include "rb/diag/line_capture.hpp"
+#include "rb/diag/log_ring.hpp"
+#include "rb/diag/redactor.hpp"
+#include "unity.h"
+
+using rb::diag::DiagApi;
+using rb::diag::LineCapture;
+using rb::diag::LogEntry;
+using rb::diag::LogRing;
+using rb::diag::Redactor;
+using rb::diag::StatusInfo;
+
+namespace {
+
+// std::mutex, plus how long each hold lasted (the firmware's critical section must stay one slot copy).
+class TimedLock final : public rb::diag::RingLock {
+public:
+    void lock() noexcept override
+    {
+        mutex_.lock();
+        since_ = std::chrono::steady_clock::now();
+        ++holds;
+    }
+    void unlock() noexcept override
+    {
+        const auto held = std::chrono::steady_clock::now() - since_;
+        const long long us = std::chrono::duration_cast<std::chrono::microseconds>(held).count();
+        if (us > maxHoldUs) {
+            maxHoldUs = us;
+        }
+        mutex_.unlock();
+    }
+    long long maxHoldUs = 0;
+    unsigned holds = 0;
+
+private:
+    std::mutex mutex_;
+    std::chrono::steady_clock::time_point since_;
+};
+
+constexpr uint32_t kLocalPeer = (192u << 24) | (168u << 16) | (1u << 8) | 20u;
+constexpr const char* kToken = "abcdefgh12345678";
+
+uint64_t g_fakeNow = 0;
+uint64_t fakeClock() { return g_fakeNow; }
+
+void push(LogRing& ring, const char* text) { ring.push(g_fakeNow, 'I', text, std::strlen(text)); }
+
+std::string redact(const Redactor& r, const char* in, bool cut = false)
+{
+    char out[256];
+    const std::size_t n = r.apply(in, std::strlen(in), out, sizeof out, cut);
+    TEST_ASSERT_EQUAL_size_t(std::strlen(out), n);
+    return out;
+}
+
+void captureLine(LineCapture& capture, const char* format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    capture.capture(format, args);
+    va_end(args);
+}
+
+DiagApi::Request apiRequest(const char* path, const char* query = nullptr, const char* token = kToken)
+{
+    return DiagApi::Request{path, query, token, true, kLocalPeer, g_fakeNow};
+}
+
+StatusInfo someStatus() { return StatusInfo{5000000, 120000, 90000, "connected", 7, 42}; }
+
+}  // namespace
+
+void setUp(void) { g_fakeNow = 1000; }
+void tearDown(void) {}
+
+// ---- LogRing ------------------------------------------------------------------------------------------
+
+void test_ring_keeps_lines_in_order_with_seq_and_time(void)
+{
+    LogEntry slots[4];
+    TimedLock lock;
+    LogRing ring(slots, 4, lock);
+    g_fakeNow = 111;
+    TEST_ASSERT_EQUAL_UINT32(1, ring.push(g_fakeNow, 'W', "uno", 3));
+    g_fakeNow = 222;
+    TEST_ASSERT_EQUAL_UINT32(2, ring.push(g_fakeNow, 'E', "dos", 3));
+    LogEntry e{};
+    TEST_ASSERT_TRUE(ring.read(1, e) == LogRing::Read::Ok);
+    TEST_ASSERT_EQUAL_UINT32(1, e.seq);
+    TEST_ASSERT_EQUAL_UINT64(111, e.timeUs);
+    TEST_ASSERT_EQUAL_CHAR('W', e.level);
+    TEST_ASSERT_EQUAL_STRING("uno", e.text);
+    TEST_ASSERT_TRUE(ring.read(2, e) == LogRing::Read::Ok);
+    TEST_ASSERT_EQUAL_STRING("dos", e.text);
+    TEST_ASSERT_TRUE(ring.read(3, e) == LogRing::Read::End);
+    const auto s = ring.stats();
+    TEST_ASSERT_EQUAL_UINT32(4, s.capacity);
+    TEST_ASSERT_EQUAL_UINT32(3, s.nextSeq);
+    TEST_ASSERT_EQUAL_UINT32(1, s.oldestSeq);
+    TEST_ASSERT_EQUAL_UINT32(0, s.dropped);
+}
+
+void test_ring_overwrites_oldest_and_counts_dropped(void)
+{
+    LogEntry slots[3];
+    TimedLock lock;
+    LogRing ring(slots, 3, lock);
+    char text[8];
+    for (int i = 1; i <= 7; ++i) {
+        std::snprintf(text, sizeof text, "l%d", i);
+        push(ring, text);
+    }
+    const auto s = ring.stats();
+    TEST_ASSERT_EQUAL_UINT32(8, s.nextSeq);
+    TEST_ASSERT_EQUAL_UINT32(5, s.oldestSeq);
+    TEST_ASSERT_EQUAL_UINT32(4, s.dropped);
+    LogEntry e{};
+    TEST_ASSERT_TRUE(ring.read(4, e) == LogRing::Read::Gone);
+    TEST_ASSERT_TRUE(ring.read(5, e) == LogRing::Read::Ok);
+    TEST_ASSERT_EQUAL_STRING("l5", e.text);
+    TEST_ASSERT_TRUE(ring.read(7, e) == LogRing::Read::Ok);
+    TEST_ASSERT_EQUAL_STRING("l7", e.text);
+    TEST_ASSERT_TRUE(ring.read(0, e) == LogRing::Read::Gone);
+}
+
+void test_ring_truncates_long_lines_and_counts_them(void)
+{
+    LogEntry slots[2];
+    TimedLock lock;
+    LogRing ring(slots, 2, lock);
+    const std::string longText(300, 'a');
+    ring.push(1, 'I', longText.c_str(), longText.size());
+    LogEntry e{};
+    TEST_ASSERT_TRUE(ring.read(1, e) == LogRing::Read::Ok);
+    TEST_ASSERT_EQUAL_UINT8(LogEntry::kTextMax, e.length);
+    TEST_ASSERT_EQUAL_size_t(LogEntry::kTextMax, std::strlen(e.text));
+    TEST_ASSERT_EQUAL_UINT32(1, ring.stats().truncated);
+}
+
+// Four writers and one reader at once: no torn line, no seq out of place, and an exact drop count.
+void test_ring_concurrent_writers_and_reader(void)
+{
+    constexpr int kWriters = 4;
+    constexpr int kLines = 3000;
+    LogEntry slots[64];
+    TimedLock lock;
+    LogRing ring(slots, 64, lock);
+    std::atomic<bool> done{false};
+    std::atomic<int> torn{0};
+    std::atomic<int> readOk{0};
+    std::thread reader([&] {
+        uint32_t seq = 1;
+        LogEntry e{};
+        while (!done.load()) {
+            const auto r = ring.read(seq, e);
+            if (r == LogRing::Read::Ok) {
+                int w = -1, n = -1, check = -1;
+                if (e.seq != seq || std::sscanf(e.text, "w%d n%d c%d", &w, &n, &check) != 3 || check != w * 7919 + n) {
+                    torn.fetch_add(1);
+                }
+                readOk.fetch_add(1);
+                ++seq;
+            } else if (r == LogRing::Read::Gone) {
+                seq = ring.stats().oldestSeq;
+            }
+        }
+    });
+    std::vector<std::thread> writers;
+    for (int w = 0; w < kWriters; ++w) {
+        writers.emplace_back([&ring, w] {
+            char text[48];
+            for (int n = 0; n < kLines; ++n) {
+                const int len = std::snprintf(text, sizeof text, "w%d n%d c%d", w, n, w * 7919 + n);
+                ring.push(static_cast<uint64_t>(n), 'I', text, static_cast<std::size_t>(len));
+            }
+        });
+    }
+    for (auto& t : writers) {
+        t.join();
+    }
+    done.store(true);
+    reader.join();
+    const auto s = ring.stats();
+    TEST_ASSERT_EQUAL_INT(0, torn.load());
+    TEST_ASSERT_TRUE(readOk.load() > 0);
+    TEST_ASSERT_EQUAL_UINT32(kWriters * kLines + 1, s.nextSeq);
+    TEST_ASSERT_EQUAL_UINT32(kWriters * kLines - 64, s.dropped);
+}
+
+// The lock is held for one slot copy at a time, also while the API serves a full page of lines.
+void test_api_holds_the_lock_one_slot_at_a_time(void)
+{
+    LogEntry slots[64];
+    TimedLock lock;
+    LogRing ring(slots, 64, lock);
+    const std::string text(LogEntry::kTextMax, 'x');
+    for (int i = 0; i < 64; ++i) {
+        ring.push(1, 'I', text.c_str(), text.size());
+    }
+    DiagApi api(ring);
+    TEST_ASSERT_TRUE(api.configure(kToken, std::strlen(kToken)) == DiagApi::Config::Enabled);
+    static char out[8192];
+    lock.holds = 0;
+    const auto r = api.handle(apiRequest("/api/logs", "since=1"), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(200, r.status);
+    // One hold per line served plus a few for the stats: never one hold over the whole response.
+    TEST_ASSERT_TRUE(lock.holds >= DiagApi::kMaxLinesPerCall);
+    TEST_ASSERT_TRUE(lock.holds <= DiagApi::kMaxLinesPerCall + 4);
+    TEST_ASSERT_TRUE(lock.maxHoldUs < 2000);
+}
+
+// ---- Redactor ----------------------------------------------------------------------------------------
+
+void test_parse_level_strips_the_esp_log_prefix(void)
+{
+    char level = 0;
+    const char* line = "W (12345) rb_wifi: Wi-Fi link lost";
+    const std::size_t at = rb::diag::parseLevel(line, std::strlen(line), level);
+    TEST_ASSERT_EQUAL_CHAR('W', level);
+    TEST_ASSERT_EQUAL_STRING("rb_wifi: Wi-Fi link lost", line + at);
+    const char* colour = "\x1b[0;31mE (5) data_in: fail\x1b[0m";
+    const std::size_t at2 = rb::diag::parseLevel(colour, std::strlen(colour), level);
+    TEST_ASSERT_EQUAL_CHAR('E', level);
+    TEST_ASSERT_EQUAL_STRING("data_in: fail\x1b[0m", colour + at2);
+    const char* plain = "hola";
+    TEST_ASSERT_EQUAL_size_t(0, rb::diag::parseLevel(plain, 4, level));
+    TEST_ASSERT_EQUAL_CHAR('-', level);
+}
+
+void test_redactor_hides_registered_secrets(void)
+{
+    Redactor r;
+    TEST_ASSERT_TRUE(r.addSecret("MiRedCasa", 9));
+    TEST_ASSERT_TRUE(r.addSecret("claveSuperSecreta", 17));
+    TEST_ASSERT_TRUE(r.addSecret("MiRedCasa", 9));  // already held: no new slot used
+    TEST_ASSERT_FALSE(r.addSecret("", 0));
+    TEST_ASSERT_EQUAL_STRING("rb_wifi: Wi-Fi: network '<oculto>', key of 17 bytes",
+                             redact(r, "rb_wifi: Wi-Fi: network 'MiRedCasa', key of 17 bytes").c_str());
+    TEST_ASSERT_EQUAL_STRING("k=<oculto>;<oculto>", redact(r, "k=claveSuperSecreta;MiRedCasa").c_str());
+}
+
+void test_redactor_hides_secret_prefix_at_a_cut_end(void)
+{
+    Redactor r;
+    TEST_ASSERT_TRUE(r.addSecret("MiRedCasa", 9));
+    TEST_ASSERT_EQUAL_STRING("network '<oculto>", redact(r, "network 'MiRe", true).c_str());
+    TEST_ASSERT_EQUAL_STRING("network 'MiRe", redact(r, "network 'MiRe", false).c_str());
+}
+
+void test_redactor_masks_mac_and_ipv4(void)
+{
+    Redactor r;
+    TEST_ASSERT_EQUAL_STRING("mac xx:xx:xx:xx:xx:xx up", redact(r, "mac a4:CF:12:0b:9e:01 up").c_str());
+    TEST_ASSERT_EQUAL_STRING("mac xx:xx:xx:xx:xx:xx", redact(r, "mac a4-cf-12-0b-9e-01").c_str());
+    TEST_ASSERT_EQUAL_STRING("rb_wifi: Wi-Fi: IP x.x.x.x", redact(r, "rb_wifi: Wi-Fi: IP 192.168.1.37").c_str());
+    TEST_ASSERT_EQUAL_STRING("gw x.x.x.x, mask x.x.x.x", redact(r, "gw 10.0.0.1, mask 255.255.255.0").c_str());
+    // Not addresses: versions and times stay.
+    TEST_ASSERT_EQUAL_STRING("ESP-IDF v6.1.0 at 12:30", redact(r, "ESP-IDF v6.1.0 at 12:30").c_str());
+}
+
+void test_redactor_cleans_control_bytes_and_colours(void)
+{
+    Redactor r;
+    TEST_ASSERT_EQUAL_STRING("a bc", redact(r, "a\tb\x1b[0;32mc\x1b[0m\r\n").c_str());
+}
+
+void test_redactor_never_overflows_out(void)
+{
+    Redactor r;
+    TEST_ASSERT_TRUE(r.addSecret("ab", 2));
+    char out[6];
+    const char* in = "abababababab 1.2.3.4";
+    const std::size_t n = r.apply(in, std::strlen(in), out, sizeof out);
+    TEST_ASSERT_EQUAL_size_t(5, n);
+    TEST_ASSERT_EQUAL_CHAR('\0', out[5]);
+    TEST_ASSERT_NULL(std::strstr(out, "ab"));
+}
+
+// ---- LineCapture -------------------------------------------------------------------------------------
+
+void test_capture_formats_redacts_and_pushes(void)
+{
+    LogEntry slots[8];
+    TimedLock lock;
+    LogRing ring(slots, 8, lock);
+    Redactor r;
+    r.addSecret("MiRedCasa", 9);
+    LineCapture capture(ring, r, fakeClock);
+    g_fakeNow = 777;
+    captureLine(capture, "I (%d) %s: Wi-Fi: network '%s', IP %s\n", 1234, "rb_wifi", "MiRedCasa", "192.168.1.9");
+    LogEntry e{};
+    TEST_ASSERT_TRUE(ring.read(1, e) == LogRing::Read::Ok);
+    TEST_ASSERT_EQUAL_CHAR('I', e.level);
+    TEST_ASSERT_EQUAL_UINT64(777, e.timeUs);
+    TEST_ASSERT_EQUAL_STRING("rb_wifi: Wi-Fi: network '<oculto>', IP x.x.x.x", e.text);
+    TEST_ASSERT_EQUAL_UINT32(1, capture.captures());
+}
+
+void test_capture_cut_line_does_not_leak_secret(void)
+{
+    LogEntry slots[2];
+    TimedLock lock;
+    LogRing ring(slots, 2, lock);
+    Redactor r;
+    r.addSecret("MiRedCasaMuyLarga", 17);
+    LineCapture capture(ring, r, fakeClock);
+    // 8 + 11 * 16 + 3 = 187 bytes before the secret: the format buffer keeps only its first 4 bytes. The
+    // addresses shrink when masked, so the cut end still fits in the ring's slot.
+    std::string pad;
+    for (int i = 0; i < 11; ++i) {
+        pad += "192.168.100.200 ";
+    }
+    pad += "...";
+    static_assert(LineCapture::kFormatBuffer == 192, "the layout above assumes 191 formatted bytes");
+    captureLine(capture, "I (1) t:%s%s", pad.c_str(), "MiRedCasaMuyLarga");
+    LogEntry e{};
+    TEST_ASSERT_TRUE(ring.read(1, e) == LogRing::Read::Ok);
+    TEST_ASSERT_NULL(std::strstr(e.text, "MiRe"));
+    TEST_ASSERT_NOT_NULL(std::strstr(e.text, "...<oculto>"));
+}
+
+// ---- DiagApi -----------------------------------------------------------------------------------------
+
+void test_api_is_off_without_a_valid_token(void)
+{
+    LogEntry slots[2];
+    TimedLock lock;
+    LogRing ring(slots, 2, lock);
+    DiagApi api(ring);
+    TEST_ASSERT_FALSE(api.enabled());
+    TEST_ASSERT_TRUE(api.configure("", 0) == DiagApi::Config::NoToken);
+    TEST_ASSERT_TRUE(api.configure("corto", 5) == DiagApi::Config::BadToken);
+    TEST_ASSERT_TRUE(api.configure("abcdefgh 12345678", 17) == DiagApi::Config::BadToken);
+    TEST_ASSERT_TRUE(api.configure("abcdefgh12345678\nmas", 20) == DiagApi::Config::BadToken);
+    TEST_ASSERT_FALSE(api.enabled());
+    char out[256];
+    const auto r = api.handle(apiRequest("/logs"), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(503, r.status);
+    TEST_ASSERT_TRUE(api.configure("abcdefgh12345678\r\n", 18) == DiagApi::Config::Enabled);
+    TEST_ASSERT_TRUE(api.enabled());
+}
+
+void test_api_serves_only_local_peers(void)
+{
+    TEST_ASSERT_TRUE(rb::diag::isLocalIpv4(kLocalPeer));
+    TEST_ASSERT_TRUE(rb::diag::isLocalIpv4((10u << 24) | 5u));
+    TEST_ASSERT_TRUE(rb::diag::isLocalIpv4((172u << 24) | (31u << 16) | 1u));
+    TEST_ASSERT_FALSE(rb::diag::isLocalIpv4((172u << 24) | (32u << 16) | 1u));
+    TEST_ASSERT_FALSE(rb::diag::isLocalIpv4((8u << 24) | (8u << 16) | (8u << 8) | 8u));
+    LogEntry slots[2];
+    TimedLock lock;
+    LogRing ring(slots, 2, lock);
+    DiagApi api(ring);
+    api.configure(kToken, std::strlen(kToken));
+    char out[256];
+    auto req = apiRequest("/api/status");
+    req.peerIpv4 = (8u << 24) | 8u;
+    TEST_ASSERT_EQUAL_INT(403, api.handle(req, someStatus(), out, sizeof out).status);
+    req.peerKnown = false;
+    req.peerIpv4 = kLocalPeer;
+    TEST_ASSERT_EQUAL_INT(403, api.handle(req, someStatus(), out, sizeof out).status);
+    auto page = apiRequest("/logs", nullptr, nullptr);
+    page.peerIpv4 = (8u << 24) | 8u;
+    TEST_ASSERT_EQUAL_INT(403, api.handle(page, someStatus(), out, sizeof out).status);
+    TEST_ASSERT_EQUAL_UINT32(3, api.refused());
+}
+
+void test_api_requires_the_token_and_locks_out(void)
+{
+    LogEntry slots[2];
+    TimedLock lock;
+    LogRing ring(slots, 2, lock);
+    DiagApi api(ring);
+    api.configure(kToken, std::strlen(kToken));
+    char out[512];
+    TEST_ASSERT_EQUAL_INT(401, api.handle(apiRequest("/api/logs", nullptr, nullptr), someStatus(), out, sizeof out).status);
+    TEST_ASSERT_EQUAL_INT(401, api.handle(apiRequest("/api/logs", nullptr, "abcdefgh1234567"), someStatus(), out, sizeof out).status);
+    TEST_ASSERT_EQUAL_INT(401, api.handle(apiRequest("/api/logs", nullptr, "abcdefgh123456789"), someStatus(), out, sizeof out).status);
+    TEST_ASSERT_EQUAL_INT(200, api.handle(apiRequest("/api/logs"), someStatus(), out, sizeof out).status);
+    for (uint32_t i = 0; i < DiagApi::kMaxFailures; ++i) {
+        api.handle(apiRequest("/api/status", nullptr, "xxxxxxxxxxxxxxxx"), someStatus(), out, sizeof out);
+    }
+    TEST_ASSERT_EQUAL_INT(429, api.handle(apiRequest("/api/status"), someStatus(), out, sizeof out).status);
+    g_fakeNow += DiagApi::kLockoutUs + 1;
+    TEST_ASSERT_EQUAL_INT(200, api.handle(apiRequest("/api/status"), someStatus(), out, sizeof out).status);
+}
+
+void test_api_logs_since_with_gap_and_limit(void)
+{
+    LogEntry slots[40];
+    TimedLock lock;
+    LogRing ring(slots, 40, lock);
+    char text[16];
+    for (int i = 1; i <= 50; ++i) {  // seq 1..10 are overwritten
+        std::snprintf(text, sizeof text, "linea %d", i);
+        g_fakeNow = static_cast<uint64_t>(i) * 1000;
+        push(ring, text);
+    }
+    DiagApi api(ring);
+    api.configure(kToken, std::strlen(kToken));
+    static char out[8192];
+    auto r = api.handle(apiRequest("/api/logs", "since=3"), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(200, r.status);
+    TEST_ASSERT_EQUAL_STRING("text/plain; charset=utf-8", r.type);
+    TEST_ASSERT_EQUAL_size_t(std::strlen(out), r.length);
+    // Header: the next seq to ask for, the oldest kept, the ring's drops and the lines this reader missed.
+    TEST_ASSERT_EQUAL_STRING_LEN("#next=43 oldest=11 dropped=10 lost=8\n", out, 37);
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\n11\t11000\tI\tlinea 11\n"));
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\n42\t42000\tI\tlinea 42\n"));
+    TEST_ASSERT_NULL(std::strstr(out, "linea 43"));
+    r = api.handle(apiRequest("/api/logs", "since=43"), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING_LEN("#next=51 oldest=11 dropped=10 lost=0\n", out, 37);
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "linea 50"));
+    r = api.handle(apiRequest("/api/logs", "since=51"), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("#next=51 oldest=11 dropped=10 lost=0\n", out);
+    TEST_ASSERT_EQUAL_INT(400, api.handle(apiRequest("/api/logs", "since=12x"), someStatus(), out, sizeof out).status);
+}
+
+void test_api_logs_stop_before_overflowing_out(void)
+{
+    LogEntry slots[8];
+    TimedLock lock;
+    LogRing ring(slots, 8, lock);
+    for (int i = 0; i < 8; ++i) {
+        push(ring, "una linea de prueba bastante larga para llenar");
+    }
+    DiagApi api(ring);
+    api.configure(kToken, std::strlen(kToken));
+    char out[160];
+    const auto r = api.handle(apiRequest("/api/logs"), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(200, r.status);
+    TEST_ASSERT_TRUE(r.length < sizeof out);
+    // The header says where to continue: the first line that did not fit.
+    unsigned next = 0;
+    TEST_ASSERT_EQUAL_INT(1, std::sscanf(out, "#next=%u", &next));
+    TEST_ASSERT_TRUE(next > 1 && next < 9);
+    char want[16];
+    std::snprintf(want, sizeof want, "\n%u\t", next - 1);
+    TEST_ASSERT_NOT_NULL(std::strstr(out, want));
+}
+
+void test_api_status_is_json_and_reads_nothing_else(void)
+{
+    LogEntry slots[4];
+    TimedLock lock;
+    LogRing ring(slots, 4, lock);
+    push(ring, "a");
+    DiagApi api(ring);
+    api.configure(kToken, std::strlen(kToken));
+    char out[512];
+    const auto r = api.handle(apiRequest("/api/status"), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(200, r.status);
+    TEST_ASSERT_EQUAL_STRING("application/json", r.type);
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"ram_only\":true"));
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"capacity\":4"));
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"next\":2"));
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"wifi\":\"connected\""));
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"max_capture_us\":42"));
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"heap_free\":120000"));
+    TEST_ASSERT_EQUAL_CHAR('{', out[0]);
+    TEST_ASSERT_EQUAL_CHAR('}', out[r.length - 1]);
+}
+
+void test_api_page_and_unknown_paths(void)
+{
+    LogEntry slots[2];
+    TimedLock lock;
+    LogRing ring(slots, 2, lock);
+    DiagApi api(ring);
+    api.configure(kToken, std::strlen(kToken));
+    static char out[16384];
+    auto r = api.handle(apiRequest("/logs", nullptr, nullptr), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(200, r.status);
+    TEST_ASSERT_EQUAL_STRING("text/html; charset=utf-8", r.type);
+    TEST_ASSERT_EQUAL_size_t(std::strlen(r.body), r.length);
+    TEST_ASSERT_NOT_NULL(std::strstr(r.body, "/api/logs"));
+    TEST_ASSERT_NOT_NULL(std::strstr(r.body, "solo en la RAM"));
+    TEST_ASSERT_NULL(std::strstr(r.body, kToken));
+    TEST_ASSERT_EQUAL_INT(404, api.handle(apiRequest("/api/write"), someStatus(), out, sizeof out).status);
+    TEST_ASSERT_EQUAL_INT(404, api.handle(apiRequest("/"), someStatus(), out, sizeof out).status);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_ring_keeps_lines_in_order_with_seq_and_time);
+    RUN_TEST(test_ring_overwrites_oldest_and_counts_dropped);
+    RUN_TEST(test_ring_truncates_long_lines_and_counts_them);
+    RUN_TEST(test_ring_concurrent_writers_and_reader);
+    RUN_TEST(test_api_holds_the_lock_one_slot_at_a_time);
+    RUN_TEST(test_parse_level_strips_the_esp_log_prefix);
+    RUN_TEST(test_redactor_hides_registered_secrets);
+    RUN_TEST(test_redactor_hides_secret_prefix_at_a_cut_end);
+    RUN_TEST(test_redactor_masks_mac_and_ipv4);
+    RUN_TEST(test_redactor_cleans_control_bytes_and_colours);
+    RUN_TEST(test_redactor_never_overflows_out);
+    RUN_TEST(test_capture_formats_redacts_and_pushes);
+    RUN_TEST(test_capture_cut_line_does_not_leak_secret);
+    RUN_TEST(test_api_is_off_without_a_valid_token);
+    RUN_TEST(test_api_serves_only_local_peers);
+    RUN_TEST(test_api_requires_the_token_and_locks_out);
+    RUN_TEST(test_api_logs_since_with_gap_and_limit);
+    RUN_TEST(test_api_logs_stop_before_overflowing_out);
+    RUN_TEST(test_api_status_is_json_and_reads_nothing_else);
+    RUN_TEST(test_api_page_and_unknown_paths);
+    return UNITY_END();
+}

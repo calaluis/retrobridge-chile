@@ -4,3 +4,9 @@
 # Only for the owner's FujiNet FN32ROV-1.3-Q24 with the owner's 65XE: the owner accepted R2, R6 and R7 for
 # DATA IN without measurement (docs/mediciones/aceptacion-data-in-casete-2026-11-26.md). H4 stays unsigned.
 CONFIG_RB_MENU_SIO_TAPE_OUTPUT=y
+# diag-web: the read-only log panel over Wi-Fi. Off at run time until /sd/retrobridge-diag.txt holds a token.
+CONFIG_RB_DIAG_WEB=y
+# The hook formats each line once more: room for it in the event task, which logs the IP event.
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3584
+# The name the router lists for the FujiNet, to find its address without the console.
+CONFIG_LWIP_LOCAL_HOSTNAME="retrobridge"

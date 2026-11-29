@@ -1,0 +1,90 @@
+#pragma once
+// diag-web: the read-only HTTP API of the log panel, without sockets. The firmware's HTTP server passes each
+// request here and sends back what handle() wrote. Three paths, all GET, none with side effects:
+//   /logs                    the panel (HTML); no token needed, local network only
+//   /api/logs?since=N        the lines from seq N (text), token in the X-RB-Token header
+//   /api/status              counters and state (JSON), token in the X-RB-Token header
+// The service is off unless /sd/retrobridge-diag.txt holds a token (16..64 bytes of A-Z a-z 0-9 . _ ~ -).
+// Only private IPv4 peers are served. After kMaxFailures wrong tokens, every API call is refused for
+// kLockoutUs.
+
+#include <cstddef>
+#include <cstdint>
+
+#include "rb/diag/log_ring.hpp"
+
+namespace rb::diag {
+
+// 10/8, 172.16/12, 192.168/16, 169.254/16 and 127/8; `address` in host byte order.
+bool isLocalIpv4(uint32_t address) noexcept;
+
+// "since=N" anywhere in a query string ("a=b&since=12"). An empty or missing query gives 0.
+// False for a malformed number.
+bool parseSince(const char* query, uint32_t& since) noexcept;
+
+// What the firmware knows besides the ring; strings are static or owned by the caller.
+struct StatusInfo {
+    uint64_t uptimeUs;
+    uint32_t heapFree;
+    uint32_t heapMin;
+    const char* wifi;
+    uint32_t captures;      // lines that went through the capture hook
+    uint32_t maxCaptureUs;  // the longest capture (format, redact and copy), in microseconds
+};
+
+class DiagApi {
+public:
+    static constexpr std::size_t kMinToken = 16;
+    static constexpr std::size_t kMaxToken = 64;
+    static constexpr uint32_t kMaxFailures = 5;
+    static constexpr uint64_t kLockoutUs = 60u * 1000u * 1000u;
+    static constexpr std::size_t kMaxLinesPerCall = 32;
+
+    enum class Config { Enabled, NoToken, BadToken };
+
+    struct Request {
+        const char* path;      // without the query
+        const char* query;     // may be null
+        const char* token;     // the X-RB-Token header, may be null
+        bool peerKnown;
+        uint32_t peerIpv4;     // host byte order
+        uint64_t nowUs;
+    };
+
+    struct Response {
+        int status;            // 200, 400, 401, 403, 404, 429 or 503
+        const char* type;      // the Content-Type
+        const char* body;      // `out`, or the static page for /logs
+        std::size_t length;    // bytes of body
+    };
+
+    explicit DiagApi(const LogRing& ring) noexcept : ring_(ring) {}
+
+    // The text of retrobridge-diag.txt: one line, an optional CR/LF. Anything else leaves the API off.
+    Config configure(const char* fileText, std::size_t length) noexcept;
+    bool enabled() const noexcept { return tokenLength_ != 0; }
+
+    // `status` is read only for /api/status. `out` gets every body but the page (terminated when cap allows).
+    Response handle(const Request& request, const StatusInfo& status, char* out, std::size_t cap) noexcept;
+
+    uint32_t requests() const noexcept { return requests_; }
+    uint32_t refused() const noexcept { return refused_; }
+
+private:
+    bool tokenMatches(const char* token) const noexcept;
+    std::size_t formatLogs(uint32_t since, char* out, std::size_t cap) const noexcept;
+    std::size_t formatStatus(const StatusInfo& status, char* out, std::size_t cap) const noexcept;
+
+    const LogRing& ring_;
+    char token_[kMaxToken + 1] = {};
+    std::size_t tokenLength_ = 0;
+    uint32_t failures_ = 0;
+    uint64_t lockedUntilUs_ = 0;
+    uint32_t requests_ = 0;
+    uint32_t refused_ = 0;
+};
+
+// The panel: a static page whose script polls /api/logs and /api/status.
+const char* logsPage() noexcept;
+
+}  // namespace rb::diag

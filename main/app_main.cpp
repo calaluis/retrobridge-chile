@@ -31,6 +31,7 @@
 #include "bench_c8.hpp"
 #endif
 #if CONFIG_RB_MENU_SIO
+#include "diag_web.hpp"
 #include "menu_sio.hpp"
 #endif
 
@@ -84,6 +85,9 @@ rb::console::ConsoleContext g_console{kBoard,    g_storage, g_repository, g_insp
 
 extern "C" void app_main(void)
 {
+#if CONFIG_RB_MENU_SIO
+    rb::menusio::diagweb::installCapture();  // diag-web: before the first line, so the panel sees the boot
+#endif
     ESP_LOGI(kTag, "RetroBridge Chile — diagnostic firmware (H3b), board profile '%s'", kBoard.name);
 
     const rb::hwdiag::BootRecord boot = g_system.registerBoot();

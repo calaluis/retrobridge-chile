@@ -28,6 +28,7 @@ add_subdirectory(${rb_root}/components/rb_net_tnfs rb_net_tnfs)
 add_subdirectory(${rb_root}/components/rb_cassette rb_cassette)
 add_subdirectory(${rb_root}/components/rb_fujinet_fsk rb_fujinet_fsk)
 add_subdirectory(${rb_root}/components/rb_menu rb_menu)
+add_subdirectory(${rb_root}/components/rb_diag_log rb_diag_log)
 
 # Unity v2.7.0, vendored (D-9). Third-party code: built with its own defaults.
 add_library(unity STATIC unity/src/unity.c)
@@ -138,6 +139,9 @@ set_tests_properties(test_meta_a PROPERTIES FIXTURES_REQUIRED atr_images)
 # Diagnostics (H3b)
 rb_add_host_test(test_latency_stats diagnostics/test_latency_stats.cpp)
 rb_add_host_test(test_diagnostics diagnostics/test_diagnostics.cpp)
+# diag-web: the RAM log ring, redaction, capture and read-only API of the log panel
+rb_add_host_test(test_diag_log diagnostics/test_diag_log.cpp)
+target_link_libraries(test_diag_log PRIVATE rb_diag_log Threads::Threads)
 
 # rb_board (H3b)
 rb_add_host_test(test_board_profile board/test_board_profile.cpp)

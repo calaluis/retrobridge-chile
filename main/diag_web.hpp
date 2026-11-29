@@ -1,0 +1,20 @@
+#pragma once
+// diag-web (CONFIG_RB_DIAG_WEB): the log panel at http://<FujiNet>/logs, read-only, local network only.
+//
+//   * installCapture(): first line of app_main. Every esp_log line also goes, redacted, to a RAM ring
+//     (rb_diag_log), then to the console as before. No allocation, file or network in the hook: the SIO
+//     task pays one vsnprintf and one 128-byte copy inside a critical section per line.
+//   * addSecret(): the Wi-Fi station hands the network name and key; they never reach the ring.
+//   * startServer(): the network task, once it has an IP. Reads /sd/retrobridge-diag.txt (one token line);
+//     without a valid token nothing listens. The HTTP task runs on core 0 at low priority, away from the SIO
+//     task (core 1).
+// Without CONFIG_RB_DIAG_WEB the three calls do nothing. The lines live only in RAM: a reset clears them.
+#include <cstddef>
+
+namespace rb::menusio::diagweb {
+
+void installCapture() noexcept;
+void addSecret(const char* secret, std::size_t length) noexcept;
+void startServer() noexcept;
+
+}  // namespace rb::menusio::diagweb

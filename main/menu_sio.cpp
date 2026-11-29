@@ -155,12 +155,15 @@ void txProbeTask(void*)
                                                                      : "sigue_ocupada";
             ESP_LOGW("rb_tx_probe",
                      "TX timeout n=%u: %u B, linea %u ms, espera %u us; anillo %d libre %ld vacio %ld; "
-                     "FIFO %u B, tx_inactivo %d, int_raw 0x%08lx int_ena 0x%08lx; despues %s a %u us; perdidas %u",
+                     "FIFO %u B, tx_inactivo %d, int_raw 0x%08lx int_ena 0x%08lx; clk_div 0x%08lx conf0 0x%08lx "
+                     "idle_conf 0x%08lx rs485 0x%08lx; despues %s a %u us; perdidas %u",
                      static_cast<unsigned>(p.number), static_cast<unsigned>(p.bytes),
                      static_cast<unsigned>(p.lineMs), static_cast<unsigned>(p.elapsedUs), p.txRing,
                      static_cast<long>(p.ringFree), static_cast<long>(p.ringFreeEmpty),
                      static_cast<unsigned>(p.fifoBytes), p.txIdle ? 1 : 0, static_cast<unsigned long>(p.intRaw),
-                     static_cast<unsigned long>(p.intEna), after, static_cast<unsigned>(p.afterUs),
+                     static_cast<unsigned long>(p.intEna), static_cast<unsigned long>(p.clkDiv),
+                     static_cast<unsigned long>(p.conf0), static_cast<unsigned long>(p.idleConf),
+                     static_cast<unsigned long>(p.rs485Conf), after, static_cast<unsigned>(p.afterUs),
                      static_cast<unsigned>(p.dropped));
         }
         vTaskDelay(1);

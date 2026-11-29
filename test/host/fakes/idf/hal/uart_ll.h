@@ -5,6 +5,14 @@
 
 struct uart_dev_t {
     int num;
+    // exp/126-uart-diag: the configuration registers the TX-timeout probe reads (raw values only).
+    struct Reg {
+        uint32_t val;
+    };
+    Reg clk_div{0};
+    Reg conf0{0};
+    Reg idle_conf{0};
+    Reg rs485_conf{0};
 };
 uart_dev_t* fake_uart_hw(int num);
 #define UART_LL_GET_HW(num) fake_uart_hw(num)

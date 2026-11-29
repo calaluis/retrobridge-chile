@@ -69,6 +69,13 @@ public:
         bool txIdle = false;       // uart_ll_is_tx_idle(): FIFO empty and the TX state machine idle
         uint32_t intRaw = 0;       // raw interrupt bits at the timeout
         uint32_t intEna = 0;       // enabled interrupt bits at the timeout
+        // Raw UART2 configuration registers at the timeout (ESP32 uart_dev_t, read only): the rate divisor,
+        // frame and clock (conf0), the idle time between bytes (idle_conf.tx_idle_num) and rs485_conf (the
+        // ESP32 makes 2 stop bits with its dl1_en).
+        uint32_t clkDiv = 0;
+        uint32_t conf0 = 0;
+        uint32_t idleConf = 0;
+        uint32_t rs485Conf = 0;
         After after = After::Pending;
         // Timeout -> when the watcher saw `after`. Includes its poll period (1 tick) and its scheduling.
         uint32_t afterUs = 0;

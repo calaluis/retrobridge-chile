@@ -9,6 +9,7 @@
 
 #include "driver/uart.h"
 #include "fake_idf.hpp"
+#include "hal/uart_ll.h"
 #include "rb/esp/esp_sio_uart.hpp"
 #include "unity.h"
 
@@ -240,6 +241,11 @@ void timedOutReply(EspSioUart& line)
     s.txIsrHeld = true;
     s.uartIntRaw = 0x2;
     s.uartIntEna = 0x1;
+    uart_dev_t* hw = UART_LL_GET_HW(2);
+    hw->clk_div.val = 0x00000411;
+    hw->conf0.val = 0x0800001c;
+    hw->idle_conf.val = 0x00002810;
+    hw->rs485_conf.val = 0x00000004;
     std::vector<uint8_t> bytes(256, 0x41);
     TEST_ASSERT_FALSE(line.write(Span<const uint8_t>{bytes.data(), bytes.size()}).ok());
     TEST_ASSERT_EQUAL_UINT32(1, line.writeFailures().txNotDone.load());
@@ -268,6 +274,10 @@ void test_a_tx_timeout_is_captured_and_its_late_end_measured()
     TEST_ASSERT_TRUE(p.txIdle);
     TEST_ASSERT_EQUAL_HEX32(0x2, p.intRaw);
     TEST_ASSERT_EQUAL_HEX32(0x1, p.intEna);
+    TEST_ASSERT_EQUAL_HEX32(0x00000411, p.clkDiv);
+    TEST_ASSERT_EQUAL_HEX32(0x0800001c, p.conf0);
+    TEST_ASSERT_EQUAL_HEX32(0x00002810, p.idleConf);
+    TEST_ASSERT_EQUAL_HEX32(0x00000004, p.rs485Conf);
     TEST_ASSERT_TRUE(p.after == Probe::After::Idle);
     TEST_ASSERT_EQUAL_UINT32(200000, p.afterUs);
     TEST_ASSERT_FALSE(line.pollTxTimeout(p));  // reported once

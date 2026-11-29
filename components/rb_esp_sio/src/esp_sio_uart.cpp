@@ -200,6 +200,10 @@ void EspSioUart::captureTxTimeout(int64_t startUs, int64_t nowUs, uint32_t bytes
     p = TxTimeoutProbe{};
     p.intRaw = uart_ll_get_intraw_mask(hw);
     p.intEna = uart_ll_get_intr_ena_status(hw);
+    p.clkDiv = hw->clk_div.val;
+    p.conf0 = hw->conf0.val;
+    p.idleConf = hw->idle_conf.val;
+    p.rs485Conf = hw->rs485_conf.val;
     p.fifoBytes = SOC_UART_FIFO_LEN - uart_ll_get_txfifo_len(hw);
     p.txIdle = uart_ll_is_tx_idle(hw);
     size_t free = 0;

@@ -109,16 +109,7 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
         // Load during the gap, even with MOTOR off (the owner preloads before playing).
         (void)startLoader(first);
     }
-    if (!on && phase_ == PlayerPhase::Bytes && sentInRecord_ == first.length && bytes.drained()) {
-        // MOTOR off after the record's last byte was handed over (issue #126): once it has left DATA IN the
-        // record is over, and its time has passed too (the line is never faster than the rate). Without
-        // this the end of the tape would wait for MOTOR to come back.
-        budgetUs_ = 0;
-        nextSegment();
-        if (atEnd()) {
-            return;
-        }
-    }
+    // exp/126-v2: MOTOR-off record end removed (diagnosis, PR #128)
     if (!on || blocked_) {
         return;  // MOTOR off: the stopped time never counts
     }
@@ -291,7 +282,7 @@ bool CassettePlayer::playBytes(const CasSegment& segment, ByteOut& bytes) noexce
         }
         sentInRecord_ += static_cast<uint32_t>(count);
     }
-    if (scaled_ < endScaled || !bytes.drained()) {
+    if (scaled_ < endScaled) {  // exp/126-v2: no drained() wait (diagnosis, PR #128)
         return false;  // the record's time has not passed, or its last byte is still on DATA IN
     }
     scaled_ = 0;

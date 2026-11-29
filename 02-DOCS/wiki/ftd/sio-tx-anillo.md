@@ -34,8 +34,13 @@ Que `EspSioUart` no dé por enviado un bloque mientras sus bytes siguen en el an
 - [x] Revisión independiente de c0f6a69: favorable para `EspSioUart`; señaló los caminos de `EspDataIn`.
 - [x] EspDataIn RED: 3 de 4 pruebas nuevas fallan con el código anterior (drained/hardwareFree/giveBack/setBaud, pump, modo exclusivo). GREEN: `test_esp_data_in_shared` 32/32; host 112/112; herramientas 351 OK.
 - [x] La lista de llamadas falla con un mutante (`uart_wait_tx_done` x2, permitidas 1) y pasa con el código.
-- [ ] CI de GitHub del segundo commit.
-- [ ] Prueba física autorizada: «respuesta» del menú ≥ 502 ms, `sin_terminar` 0 tras muchas pulsaciones de U; .atr, .xex y .cas siguen cargando.
+- [x] CI de c1d0e61: ESP-IDF, host con ASan/UBSan y capas en verde (run 46320009904).
+- [ ] Revisión independiente de c1d0e61.
+- [ ] Prueba física, solo con autorización expresa (criterios aprobados por el responsable):
+  - Contadores `sio status` anotados al inicio y al final: `sin_terminar` y `envio_fallido` no aumentan.
+  - Toda respuesta completa del menú (964 B) dura ≥ 502 ms.
+  - Al menos 10 navegaciones por microSD, 10 por TNFS y 10 ciclos de montaje/desmontaje, con `U` sobre `C:`.
+  - Cargan .atr, .xex y .cas; no aparece «EL HOST NO RESPONDE» (el error se veía con microSD y con TNFS).
 
 ## Riesgos restantes
 

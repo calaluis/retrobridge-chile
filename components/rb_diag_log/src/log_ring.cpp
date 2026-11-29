@@ -27,24 +27,31 @@ LogRing::LogRing(LogEntry* slots, std::size_t capacity, RingLock& lock) noexcept
 
 uint32_t LogRing::push(uint64_t timeUs, char level, const char* text, std::size_t length) noexcept
 {
-    const bool cut = length > LogEntry::kTextMax;
-    const std::size_t kept = cut ? LogEntry::kTextMax : length;
+    constexpr std::size_t kMax = LogEntry::kTextMax * kMaxParts;
+    const bool cut = length > kMax;
+    std::size_t left = cut ? kMax : length;
     Hold hold(lock_);
-    const uint32_t seq = next_++;
-    LogEntry& slot = slots_[seq % capacity_];
-    slot.timeUs = timeUs;
-    slot.seq = seq;
-    slot.level = level;
-    slot.length = static_cast<uint8_t>(kept);
-    std::memcpy(slot.text, text, kept);
-    slot.text[kept] = '\0';
-    if (seq > capacity_) {
-        ++dropped_;  // the slot held line seq - capacity, never to be read again
-    }
+    const uint32_t first = next_;
+    do {
+        const std::size_t kept = left > LogEntry::kTextMax ? LogEntry::kTextMax : left;
+        const uint32_t seq = next_++;
+        LogEntry& slot = slots_[seq % capacity_];
+        slot.timeUs = timeUs;
+        slot.seq = seq;
+        slot.level = seq == first ? level : LogEntry::kContinuation;
+        slot.length = static_cast<uint8_t>(kept);
+        std::memcpy(slot.text, text, kept);
+        slot.text[kept] = '\0';
+        if (seq > capacity_) {
+            ++dropped_;  // the slot held line seq - capacity, never to be read again
+        }
+        text += kept;
+        left -= kept;
+    } while (left > 0);
     if (cut) {
         ++truncated_;
     }
-    return seq;
+    return first;
 }
 
 LogRing::Read LogRing::read(uint32_t seq, LogEntry& out) const noexcept

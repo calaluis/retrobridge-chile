@@ -4,7 +4,7 @@
 
 namespace rb::diag {
 
-void LineCapture::capture(const char* format, va_list args) noexcept
+void LineCapture::capture(const char* format, va_list args, bool sioTask) noexcept
 {
     const uint64_t began = clock_();
     char raw[kFormatBuffer];
@@ -16,7 +16,7 @@ void LineCapture::capture(const char* format, va_list args) noexcept
     const std::size_t length = cut ? sizeof raw - 1 : static_cast<std::size_t>(formatted);
     char level = '-';
     const std::size_t at = parseLevel(raw, length, level);
-    char clean[LogEntry::kTextMax + 2];  // one byte over the slot, so the ring sees and counts a cut line
+    char clean[LogEntry::kTextMax * LogRing::kMaxParts + 2];  // one byte over the slots: the ring counts a cut line
     const std::size_t kept = redactor_.apply(raw + at, length - at, clean, sizeof clean, cut);
     ring_.push(began, level, clean, kept);
     captures_.store(captures_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
@@ -24,6 +24,12 @@ void LineCapture::capture(const char* format, va_list args) noexcept
     const uint32_t us = took > 0xffffffffu ? 0xffffffffu : static_cast<uint32_t>(took);
     if (us > maxUs_.load(std::memory_order_relaxed)) {
         maxUs_.store(us, std::memory_order_release);
+    }
+    if (sioTask) {
+        sioCaptures_.store(sioCaptures_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        if (us > sioMaxUs_.load(std::memory_order_relaxed)) {
+            sioMaxUs_.store(us, std::memory_order_release);
+        }
     }
 }
 

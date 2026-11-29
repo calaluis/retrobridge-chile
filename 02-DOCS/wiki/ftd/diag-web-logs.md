@@ -26,14 +26,17 @@ Que el responsable vea los registros de la FujiNet FN32ROV-1.3-Q24 desde el nave
 
 - [x] Búfer, descarte, truncado, concurrencia, redacción, captura y endpoints: `test_diag_log`, RED 20/20 → GREEN 20/20.
 - [x] La API retiene el cerrojo una ranura cada vez (`test_api_holds_the_lock_one_slot_at_a_time`).
-- [x] CI verde y paquete `menu-sio-cinta` verificado (run 46298175953, 7b091b9).
-- [ ] En el 65XE, con autorización: registros en vivo, exportación y ningún «EL HOST NO RESPONDE»; `max_capture_us` de `/api/status` del orden de decenas de µs.
+- [x] CI verde y paquete `menu-sio-cinta` verificado (run 46298175953, 7b091b9; eran 6 trabajos, no 7).
+- [x] Etapa 1, solo USB (7b091b9): arranque, token, registros, filtros, exportación y redacción correctos.
+- [ ] Medición separada: tarea SIO y sección crítica; líneas largas enteras (dos ranuras); resumen periódico en el log.
+- [ ] Etapa 2, en el 65XE, con autorización: registros en vivo, exportación y ningún «EL HOST NO RESPONDE»; `max_capture_us` de `/api/status` del orden de decenas de µs.
 
 ## Evidence
 
 - 2026-11-29: `test_diag_log` 20/20 (8 corridas); suite del host 112/112; `tools/tests` check_atomic_calls 23/23 y firmware_package 168/168.
+- 2026-11-29: etapa 1 por USB con 7b091b9: menú D1 a 243 ms, `diag web on`, exportación sin IP ni SSID. «captura máx» 10 186 µs es tiempo de reloj de cualquier tarea (una línea de `app_main` salió desordenada: la desalojaron); falta medir la tarea SIO aparte.
 - 2026-11-29: CI run 46298175953 sobre 7b091b9 en verde (7 trabajos); `check_atomic_calls` OK en redactor y line_capture; `firmware_package.py verify` de menu-sio-cinta: todas las comprobaciones OK; `diag_web.cpp` compilado en ese paquete.
 
 ## Next
 
-Prueba física en el 65XE, solo con autorización expresa del responsable.
+CI y flasheo por USB de la medición separada; con esa cifra, decidir la etapa 2 en el 65XE (autorización expresa).

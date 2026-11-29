@@ -15,7 +15,7 @@ namespace rb::diag {
 
 class LineCapture {
 public:
-    static constexpr std::size_t kFormatBuffer = 192;  // on the caller's stack, with the cleaned copy
+    static constexpr std::size_t kFormatBuffer = 256;  // on the caller's stack, with the cleaned copy
 
     using Clock = uint64_t (*)();  // monotonic microseconds
 
@@ -24,11 +24,14 @@ public:
     {
     }
 
-    // One esp_log call. `args` is consumed (pass a va_copy).
-    void capture(const char* format, va_list args) noexcept;
+    // One esp_log call. `args` is consumed (pass a va_copy). `sioTask`: the caller is the SIO task, whose
+    // captures are also counted and timed apart (its priority means no other task inflates its time).
+    void capture(const char* format, va_list args, bool sioTask) noexcept;
 
     uint32_t captures() const noexcept { return captures_.load(std::memory_order_relaxed); }
     uint32_t maxCaptureUs() const noexcept { return maxUs_.load(std::memory_order_relaxed); }
+    uint32_t sioCaptures() const noexcept { return sioCaptures_.load(std::memory_order_relaxed); }
+    uint32_t sioMaxCaptureUs() const noexcept { return sioMaxUs_.load(std::memory_order_relaxed); }
 
 private:
     LogRing& ring_;
@@ -39,6 +42,8 @@ private:
     // tasks logging at the same instant may lose one count or one maximum; the ring itself is exact.
     std::atomic<uint32_t> captures_{0};
     std::atomic<uint32_t> maxUs_{0};
+    std::atomic<uint32_t> sioCaptures_{0};  // the SIO task only: a single writer
+    std::atomic<uint32_t> sioMaxUs_{0};
 };
 
 }  // namespace rb::diag

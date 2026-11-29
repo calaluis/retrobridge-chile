@@ -56,6 +56,12 @@ constexpr const char* kToken = "abcdefgh12345678";
 
 uint64_t g_fakeNow = 0;
 uint64_t fakeClock() { return g_fakeNow; }
+uint64_t g_step = 0;
+uint64_t steppingClock()
+{
+    g_fakeNow += g_step;
+    return g_fakeNow;
+}
 
 void push(LogRing& ring, const char* text) { ring.push(g_fakeNow, 'I', text, std::strlen(text)); }
 
@@ -71,7 +77,15 @@ void captureLine(LineCapture& capture, const char* format, ...)
 {
     va_list args;
     va_start(args, format);
-    capture.capture(format, args);
+    capture.capture(format, args, false);
+    va_end(args);
+}
+
+void captureFrom(LineCapture& capture, bool sioTask, const char* format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    capture.capture(format, args, sioTask);
     va_end(args);
 }
 
@@ -80,7 +94,7 @@ DiagApi::Request apiRequest(const char* path, const char* query = nullptr, const
     return DiagApi::Request{path, query, token, true, kLocalPeer, g_fakeNow};
 }
 
-StatusInfo someStatus() { return StatusInfo{5000000, 120000, 90000, "connected", 7, 42}; }
+StatusInfo someStatus() { return StatusInfo{5000000, 120000, 90000, "connected", 7, 42, 3, 15, 4, 6}; }
 
 }  // namespace
 
@@ -137,18 +151,44 @@ void test_ring_overwrites_oldest_and_counts_dropped(void)
     TEST_ASSERT_TRUE(ring.read(0, e) == LogRing::Read::Gone);
 }
 
-void test_ring_truncates_long_lines_and_counts_them(void)
+// A line longer than one slot takes kMaxParts consecutive slots in one hold; the rest of the slots carry
+// level '+' (continuation). Only what does not fit in kMaxParts slots is cut, and counted.
+void test_ring_long_line_takes_consecutive_slots_in_one_hold(void)
 {
-    LogEntry slots[2];
+    LogEntry slots[4];
     TimedLock lock;
-    LogRing ring(slots, 2, lock);
-    const std::string longText(300, 'a');
-    ring.push(1, 'I', longText.c_str(), longText.size());
+    LogRing ring(slots, 4, lock);
+    std::string text(LogEntry::kTextMax, 'a');
+    text += std::string(50, 'b');
+    lock.holds = 0;
+    TEST_ASSERT_EQUAL_UINT32(1, ring.push(9, 'W', text.c_str(), text.size()));
+    TEST_ASSERT_EQUAL_UINT(1, lock.holds);
     LogEntry e{};
     TEST_ASSERT_TRUE(ring.read(1, e) == LogRing::Read::Ok);
+    TEST_ASSERT_EQUAL_CHAR('W', e.level);
     TEST_ASSERT_EQUAL_UINT8(LogEntry::kTextMax, e.length);
-    TEST_ASSERT_EQUAL_size_t(LogEntry::kTextMax, std::strlen(e.text));
-    TEST_ASSERT_EQUAL_UINT32(1, ring.stats().truncated);
+    TEST_ASSERT_TRUE(ring.read(2, e) == LogRing::Read::Ok);
+    TEST_ASSERT_EQUAL_CHAR(LogEntry::kContinuation, e.level);
+    TEST_ASSERT_EQUAL_UINT64(9, e.timeUs);
+    TEST_ASSERT_EQUAL_STRING(std::string(50, 'b').c_str(), e.text);
+    const auto s = ring.stats();
+    TEST_ASSERT_EQUAL_UINT32(3, s.nextSeq);
+    TEST_ASSERT_EQUAL_UINT32(0, s.truncated);
+}
+
+void test_ring_cuts_only_beyond_the_parts_and_counts_it(void)
+{
+    LogEntry slots[4];
+    TimedLock lock;
+    LogRing ring(slots, 4, lock);
+    const std::string longText(LogEntry::kTextMax * LogRing::kMaxParts + 40, 'a');
+    ring.push(1, 'I', longText.c_str(), longText.size());
+    const auto s = ring.stats();
+    TEST_ASSERT_EQUAL_UINT32(1 + LogRing::kMaxParts, s.nextSeq);
+    TEST_ASSERT_EQUAL_UINT32(1, s.truncated);
+    LogEntry e{};
+    TEST_ASSERT_TRUE(ring.read(LogRing::kMaxParts, e) == LogRing::Read::Ok);
+    TEST_ASSERT_EQUAL_UINT8(LogEntry::kTextMax, e.length);
 }
 
 // Four writers and one reader at once: no torn line, no seq out of place, and an exact drop count.
@@ -162,12 +202,23 @@ void test_ring_concurrent_writers_and_reader(void)
     std::atomic<bool> done{false};
     std::atomic<int> torn{0};
     std::atomic<int> readOk{0};
+    std::atomic<int> brokenParts{0};
     std::thread reader([&] {
         uint32_t seq = 1;
         LogEntry e{};
         while (!done.load()) {
             const auto r = ring.read(seq, e);
-            if (r == LogRing::Read::Ok) {
+            if (r == LogRing::Read::Ok && e.level == LogEntry::kContinuation) {
+                ++seq;  // started reading in the middle of a two-slot line
+            } else if (r == LogRing::Read::Ok && e.text[0] == 'L') {
+                LogEntry next{};
+                if (ring.read(seq + 1, next) == LogRing::Read::Ok &&
+                    (next.level != LogEntry::kContinuation || next.text[0] != 'z' || next.length != 60)) {
+                    brokenParts.fetch_add(1);
+                }
+                readOk.fetch_add(1);
+                seq += 2;
+            } else if (r == LogRing::Read::Ok) {
                 int w = -1, n = -1, check = -1;
                 if (e.seq != seq || std::sscanf(e.text, "w%d n%d c%d", &w, &n, &check) != 3 || check != w * 7919 + n) {
                     torn.fetch_add(1);
@@ -177,6 +228,14 @@ void test_ring_concurrent_writers_and_reader(void)
             } else if (r == LogRing::Read::Gone) {
                 seq = ring.stats().oldestSeq;
             }
+        }
+    });
+    // One more writer with two-slot lines: the continuation must follow its first part at once.
+    std::thread longWriter([&ring] {
+        std::string text(LogEntry::kTextMax, 'L');
+        text += std::string(60, 'z');
+        for (int n = 0; n < kLines; ++n) {
+            ring.push(1, 'I', text.c_str(), text.size());
         }
     });
     std::vector<std::thread> writers;
@@ -192,13 +251,15 @@ void test_ring_concurrent_writers_and_reader(void)
     for (auto& t : writers) {
         t.join();
     }
+    longWriter.join();
     done.store(true);
     reader.join();
     const auto s = ring.stats();
     TEST_ASSERT_EQUAL_INT(0, torn.load());
+    TEST_ASSERT_EQUAL_INT(0, brokenParts.load());
     TEST_ASSERT_TRUE(readOk.load() > 0);
-    TEST_ASSERT_EQUAL_UINT32(kWriters * kLines + 1, s.nextSeq);
-    TEST_ASSERT_EQUAL_UINT32(kWriters * kLines - 64, s.dropped);
+    TEST_ASSERT_EQUAL_UINT32((kWriters + 2) * kLines + 1, s.nextSeq);
+    TEST_ASSERT_EQUAL_UINT32((kWriters + 2) * kLines - 64, s.dropped);
 }
 
 // The lock is held for one slot copy at a time, also while the API serves a full page of lines.
@@ -318,19 +379,76 @@ void test_capture_cut_line_does_not_leak_secret(void)
     Redactor r;
     r.addSecret("MiRedCasaMuyLarga", 17);
     LineCapture capture(ring, r, fakeClock);
-    // 8 + 11 * 16 + 3 = 187 bytes before the secret: the format buffer keeps only its first 4 bytes. The
-    // addresses shrink when masked, so the cut end still fits in the ring's slot.
+    // 8 + 15 * 16 + 3 = 251 bytes before the secret: the format buffer keeps only its first 4 bytes. The
+    // addresses shrink when masked, so the cut end still fits in the ring's slots.
     std::string pad;
-    for (int i = 0; i < 11; ++i) {
+    for (int i = 0; i < 15; ++i) {
         pad += "192.168.100.200 ";
     }
     pad += "...";
-    static_assert(LineCapture::kFormatBuffer == 192, "the layout above assumes 191 formatted bytes");
+    static_assert(LineCapture::kFormatBuffer == 256, "the layout above assumes 255 formatted bytes");
     captureLine(capture, "I (1) t:%s%s", pad.c_str(), "MiRedCasaMuyLarga");
     LogEntry e{};
     TEST_ASSERT_TRUE(ring.read(1, e) == LogRing::Read::Ok);
-    TEST_ASSERT_NULL(std::strstr(e.text, "MiRe"));
-    TEST_ASSERT_NOT_NULL(std::strstr(e.text, "...<oculto>"));
+    std::string whole = e.text;
+    if (ring.read(2, e) == LogRing::Read::Ok) {
+        whole += e.text;
+    }
+    TEST_ASSERT_NULL(std::strstr(whole.c_str(), "MiRe"));
+    TEST_ASSERT_NOT_NULL(std::strstr(whole.c_str(), "...<oculto>"));
+}
+
+// The 65XE's "SIO diag resumen" lines run past one slot: they arrive whole, in two entries.
+void test_capture_keeps_a_long_line_whole(void)
+{
+    LogEntry slots[8];
+    TimedLock lock;
+    LogRing ring(slots, 8, lock);
+    Redactor r;
+    LineCapture capture(ring, r, fakeClock);
+    const std::string tail(80, 'q');
+    captureLine(capture, "I (5) rb_menu_sio: SIO diag resumen: %s%s", std::string(100, 'p').c_str(), tail.c_str());
+    LogEntry e{};
+    TEST_ASSERT_TRUE(ring.read(1, e) == LogRing::Read::Ok);
+    std::string whole = e.text;
+    TEST_ASSERT_TRUE(ring.read(2, e) == LogRing::Read::Ok);
+    TEST_ASSERT_EQUAL_CHAR(LogEntry::kContinuation, e.level);
+    whole += e.text;
+    TEST_ASSERT_EQUAL_STRING(("rb_menu_sio: SIO diag resumen: " + std::string(100, 'p') + tail).c_str(), whole.c_str());
+    TEST_ASSERT_EQUAL_UINT32(0, ring.stats().truncated);
+}
+
+// The SIO task's captures are measured apart, so a slow low-priority task cannot hide or fake them.
+void test_capture_measures_the_sio_task_apart(void)
+{
+    LogEntry slots[8];
+    TimedLock lock;
+    LogRing ring(slots, 8, lock);
+    Redactor r;
+    LineCapture capture(ring, r, steppingClock);
+    g_step = 500;  // every clock read advances 500 us: one capture measures 500 us
+    captureFrom(capture, false, "I (1) a: general");
+    g_step = 30;
+    captureFrom(capture, true, "I (1) b: sio");
+    captureFrom(capture, true, "I (1) b: sio otra vez");
+    TEST_ASSERT_EQUAL_UINT32(3, capture.captures());
+    TEST_ASSERT_EQUAL_UINT32(500, capture.maxCaptureUs());
+    TEST_ASSERT_EQUAL_UINT32(2, capture.sioCaptures());
+    TEST_ASSERT_EQUAL_UINT32(30, capture.sioMaxCaptureUs());
+}
+
+void test_summary_line_names_every_measure(void)
+{
+    LogEntry slots[4];
+    TimedLock lock;
+    LogRing ring(slots, 4, lock);
+    push(ring, "a");
+    char out[256];
+    const std::size_t n = rb::diag::formatSummary(ring.stats(), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_size_t(std::strlen(out), n);
+    TEST_ASSERT_EQUAL_STRING("diag web: captura max 42 us en 7 lineas; tarea SIO max 15 us en 3 lineas; "
+                             "cerrojo retenido max 4 us, espera max 6 us; lineas 1, descartadas 0, cortadas 0",
+                             out);
 }
 
 // ---- DiagApi -----------------------------------------------------------------------------------------
@@ -470,6 +588,10 @@ void test_api_status_is_json_and_reads_nothing_else(void)
     TEST_ASSERT_NOT_NULL(std::strstr(out, "\"next\":2"));
     TEST_ASSERT_NOT_NULL(std::strstr(out, "\"wifi\":\"connected\""));
     TEST_ASSERT_NOT_NULL(std::strstr(out, "\"max_capture_us\":42"));
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"sio_captures\":3"));
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"sio_max_capture_us\":15"));
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"lock_hold_max_us\":4"));
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"lock_wait_max_us\":6"));
     TEST_ASSERT_NOT_NULL(std::strstr(out, "\"heap_free\":120000"));
     TEST_ASSERT_EQUAL_CHAR('{', out[0]);
     TEST_ASSERT_EQUAL_CHAR('}', out[r.length - 1]);
@@ -499,7 +621,8 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_ring_keeps_lines_in_order_with_seq_and_time);
     RUN_TEST(test_ring_overwrites_oldest_and_counts_dropped);
-    RUN_TEST(test_ring_truncates_long_lines_and_counts_them);
+    RUN_TEST(test_ring_long_line_takes_consecutive_slots_in_one_hold);
+    RUN_TEST(test_ring_cuts_only_beyond_the_parts_and_counts_it);
     RUN_TEST(test_ring_concurrent_writers_and_reader);
     RUN_TEST(test_api_holds_the_lock_one_slot_at_a_time);
     RUN_TEST(test_parse_level_strips_the_esp_log_prefix);
@@ -510,6 +633,9 @@ int main(void)
     RUN_TEST(test_redactor_never_overflows_out);
     RUN_TEST(test_capture_formats_redacts_and_pushes);
     RUN_TEST(test_capture_cut_line_does_not_leak_secret);
+    RUN_TEST(test_capture_keeps_a_long_line_whole);
+    RUN_TEST(test_capture_measures_the_sio_task_apart);
+    RUN_TEST(test_summary_line_names_every_measure);
     RUN_TEST(test_api_is_off_without_a_valid_token);
     RUN_TEST(test_api_serves_only_local_peers);
     RUN_TEST(test_api_requires_the_token_and_locks_out);

@@ -5,6 +5,8 @@
 //     (rb_diag_log), then to the console as before. No allocation, file or network in the hook: the SIO
 //     task pays one vsnprintf and one 128-byte copy inside a critical section per line.
 //   * addSecret(): the Wi-Fi station hands the network name and key; they never reach the ring.
+//   * watchSioTask(): the SIO task names itself, so its captures are timed apart. A summary line with every
+//     measure (capture, SIO task, critical section, drops, cuts) is logged every 30 s when one changes.
 //   * startServer(): the network task, once it has an IP. Reads /sd/retrobridge-diag.txt (one token line);
 //     without a valid token nothing listens. The HTTP task runs on core 0 at low priority, away from the SIO
 //     task (core 1).
@@ -14,6 +16,7 @@
 namespace rb::menusio::diagweb {
 
 void installCapture() noexcept;
+void watchSioTask(void* task) noexcept;  // a TaskHandle_t
 void addSecret(const char* secret, std::size_t length) noexcept;
 void startServer() noexcept;
 

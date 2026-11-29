@@ -36,15 +36,16 @@ const CATS=[["arranque","Arranque",e=>/^retrobridge:|reset reason|boot|arranque|
 ["datain","DATA IN",e=>/^data_in:|DATA.?IN/i.test(e.x)],["err","Errores",e=>e.l==="E"||e.l==="W"],
 ["cas","Casetera",e=>/^cassette:|\.cas\b|cinta|tape|motor/i.test(e.x)],["red","Wi-Fi/TNFS",e=>/^rb_wifi:|wi-?fi|tnfs/i.test(e.x)],
 ["otros","Otros",e=>!CATS.slice(0,7).some(c=>c[2](e))]];
-const on={};let tok="",next=0,all=[],paused=false,timer=0;
+const on={};let tok="",next=0,all=[],paused=false,timer=0,stat="";
 try{tok=sessionStorage.getItem("rbtok")||""}catch(_){}
 $("tok").value=tok;
 for(const [k,n] of CATS){on[k]=true;const l=document.createElement("label"),c=document.createElement("input");
 c.type="checkbox";c.checked=true;c.onchange=()=>{on[k]=c.checked;redraw()};l.append(c," "+n);$("cats").append(l)}
 const shown=e=>e.gap||CATS.some(([k,,f])=>on[k]&&f(e));
 const fmt=e=>e.gap?e.gap:"["+(e.t/1e6).toFixed(3).padStart(10)+" s] "+e.l+" "+e.x;
-function row(e){const s=document.createElement("span");s.className=e.gap?"gap":e.l;s.textContent=fmt(e)+"\n";return s}
-function add(e){all.push(e);if(all.length>8000)all.splice(0,1000);if(shown(e))$("out").append(row(e))}
+function row(e){const s=document.createElement("span");s.className=e.gap?"gap":e.l;s.textContent=fmt(e)+"\n";e.el=s;return s}
+function add(e){const last=all[all.length-1];if(e.l==="+"&&last&&!last.gap){last.x+=e.x;if(last.el)last.el.textContent=fmt(last)+"\n";return}
+all.push(e);if(all.length>8000)all.splice(0,1000);if(shown(e))$("out").append(row(e))}
 function redraw(){const o=$("out");o.textContent="";const f=document.createDocumentFragment();for(const e of all)if(shown(e))f.append(row(e));o.append(f)}
 async function get(path){const r=await fetch(path,{headers:{"X-RB-Token":tok},cache:"no-store"});
 if(r.status===401)throw new Error("token incorrecto");if(r.status===429)throw new Error("bloqueado 60 s por tokens incorrectos");
@@ -57,11 +58,14 @@ more=n>=32;$("msg").textContent="";if($("follow").checked)window.scrollTo(0,docu
 catch(e){$("msg").textContent=e.message;if(/token|bloqueado/.test(e.message))return}
 timer=setTimeout(poll,more?50:1500)}
 async function status(){if(!tok)return;try{const s=await (await get("/api/status")).json();
-$("st").textContent="encendida "+(s.uptime_ms/1000).toFixed(0)+" s · Wi-Fi "+s.wifi+" · búfer "+(s.next-s.oldest)+"/"+s.capacity+
-" · descartadas "+s.dropped+" · cortadas "+s.truncated+" · captura máx "+s.max_capture_us+" µs · RAM libre "+s.heap_free+" B (mín "+s.heap_min+")"}catch(_){}}
+stat="encendida "+(s.uptime_ms/1000).toFixed(0)+" s · Wi-Fi "+s.wifi+" · búfer "+(s.next-s.oldest)+"/"+s.capacity+
+" · descartadas "+s.dropped+" · cortadas "+s.truncated+" · captura máx "+s.max_capture_us+" µs ("+s.captures+" líneas) · tarea SIO máx "+
+s.sio_max_capture_us+" µs ("+s.sio_captures+") · cerrojo retenido máx "+s.lock_hold_max_us+" µs, espera máx "+s.lock_wait_max_us+
+" µs · RAM libre "+s.heap_free+" B (mín "+s.heap_min+")";$("st").textContent=stat}catch(_){}}
 $("go").onclick=()=>{tok=$("tok").value.trim();try{sessionStorage.setItem("rbtok",tok)}catch(_){}next=0;all=[];redraw();poll();status()};
 $("pause").onclick=()=>{paused=!paused;$("pause").textContent=paused?"Seguir":"Pausar";if(!paused)poll()};
-$("exp").onclick=()=>{const b=new Blob([all.map(fmt).join("\n")+"\n"],{type:"text/plain"});const a=document.createElement("a");
+$("exp").onclick=()=>{const head="# RetroBridge registros, exportado "+new Date().toISOString()+"\n# "+(stat||"sin estado")+"\n";
+const b=new Blob([head+all.map(fmt).join("\n")+"\n"],{type:"text/plain"});const a=document.createElement("a");
 a.href=URL.createObjectURL(b);a.download="retrobridge-registros-"+new Date().toISOString().replace(/[:.]/g,"-")+".txt";a.click();URL.revokeObjectURL(a.href)};
 setInterval(status,5000);if(tok){poll();status()}
 </script></body></html>

@@ -6,14 +6,18 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <atomic>
 #include <cstring>
 #include <initializer_list>
 
+#include "esp_cpu.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "rb/diag/diag_api.hpp"
 #include "rb/diag/line_capture.hpp"
@@ -29,15 +33,41 @@ constexpr const char* kTag = "rb_diag_web";
 constexpr const char* kTokenPath = "/sd/retrobridge-diag.txt";
 constexpr std::size_t kTokenHeader = rb::diag::DiagApi::kMaxToken + 2;  // one byte over: a longer token fails
 
-// A FreeRTOS critical section: held for one 128-byte slot copy, so a task on the other core spins at most
-// that long. Never called from an ISR (esp_log v1 does not log from one through vprintf).
+constexpr uint32_t kSummaryPeriodMs = 30000;
+
+// A FreeRTOS critical section: held for at most kMaxParts slot copies, so a task on the other core spins at
+// most that long. Never called from an ISR (esp_log v1 does not log from one through vprintf). It measures
+// itself: the longest hold (CPU cycles, same core inside the section) and the longest wait to enter (the
+// global microsecond timer, as a task may change core before it enters). Both maxima are written inside the
+// section, so they are exact; readers take one aligned 32-bit word.
 class MuxLock final : public rb::diag::RingLock {
 public:
-    void lock() noexcept override { portENTER_CRITICAL(&mux_); }
-    void unlock() noexcept override { portEXIT_CRITICAL(&mux_); }
+    void lock() noexcept override
+    {
+        const int64_t asked = esp_timer_get_time();
+        portENTER_CRITICAL(&mux_);
+        start_ = esp_cpu_get_cycle_count();
+        const int64_t waited = esp_timer_get_time() - asked;
+        if (waited > static_cast<int64_t>(waitMaxUs_)) {
+            waitMaxUs_ = static_cast<uint32_t>(waited);
+        }
+    }
+    void unlock() noexcept override
+    {
+        const uint32_t held = esp_cpu_get_cycle_count() - start_;
+        if (held > holdMaxCycles_) {
+            holdMaxCycles_ = held;
+        }
+        portEXIT_CRITICAL(&mux_);
+    }
+    uint32_t holdMaxUs() const noexcept { return holdMaxCycles_ / esp_rom_get_cpu_ticks_per_us(); }
+    uint32_t waitMaxUs() const noexcept { return waitMaxUs_; }
 
 private:
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
+    uint32_t start_ = 0;
+    volatile uint32_t holdMaxCycles_ = 0;
+    volatile uint32_t waitMaxUs_ = 0;
 };
 
 uint64_t nowUs() { return static_cast<uint64_t>(esp_timer_get_time()); }
@@ -49,11 +79,16 @@ rb::diag::Redactor g_redactor;
 rb::diag::LineCapture g_capture(g_ring, g_redactor, nowUs);
 rb::diag::DiagApi g_api(g_ring);  // the HTTP task only
 vprintf_like_t g_console = nullptr;
+std::atomic<TaskHandle_t> g_sioTask{nullptr};  // set once by the SIO task itself
 bool g_started = false;           // the network task only
 char g_out[4096];                 // the HTTP task only: one response at a time
 
 // The ring copy, apart from the console call, so its buffers are off the stack before the console runs.
-__attribute__((noinline)) void captureLine(const char* format, va_list args) { g_capture.capture(format, args); }
+__attribute__((noinline)) void captureLine(const char* format, va_list args)
+{
+    const bool sio = xTaskGetCurrentTaskHandle() == g_sioTask.load(std::memory_order_relaxed);
+    g_capture.capture(format, args, sio);
+}
 
 int hook(const char* format, va_list args)
 {
@@ -103,6 +138,42 @@ bool peerIpv4(httpd_req_t* req, uint32_t& address)
     return false;
 }
 
+rb::diag::StatusInfo currentStatus()
+{
+    return rb::diag::StatusInfo{nowUs(),
+                                static_cast<uint32_t>(esp_get_free_heap_size()),
+                                static_cast<uint32_t>(esp_get_minimum_free_heap_size()),
+                                wifiName(),
+                                g_capture.captures(),
+                                g_capture.maxCaptureUs(),
+                                g_capture.sioCaptures(),
+                                g_capture.sioMaxCaptureUs(),
+                                g_lock.holdMaxUs(),
+                                g_lock.waitMaxUs()};
+}
+
+// Every 30 s, one line with every measure when one of the maxima, the drops or the cuts changed: the log (and
+// the exported text) carries the evidence. Core 0, the lowest priority above idle.
+void summaryTask(void*)
+{
+    uint32_t last[6] = {};
+    bool first = true;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(kSummaryPeriodMs));
+        const rb::diag::StatusInfo status = currentStatus();
+        const rb::diag::RingStats ring = g_ring.stats();
+        const uint32_t now[6] = {status.maxCaptureUs, status.sioMaxCaptureUs, status.lockHoldMaxUs,
+                                 status.lockWaitMaxUs, ring.dropped,        ring.truncated};
+        if (first || std::memcmp(now, last, sizeof now) != 0) {
+            char line[240];
+            rb::diag::formatSummary(ring, status, line, sizeof line);
+            ESP_LOGI(kTag, "%s", line);
+            std::memcpy(last, now, sizeof now);
+            first = false;
+        }
+    }
+}
+
 const char* statusLine(int code)
 {
     switch (code) {
@@ -134,9 +205,7 @@ esp_err_t serve(httpd_req_t* req)
     request.token = hasToken ? token : nullptr;
     request.peerKnown = peerIpv4(req, request.peerIpv4);
     request.nowUs = nowUs();
-    const rb::diag::StatusInfo status{nowUs(),  static_cast<uint32_t>(esp_get_free_heap_size()),
-                                      static_cast<uint32_t>(esp_get_minimum_free_heap_size()), wifiName(),
-                                      g_capture.captures(), g_capture.maxCaptureUs()};
+    const rb::diag::StatusInfo status = currentStatus();
     const rb::diag::DiagApi::Response response = g_api.handle(request, status, g_out, sizeof g_out);
     std::memset(token, 0, sizeof token);
     httpd_resp_set_status(req, statusLine(response.status));
@@ -173,10 +242,17 @@ bool readToken()
 
 void installCapture() noexcept
 {
-    if (g_console == nullptr) {
-        g_console = esp_log_set_vprintf(hook);
+    if (g_console != nullptr) {
+        return;
+    }
+    g_console = esp_log_set_vprintf(hook);
+    if (xTaskCreatePinnedToCore(summaryTask, "rb_diag_sum", 4096, nullptr, tskIDLE_PRIORITY + 1, nullptr, 0) !=
+        pdPASS) {
+        ESP_LOGW(kTag, "diag web: summary task not created (measures only in /api/status)");
     }
 }
+
+void watchSioTask(void* task) noexcept { g_sioTask.store(static_cast<TaskHandle_t>(task), std::memory_order_relaxed); }
 
 void addSecret(const char* secret, std::size_t length) noexcept
 {
@@ -228,6 +304,7 @@ void startServer() noexcept
 
 namespace rb::menusio::diagweb {
 void installCapture() noexcept {}
+void watchSioTask(void*) noexcept {}
 void addSecret(const char*, std::size_t) noexcept {}
 void startServer() noexcept {}
 }  // namespace rb::menusio::diagweb

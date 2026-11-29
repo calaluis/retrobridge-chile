@@ -28,9 +28,16 @@ struct StatusInfo {
     uint32_t heapFree;
     uint32_t heapMin;
     const char* wifi;
-    uint32_t captures;      // lines that went through the capture hook
-    uint32_t maxCaptureUs;  // the longest capture (format, redact and copy), in microseconds
+    uint32_t captures;         // lines that went through the capture hook
+    uint32_t maxCaptureUs;     // the longest capture (format, redact and copy), wall time, any task
+    uint32_t sioCaptures;      // the same, for the SIO task alone
+    uint32_t sioMaxCaptureUs;
+    uint32_t lockHoldMaxUs;    // the longest hold of the ring's critical section
+    uint32_t lockWaitMaxUs;    // the longest wait to enter it
 };
+
+// One log line with every measure, for the periodic summary: the exported text keeps the evidence.
+std::size_t formatSummary(const RingStats& ring, const StatusInfo& status, char* out, std::size_t cap) noexcept;
 
 class DiagApi {
 public:

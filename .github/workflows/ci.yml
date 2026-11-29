@@ -120,6 +120,8 @@ jobs:
                   --obj build-menu-sio/esp-idf/rb_diag_log/CMakeFiles/__idf_rb_diag_log.dir/src/redactor.cpp.obj
           python3 -I tools/ci/check_atomic_calls.py check --expect capture \
                   --obj build-menu-sio/esp-idf/rb_diag_log/CMakeFiles/__idf_rb_diag_log.dir/src/line_capture.cpp.obj
+          python3 -I tools/ci/check_atomic_calls.py check --expect lockstats \
+                  --obj build-menu-sio/esp-idf/rb_diag_log/CMakeFiles/__idf_rb_diag_log.dir/src/lock_stats.cpp.obj
 
   # The cassette firmware (variant "cassette", both gates) is not packaged: H4 stays unapproved, and before T9b only
   # menu-sio is installed (docs/mediciones/puertas-aceptacion-riesgo-2026-11-25.md). The read-only cassette-lectura and

@@ -7,6 +7,7 @@ set(rb_srcs
     "src/diag_api.cpp"
     "src/diag_page.cpp"
     "src/line_capture.cpp"
+    "src/lock_stats.cpp"
     "src/log_ring.cpp"
     "src/redactor.cpp")
 

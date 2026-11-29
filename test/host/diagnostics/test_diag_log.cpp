@@ -12,6 +12,7 @@
 
 #include "rb/diag/diag_api.hpp"
 #include "rb/diag/line_capture.hpp"
+#include "rb/diag/lock_stats.hpp"
 #include "rb/diag/log_ring.hpp"
 #include "rb/diag/redactor.hpp"
 #include "unity.h"
@@ -282,6 +283,57 @@ void test_api_holds_the_lock_one_slot_at_a_time(void)
     TEST_ASSERT_TRUE(lock.holds >= DiagApi::kMaxLinesPerCall);
     TEST_ASSERT_TRUE(lock.holds <= DiagApi::kMaxLinesPerCall + 4);
     TEST_ASSERT_TRUE(lock.maxHoldUs < 2000);
+}
+
+// Review PR #129, H1: the lock's maxima keep the largest value and are read from another task while writers
+// record under the lock.
+void test_lock_stats_keep_the_maxima(void)
+{
+    rb::diag::LockStats stats;
+    TEST_ASSERT_EQUAL_UINT32(0, stats.holdMaxCycles());
+    TEST_ASSERT_EQUAL_UINT32(0, stats.waitMaxUs());
+    stats.recordHold(300);
+    stats.recordHold(120);
+    stats.recordWait(9);
+    stats.recordWait(4);
+    TEST_ASSERT_EQUAL_UINT32(300, stats.holdMaxCycles());
+    TEST_ASSERT_EQUAL_UINT32(9, stats.waitMaxUs());
+}
+
+void test_lock_stats_read_while_written_under_a_lock(void)
+{
+    rb::diag::LockStats stats;
+    std::mutex lock;
+    std::atomic<bool> done{false};
+    std::atomic<int> backwards{0};
+    std::thread reader([&] {
+        uint32_t last = 0;
+        while (!done.load()) {
+            const uint32_t now = stats.holdMaxCycles();
+            if (now < last) {
+                backwards.fetch_add(1);  // a maximum never goes down
+            }
+            last = now;
+        }
+    });
+    std::vector<std::thread> writers;
+    for (int w = 0; w < 4; ++w) {
+        writers.emplace_back([&stats, &lock, w] {
+            for (uint32_t i = 0; i < 20000; ++i) {
+                std::lock_guard<std::mutex> hold(lock);
+                stats.recordHold(i * 4 + static_cast<uint32_t>(w));
+                stats.recordWait(i);
+            }
+        });
+    }
+    for (auto& t : writers) {
+        t.join();
+    }
+    done.store(true);
+    reader.join();
+    TEST_ASSERT_EQUAL_INT(0, backwards.load());
+    TEST_ASSERT_EQUAL_UINT32(19999u * 4 + 3, stats.holdMaxCycles());
+    TEST_ASSERT_EQUAL_UINT32(19999u, stats.waitMaxUs());
 }
 
 // ---- Redactor ----------------------------------------------------------------------------------------
@@ -625,6 +677,8 @@ int main(void)
     RUN_TEST(test_ring_cuts_only_beyond_the_parts_and_counts_it);
     RUN_TEST(test_ring_concurrent_writers_and_reader);
     RUN_TEST(test_api_holds_the_lock_one_slot_at_a_time);
+    RUN_TEST(test_lock_stats_keep_the_maxima);
+    RUN_TEST(test_lock_stats_read_while_written_under_a_lock);
     RUN_TEST(test_parse_level_strips_the_esp_log_prefix);
     RUN_TEST(test_redactor_hides_registered_secrets);
     RUN_TEST(test_redactor_hides_secret_prefix_at_a_cut_end);

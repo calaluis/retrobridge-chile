@@ -21,6 +21,7 @@
 #include "lwip/sockets.h"
 #include "rb/diag/diag_api.hpp"
 #include "rb/diag/line_capture.hpp"
+#include "rb/diag/lock_stats.hpp"
 #include "rb/diag/log_ring.hpp"
 #include "rb/diag/redactor.hpp"
 #include "wifi_station.hpp"
@@ -39,7 +40,7 @@ constexpr uint32_t kSummaryPeriodMs = 30000;
 // most that long. Never called from an ISR (esp_log v1 does not log from one through vprintf). It measures
 // itself: the longest hold (CPU cycles, same core inside the section) and the longest wait to enter (the
 // global microsecond timer, as a task may change core before it enters). Both maxima are written inside the
-// section, so they are exact; readers take one aligned 32-bit word.
+// section (one writer at a time) and read by other tasks through LockStats' 32-bit atomics (PR #129, H1).
 class MuxLock final : public rb::diag::RingLock {
 public:
     void lock() noexcept override
@@ -48,26 +49,20 @@ public:
         portENTER_CRITICAL(&mux_);
         start_ = esp_cpu_get_cycle_count();
         const int64_t waited = esp_timer_get_time() - asked;
-        if (waited > static_cast<int64_t>(waitMaxUs_)) {
-            waitMaxUs_ = static_cast<uint32_t>(waited);
-        }
+        stats_.recordWait(waited > static_cast<int64_t>(UINT32_MAX) ? UINT32_MAX : static_cast<uint32_t>(waited));
     }
     void unlock() noexcept override
     {
-        const uint32_t held = esp_cpu_get_cycle_count() - start_;
-        if (held > holdMaxCycles_) {
-            holdMaxCycles_ = held;
-        }
+        stats_.recordHold(esp_cpu_get_cycle_count() - start_);
         portEXIT_CRITICAL(&mux_);
     }
-    uint32_t holdMaxUs() const noexcept { return holdMaxCycles_ / esp_rom_get_cpu_ticks_per_us(); }
-    uint32_t waitMaxUs() const noexcept { return waitMaxUs_; }
+    uint32_t holdMaxUs() const noexcept { return stats_.holdMaxCycles() / esp_rom_get_cpu_ticks_per_us(); }
+    uint32_t waitMaxUs() const noexcept { return stats_.waitMaxUs(); }
 
 private:
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
-    uint32_t start_ = 0;
-    volatile uint32_t holdMaxCycles_ = 0;
-    volatile uint32_t waitMaxUs_ = 0;
+    uint32_t start_ = 0;  // only touched inside the section
+    rb::diag::LockStats stats_;
 };
 
 uint64_t nowUs() { return static_cast<uint64_t>(esp_timer_get_time()); }

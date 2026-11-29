@@ -100,8 +100,16 @@ REDACTOR = {
 CAPTURE = {
     "rb::diag::LineCapture::capture(": "store",
 }
+# diag-web (PR #129, H1): the ring lock's maxima, written inside the critical section, read by the HTTP and summary
+# tasks.
+LOCKSTATS = {
+    "rb::diag::LockStats::recordHold(": "store",
+    "rb::diag::LockStats::recordWait(": "store",
+    "rb::diag::LockStats::holdMaxCycles(": "load",
+    "rb::diag::LockStats::waitMaxUs(": "load",
+}
 PROFILES = {"handover": REQUIRED, "progress": PROGRESS, "probe": PROBE, "tick": TICK, "uart": UART, "menu": MENU,
-            "redactor": REDACTOR, "capture": CAPTURE}
+            "redactor": REDACTOR, "capture": CAPTURE, "lockstats": LOCKSTATS}
 FUNCTION = re.compile(r"^[0-9a-f]+ <(.+)>:$")
 INSTRUCTION = re.compile(r"^\s*[0-9a-f]+:\s+[0-9a-f]+\s+([a-z0-9.]+)")
 

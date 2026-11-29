@@ -54,6 +54,7 @@
 #include "tnfs_link.hpp"
 #include "tnfs_loader.hpp"
 #include "udp_tnfs_port.hpp"
+#include "diag_web.hpp"
 #include "wifi_station.hpp"
 
 namespace rb::menusio {
@@ -529,6 +530,7 @@ void logDataInDiag(rb::host::DataInChange change, const rb::host::DataInReadings
 
 void sioTask(void*)
 {
+    rb::menusio::diagweb::watchSioTask(xTaskGetCurrentTaskHandle());  // diag-web: this task's log captures are timed apart
     bool wasMenu = true;
     bool buttonDown = false;
     bool buttonHandled = false;

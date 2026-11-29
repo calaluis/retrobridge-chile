@@ -63,6 +63,24 @@ menu "RetroBridge Chile"
             Off in every other build. Only the package menu-sio-cinta turns it on, and only that
             package may carry it (tools/ci/firmware_package.py).
 
+    config RB_DIAG_WEB
+        bool "menu-sio: read-only log panel over Wi-Fi (http://<FujiNet>/logs)"
+        depends on RB_MENU_SIO
+        default n
+        help
+            diag-web. Keeps every esp_log line, redacted (Wi-Fi name and key, MAC, IP),
+            in a RAM ring from the start of app_main, and serves it read-only on the
+            local network once the station has an IP. Nothing listens unless
+            /sd/retrobridge-diag.txt holds a token (one line, 16..64 bytes of
+            A-Z a-z 0-9 . _ ~ -). No commands, no file writes, no hardware actions.
+            The lines live only in RAM and are lost on reset.
+
+    config RB_DIAG_WEB_LINES
+        int "diag-web: lines kept in RAM (128 bytes each)"
+        depends on RB_DIAG_WEB
+        range 32 512
+        default 160
+
     config RB_CAS_ENGINE_FUJINET
         bool "Experimental: play .cas with the owner's FujiNet FSK engine"
         depends on RB_MENU_SIO

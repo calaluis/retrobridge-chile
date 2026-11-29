@@ -190,6 +190,9 @@ MENU_SIO_CALLS = (
     # pins: no new uart_set_pin, uart_driver_install or uart_driver_delete.
     (_SIO_UART, "uart_set_baudrate", 1), (_SIO_UART, "uart_get_baudrate", 1),
     (_SIO_UART, "uart_get_word_length", 1), (_SIO_UART, "uart_get_parity", 1), (_SIO_UART, "uart_get_stop_bits", 1),
+    # Issue #125 (fix/sio-tx-anillo): ESP-IDF 6.1's uart_wait_tx_done() ignores the TX ring, so txRingEmpty() reads
+    # the ring once (a read-only call); the three uart_wait_tx_done stay three (park and txDone with and without ring).
+    (_SIO_UART, "uart_get_tx_buffer_free_size", 1),
     (_MENU_MAIN, "gpio_set_direction", 1), (_MENU_MAIN, "gpio_pullup_en", 1), (_MENU_MAIN, "gpio_get_level", 1),
 )
 # TX on DATA IN and RX on DATA OUT of the board profile, UART2, no RTS/CTS; GPIO only on COMMAND (input) and

@@ -30,9 +30,15 @@ public:
     static constexpr int kUartRxBuffer = 1024;
     static constexpr int kUartTxBuffer = 0;  // uart_write_bytes() blocks until the FIFO takes everything
     // menu-cinta decision 3: the TX ring the disk installs once at boot when the cassette shares UART2
-    // (T9a.7). write() ends at the same line time with it: it still waits for uart_wait_tx_done().
+    // (T9a.7). write() ends at the same line time with it: the ring empty first, then uart_wait_tx_done() (issue #125).
     static constexpr int kSharedTxRing = 2048;
     static constexpr uint32_t kTxDoneMarginMs = 20;
+    // Issue #125 (fix/sio-tx-anillo): what uart_get_tx_buffer_free_size() leaves out of an EMPTY ring (ESP-IDF 6.1,
+    // uart.c): the 8-byte item header and the description item (8 + 12). Any item still in the ring caps the bound
+    // at the ring's max item size (about half the ring), so "free + 28 == ring" tells an empty ring apart exactly.
+    // The same reading as EspDataIn's kTxRingIdleCost; CI pins ESP-IDF 6.1 (another IDF reads as never empty:
+    // write() then times out and says so, it never ends early).
+    static constexpr std::size_t kTxRingIdleCost = 8 + 8 + 12;
 
     // Issue #125 (PR #124): why write() failed, for the console. Written by the SIO task only, read by
     // the console task: atomics, each field read on its own (review of PR #124, H1). Only aligned 32-bit
@@ -79,6 +85,12 @@ public:
 
 private:
     bool flushed() noexcept;  // the one uart_flush_input(): true only if the input was emptied
+    // Issue #125: ESP-IDF 6.1's uart_wait_tx_done() never looks at the TX ring, only at the FIFO and the TX state
+    // machine, so with the ring it can say "done" before the interrupt has moved the bytes to the FIFO.
+    bool txRingEmpty() const noexcept;  // true without a ring
+    // The bytes written since startUs are on the wire within budgetMs: without a ring, exactly the old single
+    // uart_wait_tx_done(budget); with it, the ring empty first (polled once per tick, bounded), then the line.
+    bool txDone(int64_t startUs, uint32_t budgetMs) noexcept;
 
     Pins pins_;
     int txRing_;

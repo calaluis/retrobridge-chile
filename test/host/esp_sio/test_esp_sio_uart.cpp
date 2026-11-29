@@ -205,6 +205,7 @@ int64_t writeTime(int ring, std::size_t size)
     fake_idf::reset();
     fake_idf::state().commandPin = 39;
     fake_idf::state().txModel = true;
+    fake_idf::state().txDelayPlaysLine = true;  // issue #125: write() may sleep a tick while the ring drains
     EspSioUart line{kPins, ring};
     TEST_ASSERT_TRUE(line.begin());
     TEST_ASSERT_EQUAL_INT(ring, fake_idf::state().txRing);
@@ -234,6 +235,7 @@ namespace {
 EspSioUart& sharedLine()
 {
     fake_idf::state().txModel = true;
+    fake_idf::state().txDelayPlaysLine = true;  // issue #125: the line goes on while the task sleeps
     alignas(EspSioUart) static unsigned char storage[sizeof(EspSioUart)];
     auto* line = new (storage) EspSioUart{kPins, EspSioUart::kSharedTxRing};
     TEST_ASSERT_TRUE(line->begin());
@@ -467,6 +469,132 @@ void test_a_parked_read_with_command_stuck_is_not_a_short_frame()
     TEST_ASSERT_EQUAL_UINT32(1, st.stuckLows);
 }
 
+// ---- Issue #125 (fix/sio-tx-anillo): with the TX ring, the end of a write is the ring empty AND the line idle ----
+// ESP-IDF 6.1's uart_wait_tx_done() looks only at the FIFO and the TX state machine (uart.c, release/v6.1), never
+// at the ring. These tests run the fake that way (txWaitIdleOnly) and let the line play while the task sleeps.
+
+namespace {
+
+constexpr int64_t kByteUs = (10 * 1000000 + 19199) / 19200;  // one 8N1 byte at 19200
+
+// The disk's UART2 with the fake that follows ESP-IDF 6.1; `ring` = 0 is the line without a TX ring.
+EspSioUart& idfLine(int ring)
+{
+    auto& s = fake_idf::state();
+    s.txModel = true;
+    s.txWaitIdleOnly = true;
+    s.txDelayPlaysLine = true;
+    alignas(EspSioUart) static unsigned char storage[sizeof(EspSioUart)];
+    auto* line = new (storage) EspSioUart{kPins, ring};
+    TEST_ASSERT_TRUE(line->begin());
+    return *line;
+}
+
+// The interrupt is late once: it moves nothing from the ring until the task's first sleep.
+void releaseIsr() { fake_idf::state().txIsrHeld = false; }
+
+}  // namespace
+
+// The race: the bytes sit in the ring, the FIFO is still empty, so uart_wait_tx_done() alone says "done".
+// write() must wait for the ring to empty, then for the last bit.
+void test_write_waits_for_the_ring_while_the_fifo_is_momentarily_empty()
+{
+    EspSioUart& line = idfLine(EspSioUart::kSharedTxRing);
+    auto& s = fake_idf::state();
+    s.txIsrHeld = true;
+    s.onDelay = &releaseIsr;
+    const std::vector<uint8_t> block(256, 0x41);
+    const int64_t start = s.nowUs;
+    TEST_ASSERT_TRUE(line.write(Span<const uint8_t>{block.data(), block.size()}).ok());
+    TEST_ASSERT_EQUAL_INT(0, fake_idf::tx_in_flight());  // the last bit is out when write() returns
+    TEST_ASSERT_TRUE(s.nowUs - start >= 256 * kByteUs);
+    TEST_ASSERT_EQUAL_UINT32(0, line.writeFailures().txNotDone.load());
+}
+
+// The menu's whole reply (964 bytes in blocks of 256): every block is on the wire before the next is queued,
+// so the reply takes at least its line time (502 ms), never less, and no block fails.
+void test_a_whole_menu_reply_takes_its_line_time_with_the_ring()
+{
+    EspSioUart& line = idfLine(EspSioUart::kSharedTxRing);
+    auto& s = fake_idf::state();
+    const std::vector<uint8_t> reply(964, 0x20);
+    const int64_t start = s.nowUs;
+    for (std::size_t sent = 0; sent < reply.size(); sent += 256) {
+        const std::size_t length = reply.size() - sent < 256 ? reply.size() - sent : 256;
+        s.txIsrHeld = true;  // the interrupt late on every block
+        s.onDelay = &releaseIsr;
+        TEST_ASSERT_TRUE(line.write(Span<const uint8_t>{reply.data() + sent, length}).ok());
+        TEST_ASSERT_EQUAL_INT(0, fake_idf::tx_in_flight());
+    }
+    TEST_ASSERT_TRUE(s.nowUs - start >= 964 * kByteUs);
+    TEST_ASSERT_EQUAL_UINT32(0, line.writeFailures().txNotDone.load());
+    TEST_ASSERT_EQUAL_UINT(964, s.written.size());
+}
+
+// A ring that never empties: write() gives up at its line time + kTxDoneMarginMs (bounded), counts it.
+void test_write_times_out_when_the_ring_never_drains()
+{
+    EspSioUart& line = idfLine(EspSioUart::kSharedTxRing);
+    auto& s = fake_idf::state();
+    s.txIsrHeld = true;  // never released
+    const std::vector<uint8_t> block(196, 0x41);
+    const int64_t start = s.nowUs;
+    TEST_ASSERT_FALSE(line.write(Span<const uint8_t>{block.data(), block.size()}).ok());
+    const int64_t budgetUs = ((196 * kByteUs + 999) / 1000 + EspSioUart::kTxDoneMarginMs) * 1000;
+    TEST_ASSERT_TRUE(s.nowUs - start >= budgetUs);
+    TEST_ASSERT_TRUE(s.nowUs - start <= budgetUs + 1000);  // one poll tick at most past the budget
+    TEST_ASSERT_EQUAL_UINT32(1, line.writeFailures().txNotDone.load());
+    TEST_ASSERT_EQUAL_UINT32(196, line.writeFailures().lastBytes.load());
+}
+
+// park() never lends DATA IN while the disk's bytes are still in the ring, even with the FIFO empty.
+void test_park_is_refused_while_the_ring_holds_bytes()
+{
+    EspSioUart& line = idfLine(EspSioUart::kSharedTxRing);
+    auto& s = fake_idf::state();
+    s.txIsrHeld = true;
+    const uint8_t answer[3] = {0x41, 0x43, 0x00};
+    TEST_ASSERT_EQUAL_INT(3, uart_write_bytes(UART_NUM_2, answer, 3));
+    TEST_ASSERT_EQUAL_INT(0, s.txFifo);  // FIFO empty: uart_wait_tx_done(0) alone would say done
+    TEST_ASSERT_FALSE(line.park());
+    TEST_ASSERT_FALSE(line.parked());
+    s.txIsrHeld = false;
+    fake_idf::tx_advance(10000);
+    TEST_ASSERT_TRUE(fake_idf::tx_empty());
+    TEST_ASSERT_TRUE(line.park());
+}
+
+// idleLine() waits (bounded) for the ring too: DATA IN is not idle while bytes are queued.
+void test_idle_line_waits_for_the_ring()
+{
+    EspSioUart& line = idfLine(EspSioUart::kSharedTxRing);
+    auto& s = fake_idf::state();
+    s.txIsrHeld = true;
+    s.onDelay = &releaseIsr;
+    const uint8_t answer[4] = {0x41, 0x43, 0x00, 0x00};
+    TEST_ASSERT_EQUAL_INT(4, uart_write_bytes(UART_NUM_2, answer, 4));
+    line.idleLine();
+    TEST_ASSERT_TRUE(fake_idf::tx_empty());
+}
+
+// Without a TX ring nothing changes: one uart_wait_tx_done() per write, the ring is never read, same line time.
+void test_without_a_ring_write_is_unchanged()
+{
+    EspSioUart& line = idfLine(EspSioUart::kUartTxBuffer);
+    auto& s = fake_idf::state();
+    const std::vector<uint8_t> block(256, 0x41);
+    const int64_t start = s.nowUs;
+    TEST_ASSERT_TRUE(line.write(Span<const uint8_t>{block.data(), block.size()}).ok());
+    TEST_ASSERT_EQUAL_INT(0, fake_idf::tx_in_flight());
+    TEST_ASSERT_EQUAL_INT64(256 * kByteUs, s.nowUs - start);
+    TEST_ASSERT_EQUAL_UINT(1, s.uartWaitTxDone);
+    TEST_ASSERT_TRUE(line.park());
+    TEST_ASSERT_TRUE(line.resume());
+    line.idleLine();
+    TEST_ASSERT_EQUAL_UINT(0, s.uartTxFreeReads);
+    TEST_ASSERT_EQUAL_UINT(0, s.taskDelays);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -491,5 +619,11 @@ int main()
     RUN_TEST(test_park_and_resume_need_the_line);
     RUN_TEST(test_a_new_begin_is_not_parked);
     RUN_TEST(test_a_failed_flush_keeps_the_disk_parked);
+    RUN_TEST(test_write_waits_for_the_ring_while_the_fifo_is_momentarily_empty);
+    RUN_TEST(test_a_whole_menu_reply_takes_its_line_time_with_the_ring);
+    RUN_TEST(test_write_times_out_when_the_ring_never_drains);
+    RUN_TEST(test_park_is_refused_while_the_ring_holds_bytes);
+    RUN_TEST(test_idle_line_waits_for_the_ring);
+    RUN_TEST(test_without_a_ring_write_is_unchanged);
     return UNITY_END();
 }

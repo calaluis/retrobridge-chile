@@ -108,6 +108,12 @@ struct State {
     bool txIsrAfterRingRead = false;     // the interrupt runs right after uart_get_tx_buffer_free_size()
     int64_t txWriteBlockedUs = 0;        // the longest single uart_write_bytes() call, in model time
     int txMaxInFlight = 0;               // most data bytes ever in ring + FIFO + shift register
+    // Issue #125 (fix/sio-tx-anillo): uart_wait_tx_done() as ESP-IDF 6.1 really does it (uart.c, release/v6.1):
+    // done when the FIFO is empty and the TX state machine idle (uart_hal_is_tx_idle) or on TX_DONE; the TX
+    // ring is never looked at. Off by default: the older tests keep the wait that also drains the ring.
+    bool txWaitIdleOnly = false;
+    bool txDelayPlaysLine = false;       // vTaskDelay() lets the line (and the interrupt) run for its time
+    unsigned uartTxFreeReads = 0;        // uart_get_tx_buffer_free_size() calls
     unsigned uartInstalls = 0;
     unsigned uartDeletes = 0;
 

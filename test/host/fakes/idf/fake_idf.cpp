@@ -269,6 +269,7 @@ esp_err_t uart_driver_delete(uart_port_t)
 esp_err_t uart_get_tx_buffer_free_size(uart_port_t, size_t* size)
 {
     auto& s = fake_idf::state();
+    ++s.uartTxFreeReads;
     *size = static_cast<size_t>(fake_idf::tx_free_size());
     if (s.txIsrAfterRingRead) {
         // The interrupt fires between this read and the FIFO read: bytes move from the ring to the FIFO.
@@ -331,6 +332,15 @@ esp_err_t uart_wait_tx_done(uart_port_t, uint32_t ticks)
     }
     // 1 tick = 1 ms (CONFIG_FREERTOS_HZ=1000): waits for the line to empty, at most `ticks`.
     const int64_t until = s.nowUs + static_cast<int64_t>(ticks) * 1000;
+    if (s.txWaitIdleOnly) {
+        // ESP-IDF 6.1: FIFO empty and shift register idle, or TX_DONE. Bytes still in the ring do not count:
+        // with the interrupt late (held), an empty FIFO reads as done although the ring is not.
+        const auto idle = [&s]() { return s.txFifo == 0 && s.txShiftLeftUs == 0; };
+        while (!idle() && s.nowUs < until) {
+            fake_idf::tx_advance(std::min<int64_t>(until - s.nowUs, s.txShiftLeftUs > 0 ? s.txShiftLeftUs : 1));
+        }
+        return idle() ? ESP_OK : ESP_ERR_TIMEOUT;
+    }
     fake_idf::tx_hardware_now();
     while (!fake_idf::tx_empty() && s.nowUs < until) {
         fake_idf::tx_advance(std::min<int64_t>(until - s.nowUs, s.txShiftLeftUs > 0 ? s.txShiftLeftUs : 1));
@@ -654,7 +664,11 @@ void vTaskDelay(TickType_t ticks)
     }
     std::this_thread::yield();  // a task thread waiting for the test thread gets to run
     auto& s = fake_idf::state();
-    s.nowUs += static_cast<int64_t>(ticks) * 1000;
+    if (s.txModel && s.txDelayPlaysLine) {
+        fake_idf::tx_advance(static_cast<int64_t>(ticks) * 1000);  // the line goes on while the task sleeps
+    } else {
+        s.nowUs += static_cast<int64_t>(ticks) * 1000;
+    }
     ++s.taskDelays;
     if (s.onDelay != nullptr) {
         s.onDelay();

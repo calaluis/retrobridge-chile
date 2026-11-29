@@ -162,6 +162,9 @@ private:
 
     bool sharedRoom(std::size_t bytes) const noexcept;  // shared mode: may `bytes` be written now?
     bool txEmpty() const noexcept;  // UART2 has nothing left to send (ring, FIFO, shift register)
+    // Issue #125 (fix/sio-tx-anillo): ESP-IDF 6.1's uart_wait_tx_done() never looks at the TX ring, so txEmpty()
+    // asks the ring first. The ring is the disk's in shared mode (txRing_) and configure()'s own otherwise.
+    bool ringEmpty() const noexcept;
 
     int8_t pin_ = -1;
     bool shared_ = false;

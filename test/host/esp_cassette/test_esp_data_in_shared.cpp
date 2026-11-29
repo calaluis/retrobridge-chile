@@ -524,6 +524,96 @@ void test_recover_with_bytes_pending_restores_the_route_and_keeps_the_line_busy(
     TEST_ASSERT_TRUE(g_dataIn->hardwareFree());
 }
 
+// ---- Issue #125 (fix/sio-tx-anillo): ESP-IDF 6.1's uart_wait_tx_done() never looks at the TX ring ----
+// With the interrupt late, a byte sits in the ring while the FIFO is empty and the shift register idle: that
+// alone must never read as "drained", "free", "given back", "rate may change" or "the RMT may take the pin".
+
+namespace {
+
+// One byte written by the cassette that the interrupt has not moved yet; the fake follows ESP-IDF 6.1.
+void byteInTheRing()
+{
+    auto& s = fake_idf::state();
+    s.txWaitIdleOnly = true;
+    s.txIsrHeld = true;
+    const uint8_t one = 0x55;
+    TEST_ASSERT_TRUE(g_dataIn->send(rb::core::Span<const uint8_t>(&one, 1)));
+    TEST_ASSERT_EQUAL_INT(0, s.txFifo);  // FIFO empty: uart_wait_tx_done(0) alone says done
+    TEST_ASSERT_EQUAL(ESP_OK, uart_wait_tx_done(UART_NUM_2, 0));
+}
+
+void interruptRuns()
+{
+    fake_idf::state().txIsrHeld = false;
+    fake_idf::tx_advance(40000);  // one byte at 600 baud is ~16.7 ms
+    TEST_ASSERT_TRUE(fake_idf::tx_empty());
+}
+
+}  // namespace
+
+void test_a_byte_in_the_ring_keeps_the_line_busy()
+{
+    shared(2048);
+    byteInTheRing();
+    TEST_ASSERT_FALSE(g_dataIn->drained());
+    TEST_ASSERT_FALSE(g_dataIn->hardwareFree());
+    TEST_ASSERT_EQUAL(GiveBack::Busy, g_dataIn->giveBack());
+    TEST_ASSERT_FALSE(g_dataIn->setBaud(1200));  // the byte would go out at the new rate
+    interruptRuns();
+    TEST_ASSERT_TRUE(g_dataIn->drained());
+    TEST_ASSERT_TRUE(g_dataIn->hardwareFree());
+    TEST_ASSERT_TRUE(g_dataIn->setBaud(1200));
+    TEST_ASSERT_EQUAL(GiveBack::Uart, g_dataIn->giveBack());
+}
+
+void test_pump_does_not_hand_the_pin_to_the_rmt_while_the_ring_holds_bytes()
+{
+    shared(2048);
+    byteInTheRing();
+    TEST_ASSERT_TRUE(g_dataIn->push(FskPortion{false, 200}));
+    TEST_ASSERT_TRUE(g_dataIn->push(FskPortion{true, 200}));
+    g_dataIn->pump();
+    g_dataIn->pump();  // the queue stopped growing: a run would start now, but the record is not out
+    TEST_ASSERT_EQUAL_UINT(0, fake_idf::state().rmtNewChannels);
+    TEST_ASSERT_FALSE(g_dataIn->fskActive());
+    interruptRuns();
+    g_dataIn->pump();
+    TEST_ASSERT_EQUAL_UINT(1, fake_idf::state().rmtNewChannels);
+    TEST_ASSERT_TRUE(g_dataIn->fskActive());
+}
+
+// Exclusive mode (no disk): configure() installs UART2 with its own 2048-byte ring; it counts too.
+void test_exclusive_mode_waits_for_its_own_ring()
+{
+    fake_idf::reset();
+    fake_idf::state().txModel = true;
+    g_dataIn = new (g_storage) EspDataIn();
+    TEST_ASSERT_TRUE(g_dataIn->configure(granted()));
+    TEST_ASSERT_FALSE(g_dataIn->shared());
+    TEST_ASSERT_TRUE(fake_idf::state().txRing > 0);
+    byteInTheRing();
+    TEST_ASSERT_FALSE(g_dataIn->drained());
+    TEST_ASSERT_FALSE(g_dataIn->setBaud(1200));
+    interruptRuns();
+    TEST_ASSERT_TRUE(g_dataIn->drained());
+    TEST_ASSERT_TRUE(g_dataIn->setBaud(1200));
+}
+
+// Shared without a ring (the alternative of decision 3): nothing changes, the ring is never read.
+void test_without_a_ring_drained_is_unchanged()
+{
+    shared(0);
+    auto& s = fake_idf::state();
+    s.txWaitIdleOnly = true;
+    const uint8_t one = 0x55;
+    TEST_ASSERT_TRUE(g_dataIn->send(rb::core::Span<const uint8_t>(&one, 1)));
+    TEST_ASSERT_FALSE(g_dataIn->drained());
+    fake_idf::tx_advance(40000);
+    TEST_ASSERT_TRUE(g_dataIn->drained());
+    TEST_ASSERT_TRUE(g_dataIn->hardwareFree());
+    TEST_ASSERT_EQUAL_UINT(0, s.uartTxFreeReads);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -555,5 +645,9 @@ int main(void)
     RUN_TEST(test_release_with_a_wrong_route_refuses);
     RUN_TEST(test_recover_checks_the_matrix_in_shared_mode);
     RUN_TEST(test_recover_with_bytes_pending_restores_the_route_and_keeps_the_line_busy);
+    RUN_TEST(test_a_byte_in_the_ring_keeps_the_line_busy);
+    RUN_TEST(test_pump_does_not_hand_the_pin_to_the_rmt_while_the_ring_holds_bytes);
+    RUN_TEST(test_exclusive_mode_waits_for_its_own_ring);
+    RUN_TEST(test_without_a_ring_drained_is_unchanged);
     return UNITY_END();
 }

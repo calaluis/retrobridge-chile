@@ -144,7 +144,7 @@ NVS_CHECK = "sin nvs_* en main/ ni components/ (código)"
 _SERVICE = "components/rb_esp_cassette/src/cassette_service.cpp"
 CASSETTE_SIO_CALLS = (
     (_DATA_IN, "uart_driver_install", 1), (_DATA_IN, "uart_param_config", 1), (_DATA_IN, "uart_set_pin", 3),
-    (_DATA_IN, "uart_driver_delete", 2), (_DATA_IN, "uart_wait_tx_done", 3), (_DATA_IN, "uart_set_baudrate", 1),
+    (_DATA_IN, "uart_driver_delete", 2), (_DATA_IN, "uart_wait_tx_done", 1), (_DATA_IN, "uart_set_baudrate", 1),
     (_DATA_IN, "uart_write_bytes", 1),
     # menu-cinta T9a.2 (decision 3): the shared mode reads, never writes, what UART2 TX still holds: the ring's
     # free room and the FIFO's (HAL), plus txEmpty() (the third uart_wait_tx_done). Same port, no new pin.

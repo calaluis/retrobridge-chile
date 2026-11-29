@@ -122,13 +122,7 @@ std::size_t EspDataIn::inFlight() const noexcept
     // Ring first, FIFO second: a byte the interrupt moves in between is counted twice, never missed.
     // uart_get_tx_buffer_free_size() is the driver's bound for the next write, not the free room, so it only
     // says whether the ring is empty. Not empty (or unreadable): counted as full.
-    std::size_t ring = 0;
-    if (txRing_ > 0) {
-        std::size_t free = 0;
-        if (uart_get_tx_buffer_free_size(kUart, &free) != ESP_OK || free + kTxRingIdleCost < txRing_) {
-            ring = txRing_;
-        }
-    }
+    const std::size_t ring = txRing_ > 0 && !ringEmpty() ? txRing_ : 0;
     const uint32_t fifoFree = uart_ll_get_txfifo_len(UART_LL_GET_HW(kUart));
     const std::size_t fifo = fifoFree < kTxFifo ? kTxFifo - fifoFree : 0;
     return ring + fifo + 1;  // + the shift register, counted as busy
@@ -198,7 +192,19 @@ bool EspDataIn::drained() const
     return !enabled() || txEmpty();
 }
 
-bool EspDataIn::txEmpty() const noexcept { return uart_wait_tx_done(kUart, 0) == ESP_OK; }
+bool EspDataIn::ringEmpty() const noexcept
+{
+    const std::size_t ring = shared_ ? txRing_ : static_cast<std::size_t>(kUartTxBuffer);
+    if (ring == 0) {
+        return true;  // no ring (the alternative of decision 3): the FIFO and the shift register are all
+    }
+    std::size_t free = 0;
+    return uart_get_tx_buffer_free_size(kUart, &free) == ESP_OK && free + kTxRingIdleCost >= ring;
+}
+
+// Issue #125: an empty FIFO with bytes still in the ring is not empty (ESP-IDF 6.1 uart_wait_tx_done() ignores
+// the ring). Both are instant reads: callers already retry on the next tick or within their own bound.
+bool EspDataIn::txEmpty() const noexcept { return ringEmpty() && uart_wait_tx_done(kUart, 0) == ESP_OK; }
 
 bool EspDataIn::setBaud(uint32_t baud)
 {
@@ -208,8 +214,8 @@ bool EspDataIn::setBaud(uint32_t baud)
     if (baud == baud_) {
         return true;
     }
-    if (uart_wait_tx_done(kUart, 0) != ESP_OK) {
-        return false;  // bytes still going out at the old rate: try again later
+    if (!txEmpty()) {
+        return false;  // bytes still going out at the old rate (ring included, issue #125): try again later
     }
     if (traced("uart_set_baudrate", uart_set_baudrate(kUart, baud)) != ESP_OK) {
         return false;
@@ -284,7 +290,7 @@ void EspDataIn::pump() noexcept
             dropRun();
         }
     } else if (channel_ == nullptr && size > 0 && (size >= kStartPortions || size == lastSize_) &&
-               uart_wait_tx_done(kUart, 0) == ESP_OK) {  // last record bytes out first
+               txEmpty()) {  // last record bytes out first (ring included, issue #125)
         if (!takePin() || !startTransmission()) {
             dropRun();
         }

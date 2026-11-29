@@ -37,6 +37,7 @@ Que el responsable vea los registros de la FujiNet FN32ROV-1.3-Q24 desde el nave
 - 2026-11-29: etapa 1 por USB con 7b091b9: menú D1 a 243 ms, `diag web on`, exportación sin IP ni SSID. «captura máx» 10 186 µs es tiempo de reloj de cualquier tarea (una línea de `app_main` salió desordenada: la desalojaron); falta medir la tarea SIO aparte.
 - 2026-11-29: CI run 46298175953 sobre 7b091b9 en verde (7 trabajos); `check_atomic_calls` OK en redactor y line_capture; `firmware_package.py verify` de menu-sio-cinta: todas las comprobaciones OK; `diag_web.cpp` compilado en ese paquete.
 - 2026-11-29: d3ac754 (CI 46303443300 en verde, 6/6) flasheado por USB y verificado. Resumen a los 30 s, sin el 65XE: captura máx 3742 µs (33 líneas); tarea SIO máx 946 µs (8 líneas, todas del arranque); cerrojo retenido máx 65 µs, espera máx 65 µs; 0 descartadas, 1 cortada.
+- 2026-11-29: etapa 2 con el 65XE, solo SIO (+5 V 4780 mV), d3ac754: primera orden del Atari a 640 ms; exportación a 88 s: tarea SIO máx 1106 µs (10 líneas), captura máx 3644 µs, cerrojo retenido máx 55 µs, espera máx 9 µs, 0 descartadas. Un `SIO diag` a 2,65 s: envio_fallido 1, sin_terminar 1 (196 B, 123 ms), cortada 413 ms; f93ad2e sin panel ya registraba lo mismo (status-f93-F0/F1: envio_fallido 2, sin_terminar 2, 256 B, 154 ms): es el síntoma previo de #126, no aparece por el panel.
 
 ## Next
 

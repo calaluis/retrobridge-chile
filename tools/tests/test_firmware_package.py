@@ -960,7 +960,8 @@ int read() { return uart_read_bytes(kUart, out, n, ticks); }
 int write() { (void)uart_write_bytes(kUart, b, n); return uart_wait_tx_done(kUart, 10); }
 void flushInput() { (void)uart_flush_input(kUart); }
 void idleLine() { (void)uart_wait_tx_done(kUart, 2); }
-bool park() { return uart_wait_tx_done(kUart, 0) == ESP_OK; }
+bool ringEmpty() { return uart_get_tx_buffer_free_size(kUart, &free) == ESP_OK; }  // issue #125
+bool park() { return ringEmpty() && uart_wait_tx_done(kUart, 0) == ESP_OK; }
 bool resume() {
     return uart_set_baudrate(kUart, 19200) == ESP_OK && uart_get_baudrate(kUart, &baud) == ESP_OK &&
            uart_get_word_length(kUart, &bits) == ESP_OK && uart_get_parity(kUart, &parity) == ESP_OK &&

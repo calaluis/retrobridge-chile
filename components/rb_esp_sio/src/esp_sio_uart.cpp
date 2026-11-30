@@ -76,8 +76,9 @@ void EspSioUart::end() noexcept
 
 bool EspSioUart::park() noexcept
 {
-    // Plan §2.4 step 1: the disk's last answer must be out before the cassette may drive GPIO21.
-    if (!ready_ || uart_wait_tx_done(kUart, 0) != ESP_OK) {
+    // Plan §2.4 step 1: the disk's last answer must be out before the cassette may drive GPIO21. Issue #125: an
+    // empty FIFO is not enough while the TX ring still holds bytes.
+    if (!ready_ || !txRingEmpty() || uart_wait_tx_done(kUart, 0) != ESP_OK) {
         return false;
     }
     parked_ = true;
@@ -165,7 +166,7 @@ rb::core::Result<void> EspSioUart::write(rb::core::Span<const uint8_t> bytes)
     const int n = uart_write_bytes(kUart, bytes.data(), bytes.size());
     const uint32_t lineMs = (rb::sio::SioLineTransport::byteTimeUs(bytes.size()) + 999u) / 1000u;
     const bool written = n == static_cast<int>(bytes.size());
-    const bool done = written && uart_wait_tx_done(kUart, pdMS_TO_TICKS(lineMs + kTxDoneMarginMs)) == ESP_OK;
+    const bool done = written && txDone(start, lineMs + kTxDoneMarginMs);
     const uint32_t tookMs = static_cast<uint32_t>((esp_timer_get_time() - start) / 1000);
     if (tookMs > failures_.maxWriteMs.load(std::memory_order_relaxed)) {
         failures_.maxWriteMs.store(tookMs, std::memory_order_release);
@@ -183,12 +184,43 @@ void EspSioUart::flushInput() { (void)flushed(); }
 
 bool EspSioUart::flushed() noexcept { return ready_ && uart_flush_input(kUart) == ESP_OK; }
 
+bool EspSioUart::txRingEmpty() const noexcept
+{
+    if (txRing_ <= 0) {
+        return true;
+    }
+    std::size_t free = 0;
+    return uart_get_tx_buffer_free_size(kUart, &free) == ESP_OK &&
+           free + kTxRingIdleCost >= static_cast<std::size_t>(txRing_);
+}
+
+bool EspSioUart::txDone(int64_t startUs, uint32_t budgetMs) noexcept
+{
+    if (txRing_ <= 0) {
+        return uart_wait_tx_done(kUart, pdMS_TO_TICKS(budgetMs)) == ESP_OK;  // no ring: as before issue #125
+    }
+    // The ring empties when its last byte enters the FIFO (uart.c returns a data item only once all of it is
+    // copied); until then uart_wait_tx_done() may answer for an empty FIFO. One tick per poll: the SIO task
+    // sleeps, it never spins, and the deadline bounds the loop.
+    const int64_t deadlineUs = startUs + static_cast<int64_t>(budgetMs) * 1000;
+    while (!txRingEmpty()) {
+        if (esp_timer_get_time() >= deadlineUs) {
+            return false;
+        }
+        vTaskDelay(1);
+    }
+    // Every byte is in the FIFO or the shift register now: the idle state machine is the last bit out.
+    const int64_t leftUs = deadlineUs - esp_timer_get_time();
+    const uint32_t leftMs = leftUs > 0 ? static_cast<uint32_t>((leftUs + 999) / 1000) : 0u;
+    return uart_wait_tx_done(kUart, pdMS_TO_TICKS(leftMs)) == ESP_OK;
+}
+
 void EspSioUart::idleLine()
 {
     // The UART rests at mark after the last stop bit: DATA IN is released once
     // nothing is left to send.
     if (ready_ && !parked_) {  // parked: the bytes going out are the tape's
-        (void)uart_wait_tx_done(kUart, pdMS_TO_TICKS(kTxDoneMarginMs));
+        (void)txDone(esp_timer_get_time(), kTxDoneMarginMs);  // issue #125: the ring too, bounded
     }
 }
 

@@ -144,7 +144,7 @@ NVS_CHECK = "sin nvs_* en main/ ni components/ (código)"
 _SERVICE = "components/rb_esp_cassette/src/cassette_service.cpp"
 CASSETTE_SIO_CALLS = (
     (_DATA_IN, "uart_driver_install", 1), (_DATA_IN, "uart_param_config", 1), (_DATA_IN, "uart_set_pin", 3),
-    (_DATA_IN, "uart_driver_delete", 2), (_DATA_IN, "uart_wait_tx_done", 3), (_DATA_IN, "uart_set_baudrate", 1),
+    (_DATA_IN, "uart_driver_delete", 2), (_DATA_IN, "uart_wait_tx_done", 1), (_DATA_IN, "uart_set_baudrate", 1),
     (_DATA_IN, "uart_write_bytes", 1),
     # menu-cinta T9a.2 (decision 3): the shared mode reads, never writes, what UART2 TX still holds: the ring's
     # free room and the FIFO's (HAL), plus txEmpty() (the third uart_wait_tx_done). Same port, no new pin.
@@ -190,6 +190,9 @@ MENU_SIO_CALLS = (
     # pins: no new uart_set_pin, uart_driver_install or uart_driver_delete.
     (_SIO_UART, "uart_set_baudrate", 1), (_SIO_UART, "uart_get_baudrate", 1),
     (_SIO_UART, "uart_get_word_length", 1), (_SIO_UART, "uart_get_parity", 1), (_SIO_UART, "uart_get_stop_bits", 1),
+    # Issue #125 (fix/sio-tx-anillo): ESP-IDF 6.1's uart_wait_tx_done() ignores the TX ring, so txRingEmpty() reads
+    # the ring once (a read-only call); the three uart_wait_tx_done stay three (park and txDone with and without ring).
+    (_SIO_UART, "uart_get_tx_buffer_free_size", 1),
     (_MENU_MAIN, "gpio_set_direction", 1), (_MENU_MAIN, "gpio_pullup_en", 1), (_MENU_MAIN, "gpio_get_level", 1),
 )
 # TX on DATA IN and RX on DATA OUT of the board profile, UART2, no RTS/CTS; GPIO only on COMMAND (input) and

@@ -509,11 +509,18 @@ std::string judge(const char* label, const Run& run, uint32_t lastSegment, uint3
             aborted += r.aborted ? 1 : 0;
             played += r.endUs >= 0 ? r.endUs - r.startUs : 0;
         }
+        // The tape's FSK is summed over the runs the player went past (the next segment entered, or the tape's last
+        // segment entered): the player may play beyond `lastSegment`, the judged range (SIM TC1 plays kHead and
+        // judges kBoot), and stops as soon as it enters the segment after its plan. The list names every FSK segment.
         int64_t tapeFsk = 0;
         std::string fskSegs;
-        for (uint32_t k = 0; k < run.count && k <= lastSegment; ++k) {
+        for (uint32_t k = 0; k < run.count; ++k) {
             if (run.table[k].kind == rb::cassette::SegmentKind::Fsk) {
-                tapeFsk += fskUs(run.file, run.table[k]);
+                const bool timeline = run.enterUs.size() == run.count;  // the oracle has none
+                const bool past = timeline && (k + 1 < run.count ? run.enterUs[k + 1] >= 0 : run.enterUs[k] >= 0);
+                if (past) {
+                    tapeFsk += fskUs(run.file, run.table[k]);
+                }
                 fskSegs += std::to_string(k + 1) + ",";
             }
         }

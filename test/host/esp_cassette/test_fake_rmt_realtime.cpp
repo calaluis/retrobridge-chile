@@ -150,6 +150,21 @@ void test_the_duration_follows_the_resolution()
     TEST_ASSERT_EQUAL_INT64(100 * 250 / 2, s.rmtRuns[0].endUs - s.rmtRuns[0].startUs);
 }
 
+// Rounding (issue #126 review of 99a1784): each portion lasts ticks * 1e6 / resolution_hz us, truncated to a whole
+// microsecond. Exact at 1 MHz (EspDataIn) and whenever that product is a whole number; otherwise each portion is
+// short by less than 1 us and the error adds up over the run. At 3 MHz, 100 + 150 ticks give 33 + 50 = 83 us instead
+// of 83.33: 300 symbols last 24 900 us instead of 25 000.
+void test_other_resolutions_truncate_each_portion()
+{
+    auto& s = fake_idf::state();
+    s.rmtRealTime = true;
+    g_script.symbols = 300;
+    openChannel(3000000);
+    transmit();
+    fake_idf::tx_advance(1000000);
+    TEST_ASSERT_EQUAL_INT64(300 * 83, s.rmtRuns[0].endUs - s.rmtRuns[0].startUs);
+}
+
 // 512 symbols of memory: filled at the start, refilled each time 256 have played, at that instant.
 void test_the_memory_is_refilled_when_half_of_it_has_played()
 {
@@ -476,6 +491,7 @@ int main()
     UNITY_BEGIN();
     RUN_TEST(test_a_known_run_lasts_exactly_its_symbols);
     RUN_TEST(test_the_duration_follows_the_resolution);
+    RUN_TEST(test_other_resolutions_truncate_each_portion);
     RUN_TEST(test_the_memory_is_refilled_when_half_of_it_has_played);
     RUN_TEST(test_on_trans_done_comes_at_its_instant);
     RUN_TEST(test_uart_and_rmt_share_one_clock);

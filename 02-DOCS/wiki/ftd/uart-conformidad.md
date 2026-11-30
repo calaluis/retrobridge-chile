@@ -618,7 +618,7 @@ Las cintas se usan con su SHA-256 comprobado y nunca entran en Git ni en artefac
 **Resultados por transición** (tablas en el documento FTD):
 
 - `data → data`: del bit de parada del último byte de un registro al bit de inicio del siguiente. Se compara con gap × 1000 µs.
-- `data → FSK → data`: S_pre (último bit de parada → primer flanco FSK), W medido frente a la suma de la cinta y S_post (último flanco FSK → primer bit de inicio).
+- `data → FSK → data`: flancos en bruto (último bit de parada, primer y último flanco FSK, primer bit de inicio). W, S_pre y S_post se calculan como intervalos: el primer y el último flanco no delimitan W, porque una mitad de periodo extrema en marca no produce flanco (corrección de la revisión de `99a1784`).
 - Huecos dentro de un registro: pares 0–1 y 1–2, y cada 256 bytes.
 - DATA IN en el paso UART ↔ RMT: nivel y pulsos espurios.
 - MOTOR: qué pasa con el registro en curso y el gap al apagarlo y encenderlo.
@@ -628,7 +628,7 @@ Las cintas se usan con su SHA-256 comprobado y nunca entran en Git ni en artefac
 - `data → data` ≈ gap × 999 µs + la latencia del bucle de servicio, que es desconocida (`sio.cpp` no se leyó).
 - Sin huecos dentro de un registro salvo, quizá, en los límites de 256 bytes (vaciado por bloque).
 - S_pre de milisegundos (lectura de la tirada, creación del canal RMT) y S_post de pocos milisegundos (borrado del canal, pin a UART).
-- W igual a la suma de la cinta, con un margen de pocos µs por flanco.
+- W igual a la suma de la cinta, dentro del intervalo que dejan las mitades extremas sin flanco.
 - Con MOTOR apagado en un gap, el bloque siguiente vuelve a empezar.
 
 El fin de la medida es confirmar o refutar estas hipótesis.
@@ -647,6 +647,130 @@ El fin de la medida es confirmar o refutar estas hipótesis.
 
 - Implementar H6.1/H6.2, A2 y cambios en UART2 o RMT reales: sin autorizar.
 - La medida en FujiNet original necesita autorización expresa, como prueba física.
+- Sin firmware, flash, PR, fusión ni cierre de #126.
+
+### Revisión independiente de `99a1784` (2026-11-30)
+
+Decisión del responsable: `rmtRealTime` queda aprobado como herramienta de diagnóstico del banco host, no como validación del comportamiento físico de FujiNet. Se autoriza H6.1 acotado, solo en `diag/uart-conformidad`. H6.2 y A2 siguen sin autorizar. UART2 y RMT de producción y los criterios AC1–AC5 no cambian.
+
+#### H6.1 implementado
+
+Dónde está: `CassettePlayer::tick()`, después de la salida por fin de cinta y antes de la precarga y de la salida por MOTOR apagado.
+
+Con MOTOR apagado se entrega el registro solo si se cumple todo esto (`emptiedWithMotorOff()`):
+
+- fase `Bytes` de un registro `Data` con `length > 0`;
+- `sentInRecord_ == length`, y `pacedInRecord_ == length`, un contador nuevo de los bytes que tomó una salida con `paced()`;
+- la salida actual cumple `paced()`;
+- la salida actual cumple `drained()` (UART2 vacía).
+
+Entregar significa `budgetUs_ = 0`, `scaled_ = 0` y `nextSegment()`. Después, `return`: en ese turno no hay `send()`, `setBaud()`, lectura de la cinta ni avance del reloj. El gap siguiente cuenta solo con MOTOR encendido.
+
+Cómo se respetan las condiciones de la autorización:
+
+- **S0 y S1 sin entrega:** un registro parcial no cumple `sentInRecord_ == length`, y uno pendiente no cumple `drained()`.
+- **Descarte y Lost:** la salida de descarte no cumple `paced()`. Con Lost, la salida ya es la de descarte.
+
+**Punto para el revisor:** si el segmento siguiente es FSK, los turnos posteriores con MOTOR apagado ejecutan la precarga existente del cargador durante el gap. Es un comportamiento anterior a H6, y el propietario precarga con MOTOR apagado. Lee la tirada al banco, pero no transmite ni cuenta tiempo de gap. No hay prueba con FSK detrás de un registro entregado por H6.1.
+
+#### Resultados
+
+**GREEN**, suite normal (`ctest -LE conformance`): 117/117.
+
+- `test_rb_cassette_player_paced`: 15/15. Cuatro pruebas nuevas de H6.1:
+  - S2 con MOTOR apagado entrega solo en el turno que ve la línea vacía, nunca en S1. Ni ese turno ni los 5 s siguientes envían o leen la cinta. El primer bit de inicio del registro siguiente llega gap × 999 µs o más después de encender MOTOR.
+  - El último registro en S2 termina la cinta.
+  - Nunca entrega desde la salida de descarte, ni con UART2 vacía.
+  - Una salida sin ritmo nunca entrega con MOTOR apagado.
+- `test_cassette_tick`: 15/15. Cuatro pruebas cambian su expectativa, que era la de antes de H6 y la sustituye CA-H6-1:
+
+  | Antes | Ahora |
+  | --- | --- |
+  | `test_motor_off_with_bytes_in_uart2_keeps_the_line_and_publishes_no_end` | `..._ends_the_tape_only_once_uart2_is_empty`: sin fin mientras UART2 tiene bytes; fin en el turno en que se ve vacía; en ese mismo turno el árbitro pide la línea (regla 3); vuelve al disco; cada byte una vez |
+  | `test_h6_characterizes_motor_back_after_the_line_emptied` | `test_h6_1_motor_off_line_emptied_publishes_the_end_and_motor_back_sends_nothing` |
+  | `test_h6_characterizes_release_after_the_line_emptied_then_a_new_take` | `test_h6_1_line_emptied_gives_the_line_back_and_a_new_take_does_not_replay` (antes: el registro salía dos veces) |
+  | `test_h6_characterizes_lost_after_the_line_emptied` | `test_h6_1_line_emptied_then_lost_never_goes_back_to_the_disk` |
+
+  La prueba nueva `test_ca_h6_5_post_end_rewind_plays_again_after_an_h6_1_end` añade la prueba positiva automática de CA-H6-5.
+- PR #130 y S1: `test_esp_data_in_shared` 32/32, `test_esp_sio_uart` 27/27, `test_esp_data_in_pacing` 6/6.
+- `test_fake_rmt_realtime`: 12/12 (incluye la prueba de redondeo).
+
+**RED/GREEN** en `test_cassette_tick_h6` (solo con `-DRB_CONFORMANCE=ON`):
+
+| Criterio | Resultado |
+| --- | --- |
+| CA-H6-1, CA-H6-2, CA-H6-3 | GREEN |
+| G-H6-1, G-H6-2 | GREEN |
+| CA-H6-4 (H6.2) | RED: «the record confirmed by the release was sent again» |
+| CA-H6-5 (H6.2), 3 pruebas | RED: «the end is not published in the next turn» |
+
+#### Mutantes de H6.1
+
+Cada mutante se probó contra el reproductor, `CassetteTick` y la especificación H6.
+
+| Mutante | Resultado |
+| --- | --- |
+| Sin `drained()` | detectado |
+| Sin `paced()` | detectado (prueba de descarte) |
+| Sin la comprobación de que se tomaron todos los bytes y sin `pacedInRecord_` a la vez | detectado (G-H6-1) |
+| Sin el `return` tras entregar | detectado: acceso fuera de rango al entregar el último registro |
+| Sin H6.1 | detectado |
+| Solo sin la comprobación de que se tomaron todos los bytes | sobrevive: `pacedInRecord_ == length` la implica |
+| Solo sin `pacedInRecord_` | sobrevive: hoy no se puede llegar a S1 con bytes de otra salida. Una salida sin ritmo termina el registro por reloj, y volver a la viva repite el registro |
+| Sin `length > 0` | sobrevive: un registro de longitud 0 termina en el mismo turno en que entra en `Bytes` |
+
+Las tres últimas son guardas defensivas, que se mantienen por la condición 1 de la autorización.
+
+#### CA-H6-5: prueba positiva automática
+
+Las comprobaciones posteriores al fin son ahora funciones compartidas:
+
+- `expectAFinishedTapeIsNotPlayedAgain`;
+- `expectRewindPlaysTheTapeAgain`.
+
+Las usan las pruebas RED de CA-H6-5, con el fin por H6.2, y dos pruebas de la suite normal, con el fin por H6.1: no repetición con una toma nueva, y rebobinado con una reproducción nueva. Así se ejecutan y pasan hoy en la CI, y conservan su sentido para H6.2.
+
+#### Contabilidad de SIM TC1
+
+Causa: SIM TC1 reproduce hasta `kHead`, con 7 tiradas FSK, pero se juzga solo hasta `kBoot`. El informe sumaba la FSK de la cinta solo hasta el segmento juzgado, mientras el RMT tocaba las 7 tiradas. No era un error del modelo.
+
+Corrección: se suma la FSK de las tiradas que el reproductor dejó atrás, es decir, con el segmento siguiente ya iniciado o con el último segmento de la cinta iniciado. El bucle se detiene en cuanto entra en el segmento siguiente a su plan. El oráculo no tiene línea de tiempo y no suma.
+
+Resultado: el tiempo de RMT coincide con la FSK de la cinta en 329 de 329 corridas. Las demás cifras no cambian:
+
+- 26 pruebas: 10 fallos sin el modelo y 18 con `rmtRealTime`, todos AC3.
+- 11 SHA-256 verificados.
+- Mismas pruebas fallidas y mismo reparto de AC3 que en `99a1784`. H6.1 no cambia la conformidad: esas cintas no apagan MOTOR.
+
+#### Redondeo de `rmtRealTime`
+
+Cada porción dura ticks × 1e6 / `resolution_hz` µs, truncado a µs entero. Es exacto a 1 MHz (`EspDataIn`) y siempre que ese producto sea entero.
+
+En otro caso, cada porción se acorta menos de 1 µs y el error se acumula en la tirada: como mucho, el número de porciones en µs, siempre por defecto. Ejemplo, con prueba: a 3 MHz, 100 + 150 ticks dan 83 µs en vez de 83,33, y 300 símbolos duran 24 900 µs en vez de 25 000.
+
+Todas las cifras de AC3 de este documento usan 1 MHz, sin error de redondeo.
+
+#### Corrección del protocolo de medida
+
+Problema: el primer y el último flanco de una tirada no delimitan W.
+
+- La primera mitad de periodo no produce flanco si empieza al nivel de reposo (marca).
+- El final de la última mitad tampoco produce flanco si termina en marca.
+- Por eso, la diferencia entre el primer y el último flanco puede ser menor que W en hasta una mitad de periodo por cada extremo. S_pre y S_post se confunden con esas mitades.
+
+Corrección:
+
+- Se informan los flancos en bruto: primer y último flanco y la distancia entre ellos.
+- W se estima sumando a esa distancia cada mitad extrema que esté en marca, con su duración tomada de los valores de la cinta. Mientras la captura no confirme el nivel de cada extremo, W se da como intervalo: de la distancia entre flancos a esa distancia más la primera y la última mitad.
+- S_pre y S_post se dan también como intervalos, con la misma incertidumbre explícita.
+
+La sección del protocolo de la revisión anterior queda corregida así.
+
+#### Pendiente
+
+- Sin autorizar: H6.2 (CA-H6-4 y CA-H6-5 en RED), A2, cambios de UART2 o RMT reales y cambios de AC1–AC5.
+- Decidir si la precarga FSK con MOTOR apagado después de una entrega por H6.1 es aceptable.
+- La medida en FujiNet original sigue necesitando autorización expresa.
 - Sin firmware, flash, PR, fusión ni cierre de #126.
 
 ## Reproducir

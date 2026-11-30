@@ -48,6 +48,7 @@ void CassettePlayer::enterSegment() noexcept
     budgetUs_ = 0;
     scaled_ = 0;
     sentInRecord_ = 0;
+    pacedInRecord_ = 0;
     buffered_ = 0;
     loaderStarted_ = false;
     valueAt_ = 0;
@@ -108,6 +109,15 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
         return;
     }
     if (atEnd()) {
+        return;
+    }
+    if (!on && emptiedWithMotorOff(bytes)) {
+        // Issue #126 (H6.1): every byte of the record was taken by the live paced output and UART2 is empty (S2):
+        // the record is delivered, as FujiNet writes a record and flushes it whatever MOTOR does. Nothing else in
+        // this tick: no clock, no tape read, no send; the next gap counts only with MOTOR on.
+        budgetUs_ = 0;
+        scaled_ = 0;
+        nextSegment();
         return;
     }
 
@@ -313,6 +323,7 @@ bool CassettePlayer::playBytesPaced(const CasSegment& segment, ByteOut& bytes) n
             offer = (offer + 1) / 2;
         }
         sentInRecord_ += offer;
+        pacedInRecord_ += offer;
         buffered_ -= offer;
         for (uint32_t i = 0; i < buffered_; ++i) {
             buffer_[i] = buffer_[i + offer];
@@ -324,6 +335,15 @@ bool CassettePlayer::playBytesPaced(const CasSegment& segment, ByteOut& bytes) n
 // Starts the loader for `segment` once the previous producer is no longer inside step()
 // (FskLoader::start is not thread-safe with step): while a stop is pending the state stays
 // Loading, and only the producer moves it on. False while waiting, or if blocked.
+// Issue #126 (H6.1): the record is in S2 on the live line. Never a gap-only record, never from S0 (a byte not
+// taken), never with bytes another output took (the discard output, or a clocked one), never with UART2 not empty.
+bool CassettePlayer::emptiedWithMotorOff(const ByteOut& bytes) const noexcept
+{
+    const CasSegment& segment = segments_[segment_];
+    return phase_ == PlayerPhase::Bytes && segment.kind == SegmentKind::Data && segment.length > 0 &&
+           sentInRecord_ == segment.length && pacedInRecord_ == segment.length && bytes.paced() && bytes.drained();
+}
+
 bool CassettePlayer::wasCut(const WaveOut& wave) const noexcept
 {
     return wave.realTime() && wave.cuts() != cutsAtStart_;

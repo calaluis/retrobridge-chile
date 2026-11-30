@@ -145,6 +145,7 @@ private:
     bool startLoader(const CasSegment& segment) noexcept;
     bool playBytes(const CasSegment& segment, ByteOut& bytes) noexcept;  // true: segment done
     bool playBytesPaced(const CasSegment& segment, ByteOut& bytes) noexcept;  // true: all taken and drained
+    bool emptiedWithMotorOff(const ByteOut& bytes) const noexcept;  // issue #126 (H6.1): S2 on the live line
     bool wasCut(const WaveOut& wave) const noexcept;  // the output cut this run since its signal started
     FskProgress playFsk(WaveOut& wave) noexcept;
 
@@ -157,6 +158,7 @@ private:
     uint64_t budgetUs_ = 0;  // tape time not yet used
     uint64_t scaled_ = 0;    // in Bytes: unused time times the rate (us * baud)
     uint32_t sentInRecord_ = 0;
+    uint32_t pacedInRecord_ = 0;  // issue #126 (H6.1): record bytes a paced output took
     uint32_t sentBaud_ = 0;  // 0: no rate sent since load or rewind
     uint64_t lastNowUs_ = 0;
     bool haveNow_ = false;

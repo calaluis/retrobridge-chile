@@ -151,7 +151,8 @@ struct State {
     // refilled each time half of it has played (ping-pong). The run ends when the encoder said done and the memory
     // has played: on_trans_done at that instant. If the memory runs dry before done, the run also ends there
     // (underrun), as play_all() ends it. rmt_disable() cuts a run: no on_trans_done. play_all()/play_symbols() do
-    // nothing while this is on. 1 tick = 1e6 / resolution_hz us (1 us at EspDataIn's 1 MHz).
+    // nothing while this is on. 1 tick = 1e6 / resolution_hz us (1 us at EspDataIn's 1 MHz); each portion's length is
+    // truncated to a whole us, exact only when ticks * 1e6 / resolution_hz is a whole number.
     struct RmtSymbol {
         uint32_t ticks0;
         uint32_t level0;

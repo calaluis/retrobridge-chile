@@ -553,6 +553,172 @@ void test_not_paced_keeps_the_clock()
     TEST_ASSERT_TRUE(bytes.sent.size() >= 59 && bytes.sent.size() <= 61);
 }
 
+// --- Issue #126, H6.1: a record whose bytes the live paced output all took (S1) is delivered once that output is
+// drained (S2), even with MOTOR off; with MOTOR off nothing else happens: no clock, no tape read, no send, and the
+// next gap counts only once MOTOR is back.
+
+// Counts reads, to show the delivery reads nothing from the tape.
+class CountingSource final : public rb::cassette::TapeSource {
+public:
+    explicit CountingSource(const Bytes& file) : inner_(Span<const uint8_t>(file.data(), file.size())) {}
+    uint32_t size() const override { return inner_.size(); }
+    bool read(uint32_t offset, Span<uint8_t> dst) override
+    {
+        ++reads;
+        return inner_.read(offset, dst);
+    }
+    uint32_t reads = 0;
+
+private:
+    MemoryTapeSource inner_;
+};
+
+struct H61Rig {
+    Tape tape;
+    CountingSource source;
+    FskLoader loader;
+    CassettePlayer player{loader};
+    FakeMotor motor;
+    PacedLine line;
+    DiscardWaveOut wave;
+
+    explicit H61Rig(Tape t) : tape(std::move(t)), source(tape.file)
+    {
+        loader.bind(Span<uint8_t>(g_bank, sizeof g_bank));
+        player.load(source, Span<const CasSegment>(tape.table, tape.count), wave);
+        line.room = 64;  // a whole 20-byte record fits: S1 as soon as it is offered
+    }
+    // Live, MOTOR on, until every byte of the first record is taken and some are still on the line (S1).
+    void toPending()
+    {
+        for (int i = 0; i < 1000 && line.line.size() + line.queue.size() < 20; ++i) {
+            line.advance(2000);
+            player.tick(static_cast<uint64_t>(line.now), motor, line, wave);
+        }
+        TEST_ASSERT_EQUAL(20, static_cast<int>(line.line.size() + line.queue.size()));
+        TEST_ASSERT_FALSE(line.drained());
+        TEST_ASSERT_EQUAL_UINT32(0, player.segment());
+    }
+    void playToEndOf()
+    {
+        for (int i = 0; i < 100000 && !player.ended(line, wave); ++i) {
+            line.advance(2000);
+            player.tick(static_cast<uint64_t>(line.now), motor, line, wave);
+        }
+        TEST_ASSERT_TRUE(player.ended(line, wave));
+        line.drain();
+    }
+};
+
+// S1 -> S2 with MOTOR off: delivered in the tick that sees the line drained, never before; that tick and the 5 s of
+// MOTOR off after it send nothing, read nothing and leave the next gap untouched; with MOTOR back, the next record's
+// first start bit comes a whole gap later. Every byte once.
+void test_h6_1_s2_with_motor_off_delivers_the_record_and_nothing_else()
+{
+    H61Rig rig(build({{600, 20}, {600, 20}}));
+    rig.toPending();
+    rig.motor.motor = false;
+    const uint32_t calls = rig.line.sendCalls;
+    const uint32_t reads = rig.source.reads;
+    bool delivered = false;
+    for (int i = 0; i < 1000 && !delivered; ++i) {
+        rig.line.advance(2000);
+        const bool drained = rig.line.drained();
+        rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, rig.line, rig.wave);
+        delivered = rig.player.segment() == 1;
+        TEST_ASSERT_TRUE_MESSAGE(drained || !delivered, "delivered before the line was drained (S1)");
+    }
+    TEST_ASSERT_TRUE(delivered);
+    for (int i = 0; i < 2500; ++i) {  // 5 s more with MOTOR off
+        rig.line.advance(2000);
+        rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, rig.line, rig.wave);
+        TEST_ASSERT_EQUAL_UINT32(1, rig.player.segment());
+        TEST_ASSERT_TRUE(rig.player.phase() == rb::cassette::PlayerPhase::Gap);
+    }
+    TEST_ASSERT_EQUAL_UINT32(calls, rig.line.sendCalls);
+    TEST_ASSERT_EQUAL_UINT32(reads, rig.source.reads);
+    TEST_ASSERT_EQUAL(20, static_cast<int>(rig.line.line.size()));
+    rig.motor.motor = true;
+    const int64_t motorOn = rig.line.now;
+    rig.playToEndOf();
+    TEST_ASSERT_EQUAL(40, static_cast<int>(rig.line.line.size()));
+    TEST_ASSERT_TRUE(rig.line.line[20].startUs >= motorOn + 250 * 999);
+    const Bytes got = values(rig.line.line);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(all(rig.tape).data(), got.data(), 40);
+}
+
+// The last record in S2 with MOTOR off: the tape has ended (ended() true) without MOTOR coming back.
+void test_h6_1_last_record_in_s2_with_motor_off_ends_the_tape()
+{
+    H61Rig rig(build({{600, 20}}));
+    rig.toPending();
+    rig.motor.motor = false;
+    for (int i = 0; i < 1000 && !rig.player.ended(rig.line, rig.wave); ++i) {
+        rig.line.advance(2000);
+        rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, rig.line, rig.wave);
+    }
+    TEST_ASSERT_TRUE(rig.player.ended(rig.line, rig.wave));
+    TEST_ASSERT_TRUE(rig.line.drained());
+    TEST_ASSERT_EQUAL(20, static_cast<int>(rig.line.line.size()));
+}
+
+// S1 on the live output, then the discard output (a release selects discard first, T9a.3): with MOTOR off the
+// discard output (not paced, always "drained") never delivers the record, even with UART2 empty; back on the live
+// output the record is played again whole (drove=false), as before H6.
+void test_h6_1_never_delivers_from_the_discard_output()
+{
+    H61Rig rig(build({{600, 20}, {600, 20}}));
+    DiscardByteOut discardBytes;
+    DiscardWaveOut discardWave;
+    PlayerOutputs outputs(discardBytes, discardWave);
+    outputs.setLive(rig.line, rig.wave);
+    TEST_ASSERT_TRUE(outputs.select(true, rig.player));
+    for (int i = 0; i < 1000 && rig.line.line.size() + rig.line.queue.size() < 20; ++i) {
+        rig.line.advance(2000);
+        rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, outputs.bytes(), outputs.wave());
+    }
+    TEST_ASSERT_EQUAL(20, static_cast<int>(rig.line.line.size() + rig.line.queue.size()));
+    rig.motor.motor = false;
+    TEST_ASSERT_TRUE(outputs.select(false, rig.player));
+    rig.line.drain();
+    for (int i = 0; i < 500; ++i) {
+        rig.line.advance(2000);
+        rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, outputs.bytes(), outputs.wave());
+        TEST_ASSERT_EQUAL_UINT32(0, rig.player.segment());
+    }
+    TEST_ASSERT_EQUAL(0, static_cast<int>(discardBytes.bytes()));
+}
+
+// An output that is not paced (the clock: exclusive EspDataIn, DiscardByteOut) never delivers with MOTOR off: with
+// MOTOR off mid-record it takes nothing and the record stays where it is.
+void test_h6_1_not_paced_output_never_delivers_with_motor_off()
+{
+    Tape t = build({{600, 132}, {600, 20}}, 0);
+    MemoryTapeSource source(Span<const uint8_t>(t.file.data(), t.file.size()));
+    FskLoader loader;
+    loader.bind(Span<uint8_t>(g_bank, sizeof g_bank));
+    CassettePlayer player{loader};
+    DiscardWaveOut wave;
+    FakeMotor motor;
+    int64_t now = 0;
+    ClockBytes bytes;
+    bytes.now = &now;
+    player.load(source, Span<const CasSegment>(t.table, t.count), wave);
+    for (int i = 0; i <= 100; ++i) {
+        player.tick(static_cast<uint64_t>(now), motor, bytes, wave);
+        now += 2000;
+    }
+    const std::size_t sent = bytes.sent.size();
+    TEST_ASSERT_TRUE(sent > 0 && sent < 132);
+    motor.motor = false;
+    for (int i = 0; i < 1000; ++i) {
+        player.tick(static_cast<uint64_t>(now), motor, bytes, wave);
+        now += 2000;
+        TEST_ASSERT_EQUAL_UINT32(0, player.segment());
+    }
+    TEST_ASSERT_EQUAL(static_cast<int>(sent), static_cast<int>(bytes.sent.size()));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -567,5 +733,9 @@ int main()
     RUN_TEST(test_paced_rewind_and_unload_with_pending_bytes);
     RUN_TEST(test_paced_disk_request_waits_for_pending_bytes);
     RUN_TEST(test_not_paced_keeps_the_clock);
+    RUN_TEST(test_h6_1_s2_with_motor_off_delivers_the_record_and_nothing_else);
+    RUN_TEST(test_h6_1_last_record_in_s2_with_motor_off_ends_the_tape);
+    RUN_TEST(test_h6_1_never_delivers_from_the_discard_output);
+    RUN_TEST(test_h6_1_not_paced_output_never_delivers_with_motor_off);
     return UNITY_END();
 }

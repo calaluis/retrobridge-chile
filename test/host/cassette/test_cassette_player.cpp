@@ -1335,7 +1335,7 @@ void test_motor_drop_mid_run_logs_one_motor_cut_without_allocating()
     TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(rig.now / 1000u), cuts[0].timeMs);
     TEST_ASSERT_EQUAL_UINT32(1, cuts[0].segment);
     TEST_ASSERT_EQUAL_UINT32(g_table[1].offset, cuts[0].offset);
-    TEST_ASSERT_EQUAL_UINT32(3, cuts[0].valuesPushed);
+    TEST_ASSERT_EQUAL_UINT32(3, cuts[0].valuesPrepared);
     TEST_ASSERT_EQUAL_UINT32(3, cuts[0].runValues);
 }
 
@@ -1358,7 +1358,7 @@ void test_live_run_running_dry_logs_one_dry_cut()
     TEST_ASSERT_EQUAL_size_t(1, cuts.size());
     TEST_ASSERT_EQUAL(static_cast<int>(FskCutCause::Dry), static_cast<int>(cuts[0].cause));
     TEST_ASSERT_EQUAL_UINT32(0, cuts[0].segment);
-    TEST_ASSERT_EQUAL_UINT32(1536, cuts[0].valuesPushed);
+    TEST_ASSERT_EQUAL_UINT32(1536, cuts[0].valuesPrepared);
     TEST_ASSERT_EQUAL_UINT32(9000, cuts[0].runValues);
 }
 
@@ -1416,7 +1416,7 @@ void test_loader_failure_mid_run_logs_a_loader_cut()
     const std::vector<FskCutEvent> cuts = rig.cuts();
     TEST_ASSERT_EQUAL_size_t(1, cuts.size());
     TEST_ASSERT_EQUAL(static_cast<int>(FskCutCause::Loader), static_cast<int>(cuts[0].cause));
-    TEST_ASSERT_EQUAL_UINT32(1792, cuts[0].valuesPushed);
+    TEST_ASSERT_EQUAL_UINT32(1792, cuts[0].valuesPrepared);
 }
 
 void test_switch_mid_run_logs_a_switch_cut()

@@ -120,6 +120,7 @@ public:
     // Issue #126 (diagnosis only): every run cut and played again from its gap, one per replay, by cause;
     // reset by load(). The log, when set, gets one event per cut; it is never read here.
     void setCutLog(FskCutLog* log) noexcept { cutLog_ = log; }
+    FskCutLog* cutLog() const noexcept { return cutLog_; }
     uint32_t fskCuts() const noexcept { return cutsTotal_; }
     uint32_t fskCuts(FskCutCause cause) const noexcept
     {

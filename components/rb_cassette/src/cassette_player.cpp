@@ -320,7 +320,7 @@ void CassettePlayer::noteCut(FskCutCause cause) noexcept
     event.timeMs = static_cast<uint32_t>(lastNowUs_ / 1000u);
     event.segment = segment_;
     event.offset = segment.offset;
-    event.valuesPushed = valueAt_;
+    event.valuesPrepared = valueAt_;
     event.runValues = segment.length / 2u;
     event.cause = cause;
     cutLog_->record(event);

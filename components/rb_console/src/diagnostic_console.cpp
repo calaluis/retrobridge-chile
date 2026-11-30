@@ -463,7 +463,7 @@ int cmd_crc_selftest(int, char**)
     return crc == 0xCBF43926u ? 0 : 1;
 }
 
-// cas mount <path> | status | eject | rewind (cassette-cas C106, AC8). The path is relative to
+// cas mount <path> | status | cuts | eject | rewind (cassette-cas C106, AC8). The path is relative to
 // the microSD; a name with spaces can be quoted or typed as is.
 int cmd_cas(int argc, char** argv)
 {

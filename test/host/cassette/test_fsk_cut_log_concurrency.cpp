@@ -28,7 +28,7 @@ FskCutEvent eventFor(uint32_t n)
     e.timeMs = n * 7u + 3u;
     e.segment = n * 2654435761u;
     e.offset = ~n;
-    e.valuesPushed = n ^ 0x5A5A5A5Au;
+    e.valuesPrepared = n ^ 0x5A5A5A5Au;
     e.runValues = n * 31u + 17u;
     e.cause = static_cast<FskCutCause>(n % 5u);
     return e;
@@ -38,7 +38,7 @@ bool whole(const FskCutEvent& e)
 {
     const FskCutEvent x = eventFor(e.number);
     return e.timeMs == x.timeMs && e.segment == x.segment && e.offset == x.offset &&
-           e.valuesPushed == x.valuesPushed && e.runValues == x.runValues && e.cause == x.cause;
+           e.valuesPrepared == x.valuesPrepared && e.runValues == x.runValues && e.cause == x.cause;
 }
 
 struct Pace {

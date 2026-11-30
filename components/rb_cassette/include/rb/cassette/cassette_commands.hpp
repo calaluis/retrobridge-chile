@@ -6,6 +6,8 @@
 //                      A file that cannot be opened or indexed leaves the mounted tape as it was.
 //                      A good one replaces it and starts at the beginning.
 //   cas status         the mounted tape, where it goes and MOTOR.
+//   cas cuts           issue #126: the next FSK cut kept in RAM, one per call, only with the tape
+//                      stopped (MOTOR off and no signal going out); while it plays, nothing is shown.
 //   cas eject          no tape.
 //   cas rewind         back to the beginning.
 //
@@ -73,6 +75,7 @@ public:
 private:
     void mount(const char* path, WaveOut& wave, rb::core::Span<char> out) noexcept;
     void status(const MotorIn& motor, rb::core::Span<char> out) const noexcept;
+    void cuts(const MotorIn& motor, const WaveOut& wave, rb::core::Span<char> out) noexcept;
     void eject(WaveOut& wave, rb::core::Span<char> out) noexcept;
     void rewind(WaveOut& wave, rb::core::Span<char> out) noexcept;
     bool closeRetired() noexcept;  // false: the producer has not stopped yet
@@ -87,6 +90,7 @@ private:
     const TapePosition* position_ = nullptr;
     uint32_t count_ = 0;
     uint32_t generation_ = 0;
+    uint32_t cutsLost_ = 0;  // cuts the log dropped before `cas cuts` read them
     char name_[kNameMax] = {};
 };
 

@@ -108,7 +108,7 @@ LOCKSTATS = {
     "rb::diag::LockStats::holdMaxCycles(": "load",
     "rb::diag::LockStats::waitMaxUs(": "load",
 }
-# Issue #126: the FSK cut log, written by the cassette loop and read by the cas_cuts task (fsk_cut_log.cpp).
+# Issue #126: the FSK cut log, written by the cassette player and read by `cas cuts` (fsk_cut_log.cpp).
 CUTLOG = {
     "rb::cassette::FskCutLog::record(": "store",
     "rb::cassette::FskCutLog::take(": "load",

@@ -46,7 +46,7 @@ FskCutEvent event(uint32_t number, FskCutCause cause)
     e.timeMs = 1000u + number;
     e.segment = 80u + number;
     e.offset = 0x10000u + number;
-    e.valuesPushed = 1536u + number;
+    e.valuesPrepared = 1536u + number;
     e.runValues = 9000u + number;
     e.cause = cause;
     return e;
@@ -81,7 +81,7 @@ void test_events_come_out_whole_and_in_order()
         TEST_ASSERT_EQUAL_UINT32(expected.timeMs, out.timeMs);
         TEST_ASSERT_EQUAL_UINT32(expected.segment, out.segment);
         TEST_ASSERT_EQUAL_UINT32(expected.offset, out.offset);
-        TEST_ASSERT_EQUAL_UINT32(expected.valuesPushed, out.valuesPushed);
+        TEST_ASSERT_EQUAL_UINT32(expected.valuesPrepared, out.valuesPrepared);
         TEST_ASSERT_EQUAL_UINT32(expected.runValues, out.runValues);
         TEST_ASSERT_EQUAL(static_cast<int>(expected.cause), static_cast<int>(out.cause));
     }

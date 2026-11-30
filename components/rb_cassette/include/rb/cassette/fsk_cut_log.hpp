@@ -4,7 +4,8 @@
 // one event per replay, with its cause. Written for RetroBridge.
 //
 // - One writer (the task that runs CassettePlayer::tick, the cassette loop on the ESP32) and one reader
-//   (any other single task, which prints the events away from the playing loop).
+//   (one single task: on the ESP32, `cas cuts` on that same loop, only with the tape stopped; it may be
+//   another task, so the log stays safe across two).
 // - Fixed size, no allocation, no lock: 32-bit atomic loads and stores only (tools/ci/check_atomic_calls.py).
 // - A reader that falls kSize events behind loses the oldest ones and is told how many.
 // - It only observes: recording an event changes nothing in what the tape plays.
@@ -31,7 +32,10 @@ struct FskCutEvent {
     uint32_t timeMs = 0;        // the player's clock (esp_timer on the ESP32), in ms
     uint32_t segment = 0;       // the run's segment, from 0
     uint32_t offset = 0;        // the run's first value in the file
-    uint32_t valuesPushed = 0;  // run values taken from the loader before the cut (at most what reached DATA IN)
+    // Run values the player had prepared for the FSK output when the run was cut. Counted a whole piece at
+    // a time, when the piece is handed to the encoder and before it is sent: not what reached DATA IN, nor
+    // what the Atari read.
+    uint32_t valuesPrepared = 0;
     uint32_t runValues = 0;     // values in the whole run
     FskCutCause cause = FskCutCause::Dry;
 };

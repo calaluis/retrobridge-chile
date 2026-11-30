@@ -23,6 +23,9 @@ using rb::cassette::ByteOut;
 using rb::cassette::CasSegment;
 using rb::cassette::CassetteCommands;
 using rb::cassette::CassettePlayer;
+using rb::cassette::FskCutCause;
+using rb::cassette::FskCutEvent;
+using rb::cassette::FskCutLog;
 using rb::cassette::FskLoader;
 using rb::cassette::FskPortion;
 using rb::cassette::LoaderState;
@@ -410,6 +413,82 @@ void test_status_counts_the_fsk_cuts()
                              rig.run("status"));
 }
 
+// Issue #126, H1: plays fsk.cas until its run drains, then MOTOR drops with the signal on: one cut.
+void cutTheRunOnce(Rig& rig)
+{
+    rig.run("mount fsk.cas");
+    rig.wave.busy = true;
+    rig.tick(1);
+    for (int i = 0; i < 100 && rig.player.phase() != PlayerPhase::FskDrain; ++i) {
+        (void)rig.loader.step();
+        rig.tick(1);
+    }
+    TEST_ASSERT_EQUAL(static_cast<int>(PlayerPhase::FskDrain), static_cast<int>(rig.player.phase()));
+    rig.motor.motor = false;
+    rig.tick(1);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.fskCuts());
+}
+
+// Issue #126, H1: without a log there is nothing to show; with one and no cut, "none".
+void test_cuts_without_a_log_or_without_cuts()
+{
+    Rig rig;
+    rig.motor.motor = false;
+    TEST_ASSERT_EQUAL_STRING("cuts: not logged", rig.run("cuts"));
+    FskCutLog log;
+    rig.player.setCutLog(&log);
+    TEST_ASSERT_EQUAL_STRING("cuts: none", rig.run("cuts"));
+}
+
+// Issue #126, H1: nothing is shown while the tape plays (MOTOR on, or the signal still going out); the
+// event stays in RAM and comes out once the tape is stopped, one per call. Asking changes nothing.
+void test_cuts_are_shown_only_with_the_tape_stopped()
+{
+    Rig rig;
+    FskCutLog log;
+    rig.player.setCutLog(&log);
+    cutTheRunOnce(rig);
+    std::string status = rig.run("status");
+    rig.wave.busy = false;  // MOTOR alone keeps the cuts in RAM
+    rig.motor.motor = true;
+    TEST_ASSERT_EQUAL_STRING("cuts: tape playing (motor on); ask with the tape stopped", rig.run("cuts"));
+    rig.motor.motor = false;
+    rig.wave.busy = true;
+    TEST_ASSERT_EQUAL_STRING("cuts: tape playing (signal on); ask with the tape stopped", rig.run("cuts"));
+    TEST_ASSERT_EQUAL_STRING(status.c_str(), rig.run("status"));
+    rig.wave.busy = false;
+    status = rig.run("status");
+    TEST_ASSERT_EQUAL_STRING("cut 1 (motor) at 16 ms: segment 1, offset 8, prepared 3000 of 3000 values", rig.run("cuts"));
+    TEST_ASSERT_EQUAL_STRING("cuts: none", rig.run("cuts"));
+    TEST_ASSERT_EQUAL_STRING(status.c_str(), rig.run("status"));
+}
+
+// Issue #126, H1: more cuts than the log keeps: the oldest are lost and the count says how many.
+void test_cuts_say_how_many_were_lost()
+{
+    Rig rig;
+    rig.motor.motor = false;
+    FskCutLog log;
+    rig.player.setCutLog(&log);
+    for (uint32_t n = 1; n <= FskCutLog::kSize + 2; ++n) {
+        FskCutEvent e;
+        e.number = n;
+        e.timeMs = 1000u * n;
+        e.segment = 80;
+        e.offset = 4096u + n;
+        e.valuesPrepared = 512;
+        e.runValues = 1024;
+        e.cause = FskCutCause::Dry;
+        log.record(e);
+    }
+    TEST_ASSERT_EQUAL_STRING("cut 3 (dry) at 3000 ms: segment 81, offset 4099, prepared 512 of 1024 values, 2 lost",
+                             rig.run("cuts"));
+    for (uint32_t n = 4; n <= FskCutLog::kSize + 2; ++n) {
+        (void)rig.run("cuts");
+    }
+    TEST_ASSERT_EQUAL_STRING("cuts: none, 2 lost", rig.run("cuts"));
+}
+
 void test_eject()
 {
     Rig rig;
@@ -438,7 +517,7 @@ void test_rewind()
 void test_unknown_or_empty_is_usage()
 {
     Rig rig;
-    const char* usage = "usage: cas mount <path> | status | eject | rewind";
+    const char* usage = "usage: cas mount <path> | status | cuts | eject | rewind";
     TEST_ASSERT_EQUAL_STRING(usage, rig.run(""));
     TEST_ASSERT_EQUAL_STRING(usage, rig.run(nullptr));
     TEST_ASSERT_EQUAL_STRING(usage, rig.run("play"));
@@ -631,6 +710,9 @@ int main()
     RUN_TEST(test_status_at_the_end);
     RUN_TEST(test_status_says_when_a_run_does_not_fit);
     RUN_TEST(test_status_counts_the_fsk_cuts);
+    RUN_TEST(test_cuts_without_a_log_or_without_cuts);
+    RUN_TEST(test_cuts_are_shown_only_with_the_tape_stopped);
+    RUN_TEST(test_cuts_say_how_many_were_lost);
     RUN_TEST(test_eject);
     RUN_TEST(test_rewind);
     RUN_TEST(test_unknown_or_empty_is_usage);

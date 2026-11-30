@@ -26,8 +26,8 @@
 //   are the same: nothing plays unless driving_ is true.
 //
 // - Issue #126 (diagnosis only): the player records every FSK run it cuts and plays again in a fixed,
-//   lock-free log; a third task, `cas_cuts` at priority 1, prints them to the console away from the loop
-//   that plays. Nothing it does changes what plays.
+//   lock-free log in RAM. `cas cuts` shows them, on the loop and only with the tape stopped: nothing is
+//   printed while it plays. Nothing it does changes what plays.
 //
 // Memory (ADR-011): the loader bank and the two segment tables are reserved once in PSRAM by
 // start(); nothing is allocated afterwards.
@@ -174,9 +174,7 @@ private:
     QueueHandle_t replies_ = nullptr;
     uint32_t sequence_ = 0;
     TaskHandle_t producer_ = nullptr;
-    rb::cassette::FskCutLog cutLog_;  // issue #126: written on the loop, read by cas_cuts
-    static void cutLogTask(void* self);
-    void logCuts() noexcept;
+    rb::cassette::FskCutLog cutLog_;  // issue #126: written by the player and read by `cas cuts`, on the loop
     bool attempted_ = false;
     uint8_t* bank_ = nullptr;
     rb::cassette::CasSegment* tableA_ = nullptr;

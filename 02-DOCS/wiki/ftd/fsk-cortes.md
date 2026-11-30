@@ -18,9 +18,9 @@ Ver en la consola y en `cas status` cada tirada FSK que el reproductor corta y r
 ## Scope
 
 - `rb_cassette/fsk_cut_log`: registro fijo de 16 eventos, un escritor (bucle de la casetera) y un lector, sin cerrojo ni asignación: cargas y almacenamientos atómicos de 32 bits.
-- `CassettePlayer::noteCut()`, llamado justo antes de cada `restartRun()` que corta una tirada con señal: cuenta por causa (`dry`, `output`, `loader`, `motor`, `switch`) y registra tiempo (ms del reloj del reproductor), segmento, offset de la tirada y valores entregados. Un corte = un evento; un corte de la salida visto con la caída de MOTOR cuenta como `output`, no como `motor`. `load()` pone los contadores a cero.
+- `CassettePlayer::noteCut()`, llamado justo antes de cada `restartRun()` que corta una tirada con señal: cuenta por causa (`dry`, `output`, `loader`, `motor`, `switch`) y registra tiempo (ms del reloj del reproductor), segmento, offset de la tirada y valores preparados (`valuesPrepared`: se cuentan por pieza entera al dársela al codificador, antes de enviarla; no es lo que llegó a DATA IN). Un corte = un evento; un corte de la salida visto con la caída de MOTOR cuenta como `output`, no como `motor`. `load()` pone los contadores a cero.
 - `cas status`: `, cuts N` al final; con N > 0, el desglose por causa. La respuesta sigue empezando por `<nombre>: ` (lo único que lee `CasTapeDeck`).
-- `CassetteService`: tarea `cas_cuts` (prioridad 1, cada 100 ms) que imprime los eventos con `ESP_LOGW`, fuera del bucle que reproduce. Si no se puede crear, solo avisa.
+- `cas cuts` (revisión H1): muestra el siguiente evento guardado en RAM, uno por llamada, en el bucle de la casetera y solo con la cinta parada (MOTOR apagado y sin señal saliendo). Mientras suena responde `cuts: tape playing (...)` y conserva los eventos. Dice cuántos se perdieron. Sin tarea propia ni `ESP_LOGW` durante la reproducción.
 - `tools/ci/check_atomic_calls.py` y CI: perfil `cutlog` sobre `fsk_cut_log.cpp.obj`.
 - Sin cambios: UART2, tiempos, búferes, generación FSK, lógica de repetición, `EspDataIn`.
 - No registra el fallo de la puerta de carga antes de la señal (no corta nada que haya salido por DATA IN).
@@ -37,14 +37,17 @@ Ver en la consola y en `cas status` cada tirada FSK que el reproductor corta y r
 - [x] Concurrencia real (`test_fsk_cut_log_concurrency`): productor y consumidor simultáneos, 20 000 eventos por corrida, consumidor rápido y lento, plazo de 30 s. Comprueba campos, orden, sin duplicados y perdidos = números saltados. Local: 30 corridas sin fallos.
 - [x] RED por mutantes del registro (3 corridas cada uno, todos fallan): sin comprobación tras copiar, sin ranura de más, perdidos mal contados, salto sin contar, publicar antes de escribir. Restaurado: pasa.
 - [x] CI de `69577da` verde (run 46340376029), con el paso ThreadSanitizer (clang, `RB_TSAN`, `__tsan_init` comprobado): 3/3 sin avisos de TSan. GCC rechaza `atomic_thread_fence` con TSan; por eso clang.
-- [ ] Revisión independiente.
+- [x] Revisión de `0f49b14`: H1 (`cas_cuts` imprimía durante la señal) y H2 (`valuesPushed` prometía más precisión de la real).
+- [x] H1/H2 RED: con `cas cuts` sin implementar fallan 4 pruebas de comandos (3 nuevas y el texto de uso). GREEN: `test_cassette_commands` 32 (1 ignorada); host 114/114; `tools/tests` OK.
+- [x] Mutantes de la protección de H1 (todos fallan): sin protección, sin MOTOR, sin señal. Restaurado: pasa.
+- [ ] Revisión independiente del nuevo SHA.
 - [ ] Prueba física: no autorizada.
 
 ## Riesgos
 
-- `cas_cuts` imprime por la consola UART0 a prioridad 1; no comparte recursos con UART2 ni con el RMT. Una ráfaga de más de 16 cortes en 100 ms pierde los más viejos en la consola (se avisa); `cas status` los cuenta todos.
+- El registro guarda los 16 cortes más recientes; con más, `cas cuts` pierde los más viejos y dice cuántos. `cas status` los cuenta todos.
+- Con MOTOR sin leer (M3a sin firmar), la protección solo mira la señal.
 - `cas status` es más largo: un nombre muy largo puede recortar el final de la respuesta (160 B).
-- La tarea nueva ocupa 3 KB de RAM interna al arrancar.
 
 ## Next
 

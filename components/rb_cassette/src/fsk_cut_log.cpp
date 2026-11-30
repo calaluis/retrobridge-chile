@@ -29,7 +29,7 @@ void FskCutLog::record(const FskCutEvent& event) noexcept
     slot[1].store(event.timeMs, std::memory_order_relaxed);
     slot[2].store(event.segment, std::memory_order_relaxed);
     slot[3].store(event.offset, std::memory_order_relaxed);
-    slot[4].store(event.valuesPushed, std::memory_order_relaxed);
+    slot[4].store(event.valuesPrepared, std::memory_order_relaxed);
     slot[5].store(event.runValues, std::memory_order_relaxed);
     slot[6].store(static_cast<uint32_t>(event.cause), std::memory_order_relaxed);
     written_.store(n + 1, std::memory_order_release);
@@ -52,7 +52,7 @@ bool FskCutLog::take(FskCutEvent& out, uint32_t& lost) noexcept
         copy.timeMs = slot[1].load(std::memory_order_relaxed);
         copy.segment = slot[2].load(std::memory_order_relaxed);
         copy.offset = slot[3].load(std::memory_order_relaxed);
-        copy.valuesPushed = slot[4].load(std::memory_order_relaxed);
+        copy.valuesPrepared = slot[4].load(std::memory_order_relaxed);
         copy.runValues = slot[5].load(std::memory_order_relaxed);
         copy.cause = static_cast<FskCutCause>(slot[6].load(std::memory_order_relaxed));
         std::atomic_thread_fence(std::memory_order_acquire);

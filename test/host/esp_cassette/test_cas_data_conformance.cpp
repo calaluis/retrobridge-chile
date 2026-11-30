@@ -16,6 +16,8 @@
 //   AC5 every byte on the line, in order, with the duration of its record's rate.
 //   AC6 the scheduling regime the others must hold under: turn jitter <= 3 ms, stalls <= 100 ms.
 //   AC7 the oracle passes AC1-AC5 and the mutant fails AC1.
+// Compatibility conclusions come only from the original tape (RB_CAS_SAMPLES/international_karate.cas, the
+// REAL tests); the synthetic copy of segments 1-14 (SIM tests) only checks the simulator and the oracle.
 // What it cannot prove: the RMT's timing (play_all() is instant), the real IDF, electrical levels, or what the
 // 65XE does with an idle: any difference measured here is the simulator's, not yet the hardware's.
 
@@ -238,7 +240,7 @@ void runPlayer(Run& run, const Plan& plan)
     player.load(source, Span<const CasSegment>(run.table, run.count), *dataIn);
     std::mt19937 rng(plan.seed);
     bool stalled = false;
-    const int64_t cap = s.nowUs + 300LL * 1000000LL;
+    const int64_t cap = s.nowUs + 900LL * 1000000LL;  // the whole original tape is ~6.5 min
     while (!player.atEnd() && player.segment() <= plan.lastSegment && s.nowUs < cap) {
         if (player.segment() != gate.segment) {
             gate.segment = player.segment();
@@ -267,7 +269,7 @@ void runPlayer(Run& run, const Plan& plan)
             (void)fake_idf::play_all();
         }
     }
-    TEST_ASSERT_TRUE_MESSAGE(s.nowUs < cap, "the player did not reach the end in 300 s of model time");
+    TEST_ASSERT_TRUE_MESSAGE(s.nowUs < cap, "the player did not reach the end in 900 s of model time");
     while (!fake_idf::tx_empty()) {
         fake_idf::tx_advance(1000);
     }
@@ -493,154 +495,261 @@ void assertHolds(const std::string& failed)
     }
 }
 
-constexpr uint32_t kBoot = 7;   // segments 1-8 (0-based 0..7): the 600-baud boot records
-constexpr uint32_t kAll = 13;   // segments 1-14
-constexpr int kSeg2 = 1;        // the first boot record (0-based)
+constexpr uint32_t kBoot = 7;    // segments 1-8 (0-based 0..7): the 600-baud boot records
+constexpr uint32_t kHead = 13;   // segments 1-14
+constexpr uint32_t kWhole = UINT32_MAX;
+constexpr int kSeg2 = 1;         // the first boot record (0-based)
+
+// The original tape: RB_CAS_SAMPLES/international_karate.cas (its SHA-256 is checked by the FTD, not here).
+// Compatibility conclusions come only from it; the synthetic copy only checks the simulator and the oracle.
+bool realTape(Bytes& file)
+{
+    const char* samples = std::getenv("RB_CAS_SAMPLES");
+    if (samples == nullptr) {
+        return false;
+    }
+    std::ifstream in(std::string(samples) + "/international_karate.cas", std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    file.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return true;
+}
+
+#define REAL_TAPE(file)                                                               \
+    Bytes file;                                                                       \
+    if (!realTape(file)) {                                                            \
+        TEST_IGNORE_MESSAGE("RB_CAS_SAMPLES/international_karate.cas not available"); \
+    }
+
+std::string withLabel(const std::string& label, const std::string& failed)
+{
+    return failed.empty() ? std::string() : "{" + label + ": " + failed + "} ";
+}
+
+// TC7 / AC7: the oracle passes and its mutant fails AC1.
+void caseTc7(const Bytes& file, uint32_t last, const char* tag)
+{
+    Run oracle;
+    oracle.file = file;
+    runOracle(oracle, false, last);
+    const std::string good = judge((std::string(tag) + " TC7 oracle").c_str(), oracle, last);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("", good.c_str(), "the oracle must hold AC1-AC5");
+    Run mutant;
+    mutant.file = file;
+    runOracle(mutant, true, last);
+    const std::string bad = judge((std::string(tag) + " TC7 mutant (1 ms idle after byte 1)").c_str(), mutant, last);
+    TEST_ASSERT_TRUE_MESSAGE(bad.find("AC1") != std::string::npos, "the mutant must fail AC1");
+}
+
+// TC1: exact 2 ms turns.
+std::string caseTc1(const Bytes& file, uint32_t play, uint32_t judgeLast, const char* label)
+{
+    Run run;
+    run.file = file;
+    Plan plan;
+    plan.lastSegment = play;
+    runPlayer(run, plan);
+    return judge(label, run, judgeLast);
+}
+
+// TC2: turn jitter 0.5, 1 and 3 ms, seeds 1-5; the boot records.
+std::string caseTc2(const Bytes& file, const char* tag)
+{
+    std::string all;
+    for (const uint32_t jitter : {500u, 1000u, 3000u}) {
+        for (uint32_t seed = 1; seed <= 5; ++seed) {
+            Run run;
+            run.file = file;
+            Plan plan;
+            plan.jitterUs = jitter;
+            plan.seed = seed;
+            plan.lastSegment = kBoot;
+            runPlayer(run, plan);
+            const std::string label =
+                std::string(tag) + " TC2 jitter " + std::to_string(jitter) + " us seed " + std::to_string(seed);
+            all += withLabel(label, judge(label.c_str(), run, kBoot));
+        }
+    }
+    return all;
+}
+
+// TC3: one stall of 5, 20 or 100 ms once segment 2 has had 1 or 66 bytes accepted.
+std::string caseTc3(const Bytes& file, const char* tag)
+{
+    std::string all;
+    for (const int64_t stall : {5000LL, 20000LL, 100000LL}) {
+        for (const uint32_t at : {1u, 66u}) {
+            Run run;
+            run.file = file;
+            Plan plan;
+            plan.stallSegment = kSeg2;
+            plan.stallAtByte = at;
+            plan.stallUs = stall;
+            plan.lastSegment = kBoot;
+            runPlayer(run, plan);
+            const std::string label = std::string(tag) + " TC3 stall " + std::to_string(stall / 1000) +
+                                      " ms at byte " + std::to_string(at);
+            all += withLabel(label, judge(label.c_str(), run, kBoot));
+        }
+    }
+    return all;
+}
+
+// TC4: send() refused for 3 ms once segment 2 has had byte 0 accepted.
+std::string caseTc4(const Bytes& file, const char* tag)
+{
+    Run run;
+    run.file = file;
+    Plan plan;
+    plan.refuseSegment = kSeg2;
+    plan.refuseAtByte = 1;
+    plan.refuseUs = 3000;
+    plan.lastSegment = kBoot;
+    runPlayer(run, plan);
+    TEST_ASSERT_TRUE_MESSAGE(run.refusals > 0, "the refusal window was never hit");
+    return judge((std::string(tag) + " TC4 refusal 3 ms at byte 1").c_str(), run, kBoot);
+}
+
+// TC5: the records above 600 baud: inner idles, the 256-byte boundaries reported apart.
+std::string caseTc5(const Bytes& file, uint32_t last, const char* tag)
+{
+    Run run;
+    run.file = file;
+    Plan plan;
+    plan.lastSegment = last;
+    runPlayer(run, plan);
+    return judge((std::string(tag) + " TC5 exact turns, records above 600 baud").c_str(), run, last, 601);
+}
+
+// TC6: only the transitions: silence before each record (AC3), the line empty while the RMT has the pin (AC4).
+std::string caseTc6(const Bytes& file, uint32_t last, const char* tag)
+{
+    Run run;
+    run.file = file;
+    Plan plan;
+    plan.lastSegment = last;
+    runPlayer(run, plan);
+    const std::string failed = judge((std::string(tag) + " TC6 transitions").c_str(), run, last);
+    std::string transitions;
+    const std::size_t at = failed.find("AC3");
+    if (at != std::string::npos) {
+        transitions += failed.substr(at, failed.find(']', at) - at + 1);
+    }
+    if (!run.ac4.empty()) {
+        transitions += " AC4";
+    }
+    return transitions;
+}
 
 }  // namespace
 
 void setUp() {}
 void tearDown() {}
 
-// TC7 / AC7: the oracle passes on the model and its mutant fails AC1 (and only the sync idle).
-void test_tc7_oracle_passes_and_mutant_fails()
-{
-    Run oracle;
-    oracle.file = karateHead();
-    runOracle(oracle, false);
-    const std::string good = judge("TC7 oracle", oracle, kAll);
-    TEST_ASSERT_EQUAL_STRING_MESSAGE("", good.c_str(), "the oracle must hold AC1-AC5");
+// --- The original tape (RB_CAS_SAMPLES): the only source for compatibility conclusions. ---
 
-    Run mutant;
-    mutant.file = karateHead();
-    runOracle(mutant, true);
-    const std::string bad = judge("TC7 mutant (1 ms idle after byte 1)", mutant, kAll);
-    TEST_ASSERT_TRUE_MESSAGE(bad.find("AC1") != std::string::npos, "the mutant must fail AC1");
-}
-
-// TC1: exact 2 ms turns, the 600-baud boot records (segments 2, 4, 6, 8).
-void test_tc1_boot_records_exact_turns()
+// Its structure through CasIndex: 213 segments (the bench's `cas status` said segment 14/213).
+void test_real_structure()
 {
+    REAL_TAPE(file);
     Run run;
-    run.file = karateHead();
-    runPlayer(run, Plan{});
-    assertHolds(judge("TC1 exact turns, boot records", run, kBoot));
-}
-
-// TC2: turn jitter 0.5, 1 and 3 ms, seeds 1-5.
-void test_tc2_boot_records_jitter()
-{
-    std::string all;
-    for (const uint32_t jitter : {500u, 1000u, 3000u}) {
-        for (uint32_t seed = 1; seed <= 5; ++seed) {
-            Run run;
-            run.file = karateHead();
-            Plan plan;
-            plan.jitterUs = jitter;
-            plan.seed = seed;
-            runPlayer(run, plan);
-            const std::string label = "TC2 jitter " + std::to_string(jitter) + " us seed " + std::to_string(seed);
-            const std::string failed = judge(label.c_str(), run, kBoot);
-            if (!failed.empty()) {
-                all += "{" + label + ": " + failed + "} ";
-            }
+    run.file = file;
+    index(run);
+    std::printf("\n[REAL structure] %zu bytes, %u segments\n  seg kind   gap chunks length baud offset\n",
+                file.size(), static_cast<unsigned>(run.count));
+    uint32_t data = 0;
+    uint32_t bytes = 0;
+    for (uint32_t k = 0; k < run.count; ++k) {
+        const CasSegment& s = run.table[k];
+        if (s.kind == SegmentKind::Data) {
+            ++data;
+            bytes += s.length;
+        }
+        if (k <= kHead) {
+            std::printf("  %3u %-4s %5u %3u %6u %5u %6u\n", static_cast<unsigned>(k + 1),
+                        s.kind == SegmentKind::Data ? "data" : "fsk", static_cast<unsigned>(s.gapMs),
+                        static_cast<unsigned>(s.chunks), static_cast<unsigned>(s.length),
+                        static_cast<unsigned>(s.baud), static_cast<unsigned>(s.offset));
         }
     }
-    assertHolds(all);
+    std::printf("  data segments %u, record bytes %u\n", static_cast<unsigned>(data), static_cast<unsigned>(bytes));
+    TEST_ASSERT_EQUAL_UINT32(213, run.count);
+    TEST_ASSERT_EQUAL_UINT32(106, data);
 }
 
-// TC3: one stall of 5, 20 or 100 ms when segment 2 has had 1 or 66 bytes accepted.
-void test_tc3_boot_records_stalls()
+void test_real_tc7_oracle_passes_and_mutant_fails()
 {
-    std::string all;
-    for (const int64_t stall : {5000LL, 20000LL, 100000LL}) {
-        for (const uint32_t at : {1u, 66u}) {
-            Run run;
-            run.file = karateHead();
-            Plan plan;
-            plan.stallSegment = kSeg2;
-            plan.stallAtByte = at;
-            plan.stallUs = stall;
-            runPlayer(run, plan);
-            const std::string label = "TC3 stall " + std::to_string(stall / 1000) + " ms at byte " + std::to_string(at);
-            const std::string failed = judge(label.c_str(), run, kBoot);
-            if (!failed.empty()) {
-                all += "{" + label + ": " + failed + "} ";
-            }
-        }
-    }
-    assertHolds(all);
+    REAL_TAPE(file);
+    caseTc7(file, kWhole, "REAL");
 }
 
-// TC4: send() refused for 3 ms once segment 2 has had byte 0 accepted (refused at byte 1).
-void test_tc4_boot_record_refusal()
+void test_real_tc1_exact_turns_all_records()
 {
-    Run run;
-    run.file = karateHead();
-    Plan plan;
-    plan.refuseSegment = kSeg2;
-    plan.refuseAtByte = 1;
-    plan.refuseUs = 3000;
-    runPlayer(run, plan);
-    TEST_ASSERT_TRUE_MESSAGE(run.refusals > 0, "the refusal window was never hit");
-    assertHolds(judge("TC4 refusal 3 ms at byte 1", run, kBoot));
+    REAL_TAPE(file);
+    assertHolds(caseTc1(file, kWhole, kWhole, "REAL TC1 exact turns, all records"));
 }
 
-// TC5: the 750-baud records (844, 28 and 257 bytes): inner idles, the 256-byte boundaries reported apart.
-void test_tc5_750_baud_records()
+void test_real_tc2_boot_records_jitter()
 {
-    Run run;
-    run.file = karateHead();
-    runPlayer(run, Plan{});
-    assertHolds(judge("TC5 exact turns, 750-baud records", run, kAll, 750, 750));
+    REAL_TAPE(file);
+    assertHolds(caseTc2(file, "REAL"));
 }
 
-// TC6: the transitions: silence before each record (AC3) and the line empty while the RMT has the pin (AC4).
-void test_tc6_transitions()
+void test_real_tc3_boot_records_stalls()
 {
-    Run run;
-    run.file = karateHead();
-    runPlayer(run, Plan{});
-    const std::string failed = judge("TC6 transitions, all records", run, kAll);
-    std::string transitions;
-    if (failed.find("AC3") != std::string::npos) {
-        transitions += failed.substr(failed.find("AC3"), failed.find(']', failed.find("AC3")) - failed.find("AC3") + 1);
-    }
-    if (!run.ac4.empty()) {
-        transitions += " AC4";
-    }
-    assertHolds(transitions);
+    REAL_TAPE(file);
+    assertHolds(caseTc3(file, "REAL"));
 }
 
-// Optional: TC1 on the real international_karate.cas, segments 1-14 (RB_CAS_SAMPLES).
-void test_tc1_real_karate()
+void test_real_tc4_boot_record_refusal()
 {
-    const char* samples = std::getenv("RB_CAS_SAMPLES");
-    if (samples == nullptr) {
-        TEST_IGNORE_MESSAGE("RB_CAS_SAMPLES not set");
-    }
-    std::ifstream in(std::string(samples) + "/international_karate.cas", std::ios::binary);
-    if (!in) {
-        TEST_IGNORE_MESSAGE("international_karate.cas not found");
-    }
-    Run run;
-    run.file.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    Plan plan;
-    plan.lastSegment = kAll;
-    runPlayer(run, plan);
-    assertHolds(judge("TC1 real karate, segments 1-14", run, kAll));
+    REAL_TAPE(file);
+    assertHolds(caseTc4(file, "REAL"));
 }
+
+void test_real_tc5_records_above_600_baud()
+{
+    REAL_TAPE(file);
+    assertHolds(caseTc5(file, kWhole, "REAL"));
+}
+
+void test_real_tc6_transitions()
+{
+    REAL_TAPE(file);
+    assertHolds(caseTc6(file, kWhole, "REAL"));
+}
+
+// --- Synthetic copy of segments 1-14: checks the simulator and the oracle only, never compatibility. ---
+
+void test_sim_tc7_oracle_passes_and_mutant_fails() { caseTc7(karateHead(), kHead, "SIM"); }
+void test_sim_tc1_exact_turns()
+{
+    assertHolds(caseTc1(karateHead(), kHead, kBoot, "SIM TC1 exact turns, boot records"));
+}
+void test_sim_tc2_jitter() { assertHolds(caseTc2(karateHead(), "SIM")); }
+void test_sim_tc3_stalls() { assertHolds(caseTc3(karateHead(), "SIM")); }
+void test_sim_tc4_refusal() { assertHolds(caseTc4(karateHead(), "SIM")); }
+void test_sim_tc5_750_baud() { assertHolds(caseTc5(karateHead(), kHead, "SIM")); }
+void test_sim_tc6_transitions() { assertHolds(caseTc6(karateHead(), kHead, "SIM")); }
 
 int main()
 {
     UNITY_BEGIN();
-    RUN_TEST(test_tc7_oracle_passes_and_mutant_fails);
-    RUN_TEST(test_tc1_boot_records_exact_turns);
-    RUN_TEST(test_tc2_boot_records_jitter);
-    RUN_TEST(test_tc3_boot_records_stalls);
-    RUN_TEST(test_tc4_boot_record_refusal);
-    RUN_TEST(test_tc5_750_baud_records);
-    RUN_TEST(test_tc6_transitions);
-    RUN_TEST(test_tc1_real_karate);
+    RUN_TEST(test_real_structure);
+    RUN_TEST(test_real_tc7_oracle_passes_and_mutant_fails);
+    RUN_TEST(test_real_tc1_exact_turns_all_records);
+    RUN_TEST(test_real_tc2_boot_records_jitter);
+    RUN_TEST(test_real_tc3_boot_records_stalls);
+    RUN_TEST(test_real_tc4_boot_record_refusal);
+    RUN_TEST(test_real_tc5_records_above_600_baud);
+    RUN_TEST(test_real_tc6_transitions);
+    RUN_TEST(test_sim_tc7_oracle_passes_and_mutant_fails);
+    RUN_TEST(test_sim_tc1_exact_turns);
+    RUN_TEST(test_sim_tc2_jitter);
+    RUN_TEST(test_sim_tc3_stalls);
+    RUN_TEST(test_sim_tc4_refusal);
+    RUN_TEST(test_sim_tc5_750_baud);
+    RUN_TEST(test_sim_tc6_transitions);
     return UNITY_END();
 }

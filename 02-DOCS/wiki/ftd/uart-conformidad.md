@@ -22,7 +22,8 @@ Comportamiento de `lib/bus/sio/cassette.cpp` en cf3382f, descrito con palabras p
 - `test/host/fakes/idf/fake_idf.{hpp,cpp}` (solo pruebas): `txLineLog` / `txLine`. Con el indicador activado, cada byte que entra al registro de desplazamiento anota el instante de su bit de inicio y su duración: la salida efectiva, no la aceptación por `send()`. Viene apagado por defecto, así que las demás pruebas no cambian.
 - `test/host/esp_cassette/test_cas_data_conformance.cpp`:
   - `CassettePlayer` real con `EspDataIn` real (UART2 compartida, anillo TX de 2048, `txWaitIdleOnly`), en el orden de `CassetteTick`: `tick()` y después `pump()`.
-  - La cinta sintética copia los segmentos 1–14 de `international_karate.cas`: cabeceras, gaps, longitudes y velocidades. Los bytes son generados, salvo `55 55` y el tipo.
+  - Pruebas `REAL`: el archivo original `international_karate.cas` (`RB_CAS_SAMPLES`), los 213 segmentos. Son la única base de las conclusiones.
+  - Pruebas `SIM`: copia sintética de los segmentos 1–14, solo para comprobar el simulador y el oráculo.
   - Oráculo: emisor de referencia según la descripción de arriba. Mutante: el mismo emisor con 1 ms de pausa tras el byte 1.
 - `test/host/CMakeLists.txt`: `option(RB_CONFORMANCE ... OFF)`. Con `-DRB_CONFORMANCE=ON` se añade la prueba con la etiqueta `conformance`.
 - Sin cambios en `CassettePlayer`, `EspDataIn`, UART2, RMT ni en ningún código de producción.
@@ -37,45 +38,72 @@ Comportamiento de `lib/bus/sio/cassette.cpp` en cf3382f, descrito con palabras p
 - AC6: régimen de turnos (jitter ≤ 3 ms, paradas ≤ 100 ms) bajo el que deben cumplirse AC1–AC5.
 - AC7: el oráculo cumple AC1–AC5 y el mutante falla AC1.
 
+## Muestra original
+
+- Archivo: `international_karate.cas` suministrado por el responsable (`D:\Consolas\atari800\Dogdark`), 29 256 bytes.
+- SHA-256: `58ee0da3c158a9ed70e3614e80b7a913c93d5554fb59c72eb95744339c86bf80`.
+- Estructura leída con `CasIndex` (`test_real_structure`) y, aparte, con un recorrido propio de cabeceras: 216 chunks (1 `FUJI`, 2 `baud`, 107 `fsk `, 106 `data`), 213 segmentos, 27 100 bytes de registro.
+  - 4 registros de 132 B a 600 baud (segmentos 2, 4, 6, 8).
+  - 102 registros a 750 baud: uno de 844 B (seg 10), uno de 28 B (seg 12) y 100 de 257 B, con gaps de 261 a 503 ms.
+  - Todos los registros empiezan por `55 55`. Las tiradas FSK son de 2 valores (`0,3` en 55, `0,6` en 48, y `0,1`, `0,9`, `0,10`).
+- Los 213 segmentos coinciden con el `segment 14/213` del ensayo `23fa062`. No hay registro del SHA-256 de la cinta usada en ese ensayo, así que la identidad del archivo cargado en el banco es probable, no verificada.
+
 ## Checklist
 
 - [x] Registro por byte en `fake_idf`, apagado por defecto.
-- [x] TC1–TC7 implementados. TC1 opcional sobre la cinta real con `RB_CAS_SAMPLES`.
-- [x] AC7: el oráculo cumple todo y el mutante falla AC1 (pausa 1–2 = 1000 µs en los 7 registros).
-- [x] Pausas internas separadas de las pausas en límites de 256 bytes (columna aparte en la tabla; no cuentan para AC2).
-- [x] Suite normal sin cambios: 114/114 con `RB_CONFORMANCE=OFF`, sin ninguna prueba `conformance`.
+- [x] TC1–TC7 sobre los registros reales del archivo original (pruebas `REAL`, con `RB_CAS_SAMPLES`). Sin el archivo quedan en IGNORE.
+- [x] Pruebas sintéticas conservadas solo como comprobación del simulador y del oráculo (pruebas `SIM`).
+- [x] AC7 con la cinta real: el oráculo cumple AC1–AC5 en los 106 registros; el mutante falla AC1 en los 106.
+- [x] Pausas internas separadas de las de los límites de 256 bytes.
+- [x] Suite normal sin cambios: 114/114 con `RB_CONFORMANCE=OFF` (la prueba no se compila sin la opción).
 - [ ] Revisión independiente de los resultados.
+- [ ] SHA-256 de la cinta usada en el banco (pendiente: no se registró en el ensayo).
 
-## Resultados (simulador, `fake_idf`)
+## Resultados con la cinta original (simulador, `fake_idf`)
+
+Criterios sin cambios. Cada caso compara el reproductor real con el oráculo sobre los mismos registros reales.
 
 | Caso | Resultado | Lo medido |
 |---|---|---|
-| TC7 oráculo / mutante | GREEN | Oráculo: todas las pausas internas y de límite son 0. Mutante: AC1 falla en los 7 registros (1000 µs). |
-| TC1 turnos exactos de 2 ms, registros de arranque (600 baud) | RED: AC1, AC2 en seg 2 y 6 | Pausa de 1333 µs entre los bytes 0 y 1. Una por registro. |
-| TC2 jitter 0,5 / 1 / 3 ms, semillas 1–5 | RED en las 15 corridas: AC1 y AC2 | Peor pausa de sincronía 2050 µs; peor pausa interna 2431 µs. Hasta 9 pares con pausa por registro. |
-| TC3 parada de 5 / 20 / 100 ms en el byte 1 o 66 del seg 2 | RED: AC1, AC2 | La parada sale entera en la línea: 1333 / 3333 / 83 333 µs. |
-| TC4 `send()` rechazado 3 ms en el byte 1 del seg 2 | RED: AC1, AC2 | Pausa 0–1 de 5333 µs. |
-| TC5 registros de 750 baud (844, 28, 257 B) | GREEN | Sin pausas internas. Límites de 256 bytes: 0 µs. |
-| TC6 transiciones (AC3, AC4) | GREEN | Silencios dentro de la ventana. Ninguna violación de AC4. |
-| TC1 sobre la cinta real | IGNORE | `RB_CAS_SAMPLES` no estaba definido en esta corrida. |
+| TC7 oráculo / mutante (106 registros) | GREEN | Oráculo: pausas internas y de límite 0; silencio − gap × 999 µs entre 300 y 1000 µs. Mutante: AC1 falla en los 106. |
+| TC1 turnos exactos, cinta entera | RED: AC1/AC2 en 50 de 106, AC3 en 105 de 105 | Pausa de sincronía hasta 1333 µs. Silencio entre registros 19,4–23,2 ms más largo que gap × 999 µs. |
+| TC2 jitter 0,5 / 1 / 3 ms, semillas 1–5, registros de arranque | RED en las 15 corridas: AC1, AC2, AC3 | Pausa de sincronía hasta 2050 µs; interna hasta 2431 µs; silencio de más 20,9–26,8 ms. |
+| TC3 parada de 5 / 20 / 100 ms en el seg 2 | RED: AC1, AC2, AC3 | La parada sale entera en la línea: 1333 / 3333 / 83 333 µs. |
+| TC4 `send()` rechazado 3 ms en el byte 1 del seg 2 | RED: AC1, AC2, AC3 | Pausa 0–1 de 5333 µs. |
+| TC5 registros de 750 baud (102) | RED: AC1/AC2 en 48, AC3 en 102 | Pausa de sincronía de 666 µs. Límites de 256 bytes: 0 µs. |
+| TC6 transiciones | RED: AC3 en 105 de 105; AC4 sin violaciones | Silencio de más 19,4–23,2 ms antes de cada registro. La línea siempre está vacía cuando el RMT tiene el pin. |
 
-Lectura (solo del simulador): `CassettePlayer::playBytes` reparte los bytes con su reloj virtual en turnos de 2 ms. El primer byte de un registro sale solo, y el segundo llega a la línea cuando ella ya terminó el primero. Después, la línea va algo más lenta que el reloj virtual (16 667 µs por byte frente a 16 666,7 µs) y los bytes quedan encadenados. Con jitter, paradas o rechazos aparecen pausas también dentro del registro. El emisor de referencia escribe el registro de una vez y nunca deja pausas.
+Medido con la cinta sintética (`SIM`), solo como comprobación del simulador: TC5 y TC6 salían GREEN. Las tiradas FSK inventadas (10 ms por valor) daban a AC3 un margen de 30 ms que ocultaba el silencio de más, y los registros de 750 baud no reproducían la pausa de 666 µs. Por eso las conclusiones salen solo de la cinta original.
 
-No se ha probado si el 65XE tolera esas pausas ni si el hardware las reproduce. Tampoco se ha probado que sean la causa del BOOT ERROR del ensayo `23fa062`.
+Lectura (solo del simulador; no atribuida al hardware): `CassettePlayer::playBytes` reparte los bytes con su reloj virtual en turnos de 2 ms. El primer byte de un registro sale solo tras un byte de presupuesto, y el segundo llega a la línea cuando ya terminó el primero. El silencio entre registros es unos 20 ms más largo que el gap; esa cifra es del orden de un byte a 600 baud (16,7 ms) más los turnos, pero esa explicación no está probada. El emisor de referencia escribe el registro de una vez y espera exactamente el gap.
+
+### Verificado
+
+- El archivo original, su SHA-256 y su estructura (213 segmentos, 106 registros) con `CasIndex`.
+- En `fake_idf`, con los registros reales: el oráculo según FujiNet cf3382f no deja pausas, y el reproductor actual sí (AC1, AC2) y alarga el silencio entre registros (AC3).
+- AC4 se cumple en toda la cinta. AC5 (contenido y duración de cada byte) se cumple en todos los casos.
+
+### Pendiente
+
+- Que el hardware (ESP32 + 65XE) reproduzca estas diferencias, y que el 65XE las tolere o no.
+- Que estas diferencias sean la causa del BOOT ERROR del ensayo `23fa062`.
+- La identidad exacta de la cinta del banco (SHA-256 no registrado).
+- El tiempo real de las tiradas FSK (`play_all()` es instantáneo).
+- No se declara compatibilidad con FujiNet: con la cinta original, el reproductor no cumple AC1, AC2 ni AC3 en el simulador.
 
 ## Reproducir
 
 ```powershell
 cmake -S test/host -B build-conf -G Ninja -DRB_CONFORMANCE=ON
 cmake --build build-conf --target test_cas_data_conformance
-build-conf/test_cas_data_conformance.exe
+$env:RB_CAS_SAMPLES = 'D:/Consolas/atari800/Dogdark'; build-conf/test_cas_data_conformance.exe
 ```
 
 ## Riesgos
 
 - `play_all()` reproduce el RMT al instante: AC3 no mide el tiempo real de las tiradas FSK.
 - `fake_idf` modela el anillo, la FIFO y el registro de desplazamiento, pero no es el IDF real.
-- La cinta sintética reproduce cabeceras y tiempos de la real, no sus bytes.
+- La cinta sintética no sirve para conclusiones de compatibilidad: sus tiradas FSK no son las reales.
 
 ## Next
 

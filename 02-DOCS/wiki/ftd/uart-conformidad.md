@@ -671,7 +671,7 @@ Cómo se respetan las condiciones de la autorización:
 - **S0 y S1 sin entrega:** un registro parcial no cumple `sentInRecord_ == length`, y uno pendiente no cumple `drained()`.
 - **Descarte y Lost:** la salida de descarte no cumple `paced()`. Con Lost, la salida ya es la de descarte.
 
-**Punto para el revisor:** si el segmento siguiente es FSK, los turnos posteriores con MOTOR apagado ejecutan la precarga existente del cargador durante el gap. Es un comportamiento anterior a H6, y el propietario precarga con MOTOR apagado. Lee la tirada al banco, pero no transmite ni cuenta tiempo de gap. Caracterizado en `test_h6_1_then_fsk_characterizes_the_preload_with_motor_off` (revisión de `78cf510`): el turno N entrega y retorna; el turno N + 1, con MOTOR apagado, arranca el cargador (`FskLoader::start()`, sin lectura); la primera lectura de la cinta la hace el productor (`FskLoader::step()`) después de N + 1. Comportamiento sin cambios; decisión del mantenedor pendiente.
+**Punto para el revisor:** si el segmento siguiente es FSK, los turnos posteriores con MOTOR apagado ejecutan la precarga existente del cargador durante el gap. Es un comportamiento anterior a H6, y el propietario precarga con MOTOR apagado. Lee la tirada al banco, pero no transmite ni cuenta tiempo de gap. Caracterizado en `test_h6_1_then_fsk_characterizes_the_preload_with_motor_off` (revisión de `78cf510`): el turno N entrega y retorna; el turno N + 1, con MOTOR apagado, arranca el cargador (`FskLoader::start()`, sin lectura); la primera lectura de la cinta la hace el productor (`FskLoader::step()`) después de N + 1. Comportamiento sin cambios. **Decisión del mantenedor (2026-11-30): se acepta la precarga.** La lectura de la tirada FSK con MOTOR apagado tras una entrega H6.1 está permitida: no transmite, no cuenta el gap y sigue la precarga existente.
 
 #### Resultados
 
@@ -769,7 +769,7 @@ La sección del protocolo de la revisión anterior queda corregida así.
 #### Pendiente
 
 - Sin autorizar: H6.2 (CA-H6-4 y CA-H6-5 en RED), A2, cambios de UART2 o RMT reales y cambios de AC1–AC5.
-- Decidir si la precarga FSK con MOTOR apagado después de una entrega por H6.1 es aceptable.
+- Precarga FSK con MOTOR apagado tras una entrega H6.1: aceptada por el mantenedor (2026-11-30).
 - La medida en FujiNet original sigue necesitando autorización expresa.
 - Sin firmware, flash, PR, fusión ni cierre de #126.
 

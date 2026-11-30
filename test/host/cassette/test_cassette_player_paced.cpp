@@ -719,6 +719,78 @@ void test_h6_1_not_paced_output_never_delivers_with_motor_off()
     TEST_ASSERT_EQUAL(static_cast<int>(sent), static_cast<int>(bytes.sent.size()));
 }
 
+// H6.1 followed at once by an FSK run (characterization, review of 78cf510; behaviour kept as it is, pending the
+// maintainer's decision). The delivery tick (N) returns before the preload: no send, no tape read, no loader start.
+// The next tick with MOTOR still off (N + 1) starts the loader for the run (startLoader -> FskLoader::start, which
+// reads nothing). The first tape read of the run happens in the producer (FskLoader::step(), CassetteService::produce()
+// on the device), after N + 1, with MOTOR off. Nothing is pushed and the run's gap counts only once MOTOR is back.
+void test_h6_1_then_fsk_characterizes_the_preload_with_motor_off()
+{
+    Tape t;
+    const Bytes record = pattern(20, 1);
+    t.records.push_back(record);
+    Bytes values;
+    for (int i = 0; i < 200; ++i) {
+        values.push_back(5);
+        values.push_back(0);
+    }
+    t.file = chunk("FUJI", 0, {}) + chunk("baud", 600, {}) + chunk("data", 250, record) + chunk("fsk ", 100, values);
+    MemoryTapeSource index(Span<const uint8_t>(t.file.data(), t.file.size()));
+    const CasIndexResult built = CasIndex::build(index, Span<CasSegment>(t.table, 64));
+    TEST_ASSERT_EQUAL(static_cast<int>(CasStatus::Ok), static_cast<int>(built.status));
+    t.count = built.count;
+    TEST_ASSERT_EQUAL_UINT32(2, t.count);
+    H61Rig rig(std::move(t));
+    rig.toPending();
+    rig.motor.motor = false;
+    const uint32_t calls = rig.line.sendCalls;
+    const uint32_t reads = rig.source.reads;
+    int tickN = -1;
+    for (int i = 0; i < 1000 && tickN < 0; ++i) {
+        rig.line.advance(2000);
+        rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, rig.line, rig.wave);
+        if (rig.player.segment() == 1) {
+            tickN = i;
+        }
+    }
+    TEST_ASSERT_TRUE(tickN >= 0);
+    // Tick N: delivered and returned before the preload.
+    TEST_ASSERT_TRUE(rig.player.phase() == rb::cassette::PlayerPhase::Gap);
+    TEST_ASSERT_TRUE(rig.loader.state() == rb::cassette::LoaderState::Idle);
+    TEST_ASSERT_EQUAL_UINT32(calls, rig.line.sendCalls);
+    TEST_ASSERT_EQUAL_UINT32(reads, rig.source.reads);
+    // Tick N + 1, MOTOR still off: the loader is started; start() reads nothing.
+    rig.line.advance(2000);
+    rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, rig.line, rig.wave);
+    TEST_ASSERT_TRUE(rig.loader.state() == rb::cassette::LoaderState::Loading);
+    TEST_ASSERT_EQUAL_UINT32(reads, rig.source.reads);
+    // The producer, MOTOR still off: its first step reads the tape.
+    (void)rig.loader.step();
+    TEST_ASSERT_TRUE(rig.source.reads > reads);
+    while (rig.loader.step() == rb::cassette::LoaderStep::Progress) {
+    }
+    // 5 s more with MOTOR off: the run waits in its gap, nothing sent or pushed.
+    for (int i = 0; i < 2500; ++i) {
+        rig.line.advance(2000);
+        rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, rig.line, rig.wave);
+        TEST_ASSERT_TRUE(rig.player.phase() == rb::cassette::PlayerPhase::Gap);
+    }
+    TEST_ASSERT_EQUAL_UINT32(calls, rig.line.sendCalls);
+    // MOTOR back: the gap counts from now (100 ms), then the run plays.
+    rig.motor.motor = true;
+    const int64_t motorOn = rig.line.now;
+    int64_t leftGap = -1;
+    for (int i = 0; i < 1000 && leftGap < 0; ++i) {
+        rig.line.advance(2000);
+        rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, rig.line, rig.wave);
+        if (rig.player.phase() != rb::cassette::PlayerPhase::Gap) {
+            leftGap = rig.line.now;
+        }
+    }
+    TEST_ASSERT_TRUE(leftGap >= motorOn + 100 * 999);
+    TEST_ASSERT_EQUAL(20, static_cast<int>(rig.line.line.size()));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -737,5 +809,6 @@ int main()
     RUN_TEST(test_h6_1_last_record_in_s2_with_motor_off_ends_the_tape);
     RUN_TEST(test_h6_1_never_delivers_from_the_discard_output);
     RUN_TEST(test_h6_1_not_paced_output_never_delivers_with_motor_off);
+    RUN_TEST(test_h6_1_then_fsk_characterizes_the_preload_with_motor_off);
     return UNITY_END();
 }

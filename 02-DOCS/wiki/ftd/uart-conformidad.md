@@ -671,7 +671,7 @@ Cómo se respetan las condiciones de la autorización:
 - **S0 y S1 sin entrega:** un registro parcial no cumple `sentInRecord_ == length`, y uno pendiente no cumple `drained()`.
 - **Descarte y Lost:** la salida de descarte no cumple `paced()`. Con Lost, la salida ya es la de descarte.
 
-**Punto para el revisor:** si el segmento siguiente es FSK, los turnos posteriores con MOTOR apagado ejecutan la precarga existente del cargador durante el gap. Es un comportamiento anterior a H6, y el propietario precarga con MOTOR apagado. Lee la tirada al banco, pero no transmite ni cuenta tiempo de gap. No hay prueba con FSK detrás de un registro entregado por H6.1.
+**Punto para el revisor:** si el segmento siguiente es FSK, los turnos posteriores con MOTOR apagado ejecutan la precarga existente del cargador durante el gap. Es un comportamiento anterior a H6, y el propietario precarga con MOTOR apagado. Lee la tirada al banco, pero no transmite ni cuenta tiempo de gap. Caracterizado en `test_h6_1_then_fsk_characterizes_the_preload_with_motor_off` (revisión de `78cf510`): el turno N entrega y retorna; el turno N + 1, con MOTOR apagado, arranca el cargador (`FskLoader::start()`, sin lectura); la primera lectura de la cinta la hace el productor (`FskLoader::step()`) después de N + 1. Comportamiento sin cambios; decisión del mantenedor pendiente.
 
 #### Resultados
 

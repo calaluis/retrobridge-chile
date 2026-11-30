@@ -974,6 +974,36 @@ Todos detectados: sin desvincular, sin nivel, con nivel 0, sin enrutado GPIO, y 
 - El efecto en el 65XE solo se ve en la placa: desaparición del aviso `GPIO 21 is not usable` y carga repetida de `international_karate.cas`. Necesita autorización expresa de firmware y flash.
 - A2.3 y A2.4 siguen aplazados.
 
+### Ensayo físico de `a37bc8e` (2026-11-30, FN32ROV-1.3-Q24 + 65XE)
+
+**Decisión del mantenedor (2026-11-30): aceptación funcional.** `international_karate.cas` cargó y el juego corrió en el 65XE con `a37bc8e`, sin fallos observados.
+
+Firmware usado:
+
+- Paquete `menu-sio-cinta` de `a37bc8e`, de la run 46528944628 (`workflow_dispatch`). Verificador del paquete: OK.
+- Flasheo por USB: `write_flash` y `verify_flash`, 3/3 con el digest coincidente.
+- Arranque: `App version: a37bc8e`, 0 panics. Hubo un `flash read err` recuperado con un reinicio por watchdog, como en la PR #130.
+
+Registro:
+
+- Archivo: `retrobridge-registros-2026-11-30T23-24-47-334Z.txt`, exportado por el mantenedor desde el panel de diagnóstico. 353 líneas.
+- Se guarda fuera del repositorio, en `retrobridge-chile-respaldos-126/prueba-a37bc8e-2026-11-30/`, con `SHA256SUMS` (`f32147c4a46ad5d2…`). Puede contener datos de red, así que no entra en Git.
+- La captura propia por COM3 se cortó a los 31 s («Acceso denegado» al perder el USB): esa carga no tiene registro serie.
+
+Hallazgos, registrados sin corregir:
+
+- **El aviso `rmt: GPIO 21 is not usable` sigue apareciendo:** 103 veces, sin impedir la carga. El cambio de `a37bc8e` desvincula UART2 del pin en la matriz GPIO, pero no quita el aviso.
+  - Hipótesis sin verificar: el aviso sale de la reserva de pines de ESP-IDF, que hace `uart_set_pin`, y no del enrutado.
+- **0 BOOT ERROR, 0 panics, 0 `FSK run dropped`** y ningún fallo de devolución del pin en el registro.
+- **MOTOR off** observado después de 445,834 s.
+- **El búfer del registro se llenó:** «76 líneas perdidas (búfer lleno)». Falta el principio de la carga.
+- **Posibles anomalías del contador de tiempo**, señaladas por el mantenedor y sin analizar.
+- **Atribución:** una carga correcta no es una tasa, y una carga anterior ya había sido correcta con otro firmware. Por eso el éxito **no** se atribuye solo al cambio de GPIO21. `a37bc8e` incluye todo el alcance de la rama: registro de cortes, ritmo de línea (alternativa A, H5/S1), H6.1, H6.2, A2.1, A2.2 y GPIO21.
+
+#### Siguiente paso
+
+PR de `diag/uart-conformidad` hacia `main`, vinculada a #126, sin fusionar hasta la revisión y aprobación del mantenedor. A2.3 y A2.4 siguen aplazados, y AC1–AC5 no cambian.
+
 ## Reproducir
 
 ```powershell

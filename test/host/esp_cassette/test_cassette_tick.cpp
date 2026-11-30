@@ -1013,12 +1013,15 @@ void test_ca_h6_4_confirmed_release_in_s1_delivers_the_record()
     TEST_ASSERT_TRUE_MESSAGE(c.s.written == cat(kRec1, kRec2), "the record confirmed by the release was sent again");
 }
 
-// CA-H6-5 (H6.2, last record; needs the owner's decision): release in S1 on the tape's last record. Once
-// giveBack() == Uart, the record is delivered and the tape did end: the end is published, never before UART2 is
-// empty.
-void test_ca_h6_5_confirmed_release_of_the_last_record_publishes_the_end()
+// CA-H6-5 (H6.2, last record; approved by the owner on the review of e39c90b): release in S1 on the tape's last
+// record. Once giveBack() == Uart, the record is delivered and the tape did end. The end is never published before
+// UART2 is empty, nor in the turn whose answer() confirmed the release (CassetteTick publishes before it answers):
+// it is published in the next turn, with the order player.tick -> pump -> publish -> answer unchanged.
+namespace {
+
+// The CA-H6-5 release: S1 on the last record, MOTOR off, COMMAND low, until the arbiter hands the line to the disk.
+void releaseTheLastRecordInS1(SharedChain& c)
 {
-    SharedChain c;
     toPending(c, 3);
     c.motor.motor = false;
     c.commandLow = true;
@@ -1031,11 +1034,54 @@ void test_ca_h6_5_confirmed_release_of_the_last_record_publishes_the_end()
         }
     }
     TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
-    for (int i = 0; i < 3 && !c.ended(); ++i) {
-        (void)c.step();
-    }
-    TEST_ASSERT_TRUE_MESSAGE(c.ended(), "the last record confirmed by the release: the end is not published");
+    TEST_ASSERT_FALSE_MESSAGE(c.ended(), "the end was published in the turn that confirmed the release");
+}
+
+}  // namespace
+
+void test_ca_h6_5_confirmed_release_of_the_last_record_publishes_the_end()
+{
+    SharedChain c;
+    releaseTheLastRecordInS1(c);
+    (void)c.step();
+    TEST_ASSERT_TRUE_MESSAGE(c.ended(), "the last record confirmed by the release: the end is not published in the next turn");
     TEST_ASSERT_TRUE(c.s.written == kRec2);
+}
+
+// CA-H6-5: a finished tape is not played again by a new take request. After the end, MOTOR on and COMMAND high again
+// for 2 s: the tape does not take the line (rule 1 needs a tape that has not ended), no byte goes out again and the
+// end stays published.
+void test_ca_h6_5_a_finished_tape_is_not_played_again_by_a_new_take_request()
+{
+    SharedChain c;
+    releaseTheLastRecordInS1(c);
+    (void)c.step();
+    TEST_ASSERT_TRUE_MESSAGE(c.ended(), "the last record confirmed by the release: the end is not published in the next turn");
+    c.motor.motor = true;
+    c.commandLow = false;
+    for (int i = 0; i < 1000; ++i) {
+        (void)c.step();
+        TEST_ASSERT_TRUE(c.arbiter.owner() != DataInOwner::Tape);
+        TEST_ASSERT_TRUE(c.ended());
+    }
+    TEST_ASSERT_TRUE(c.s.written == kRec2);
+}
+
+// CA-H6-5: rewinding a finished tape allows a new playback. After the end, a rewind (as `cas rewind` does, between
+// two turns): the end is no longer published, the next take plays the tape again from its first byte, whole, and the
+// end is published again only once UART2 is empty.
+void test_ca_h6_5_rewind_after_the_end_allows_a_new_playback()
+{
+    SharedChain c;
+    releaseTheLastRecordInS1(c);
+    (void)c.step();
+    TEST_ASSERT_TRUE_MESSAGE(c.ended(), "the last record confirmed by the release: the end is not published in the next turn");
+    c.tape.player.rewind(c.discardWave);
+    (void)c.step();
+    TEST_ASSERT_FALSE(c.ended());
+    newTake(c);
+    TEST_ASSERT_TRUE(playToThePublishedEnd(c));
+    TEST_ASSERT_TRUE(c.s.written == cat(kRec2, kRec2));
 }
 
 // G-H6-1: a partial record (S0) is never delivered: MOTOR off with some bytes accepted, UART2 empties, COMMAND low.
@@ -1103,6 +1149,8 @@ int main(void)
     RUN_TEST(test_ca_h6_3_release_after_s2_then_a_new_take_does_not_repeat);
     RUN_TEST(test_ca_h6_4_confirmed_release_in_s1_delivers_the_record);
     RUN_TEST(test_ca_h6_5_confirmed_release_of_the_last_record_publishes_the_end);
+    RUN_TEST(test_ca_h6_5_a_finished_tape_is_not_played_again_by_a_new_take_request);
+    RUN_TEST(test_ca_h6_5_rewind_after_the_end_allows_a_new_playback);
     RUN_TEST(test_g_h6_1_a_partial_record_is_never_delivered);
     RUN_TEST(test_g_h6_2_lost_in_s1_never_delivers);
     return UNITY_END();

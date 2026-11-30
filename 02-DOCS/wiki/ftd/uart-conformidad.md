@@ -481,6 +481,174 @@ Problema: `play_all()` reproduce la tirada en tiempo cero, así que el reproduct
 - Sin firmware, flash, PR, fusión ni cierre de #126.
 
 
+### Revisión independiente de `e39c90b` (2026-11-30)
+
+Decisiones del responsable: aprobada la especificación RED de H6 y CA-H6-5. El fin de H6.2 se publica en el turno siguiente, sin cambiar el orden de `CassetteTick`. Autorizado `rmtRealTime` solo en `fake_idf`, apagado por defecto. Producción sin cambios en este punto.
+
+#### `rmtRealTime` en `fake_idf`
+
+Con la opción apagada (por defecto), todo sigue como antes: `play_all()` y `play_symbols()` reproducen la tirada al instante. Con la opción encendida:
+
+- `rmt_transmit()` empieza la tirada en `nowUs` y llena la memoria del RMT (`mem_block_symbols`) desde el codificador.
+- `tx_advance()` reproduce los símbolos en el mismo reloj que el registro de desplazamiento de UART2. `esp_rom_delay_us()` y `vTaskDelay()` pasan por `tx_advance()`.
+- La memoria se recarga cada vez que ha sonado la mitad (ping-pong). Hay una última recarga antes de vaciarse.
+- Fin normal: el codificador dijo `done` y la memoria sonó entera. `on_trans_done` llega en ese instante.
+- Falta de datos (underrun): la memoria se vacía antes de `done`. La tirada termina ahí, como en `play_all()`.
+- `rmt_disable()` y `rmt_del_channel()` cortan la tirada sin `on_trans_done`.
+- Un tick dura 1e6 / `resolution_hz` µs.
+- Se registran las tiradas (inicio, fin, símbolos, done, underrun, cortada), los instantes de `on_trans_done` y de cada llamada al codificador, y dos conflictos: `rmt_transmit()` con bytes de UART2 aún sin salir, y un byte de UART2 que entra al registro de desplazamiento durante una tirada.
+
+Pruebas (`test_fake_rmt_realtime`, 11, en la suite normal y la CI):
+
+| Exigencia | Prueba |
+| --- | --- |
+| Duración exacta de una tirada conocida | 1000 símbolos de 250 µs: ocupada en inicio + 249 999 µs, fin en inicio + 250 000 µs. A 2 MHz dura la mitad |
+| Recargas en una tirada larga | 1300 símbolos, memoria de 512: llamadas al codificador en 0, 256, 512, 768 y 1024 símbolos × 250 µs |
+| `on_trans_done` en su instante | Pasos de 7919 µs que no caen en el fin: el aviso llega en inicio + W exacto |
+| Reloj común UART/RMT | Un byte en curso y una tirada terminan cada uno en su instante dentro del mismo `tx_advance()`. Los retardos reproducen la tirada |
+| Sin transmisión simultánea por DATA IN | `CassettePlayer` + `EspDataIn` reales, `data → FSK → data`, exclusivo y compartido, con gap 100 ms y con gap 0: una tirada completa sin underrun, 0 conflictos y cada byte entero antes o después de la tirada. El detector cuenta un byte escrito durante una tirada |
+| Cancelación y underrun | `rmt_disable()` corta sin aviso, ni entonces ni después. Un codificador que se seca termina la tirada en 600 símbolos, con aviso |
+| Compatibilidad con la opción apagada | El tiempo no reproduce la tirada; `play_all()` sí. Con la opción encendida `play_all()` no hace nada. Suite normal: 117/117 |
+
+Mutantes, todos detectados: M1 recarga solo con la memoria vacía, M2 portadas sin duración, M3 `rmt_disable()` sin corte, M4 sin contar el conflicto, M5 underrun sin fin, M6 `EspDataIn` sin la espera de UART2 vacía (`txEmpty()`). M6 solo cae con gap 0. Con gap 100 ms, el reproductor ya esperó el vaciado.
+
+Límites: no modela el umbral ping-pong real del ESP32, la latencia de interrupción, la marca de fin de transmisión ni qué hace el RMT real si el codificador devuelve 0 símbolos sin `done`. La tirada termina como en `play_all()`.
+
+#### CA-H6-5 ampliado
+
+En `RB_H6_RED` (`test_cassette_tick_h6`, solo con `-DRB_CONFORMANCE=ON`):
+
+- `test_ca_h6_5_confirmed_release_of_the_last_record_publishes_the_end`: el fin no se publica en el turno cuyo `answer()` confirmó la liberación, y sí en el turno siguiente.
+- `test_ca_h6_5_a_finished_tape_is_not_played_again_by_a_new_take_request`: tras el fin, MOTOR encendido y COMMAND alto durante 2 s. La cinta no toma la línea, no sale ningún byte de nuevo y el fin sigue publicado.
+- `test_ca_h6_5_rewind_after_the_end_allows_a_new_playback`: tras el fin, rebobinar quita el fin. La toma siguiente reproduce la cinta entera desde su primer byte y el fin se publica de nuevo solo con UART2 vacía.
+
+Hoy las tres fallan por el motivo esperado: falta H6.2, así que el fin no se publica tras la liberación. Las otras cuatro CA siguen RED y las guardas G-H6-1 y G-H6-2 en verde (9 pruebas: 7 RED, 2 verdes).
+
+Límite: hoy las nuevas comprobaciones posteriores al fin no se ejecutan, porque cortan en la precondición. Se comprobó aparte, sin commit, que esas mismas comprobaciones pasan tras un fin normal: la cinta reproducida en vivo hasta el final y después liberada. Suite normal de `test_cassette_tick`: 14/14.
+
+#### AC3 con `rmtRealTime` (11 originales, 11 SHA-256 verificados, umbrales AC1–AC5 sin cambios)
+
+`RB_RMT_REALTIME=1` enciende el modelo en `test_cas_data_conformance`. Sin la variable, la ejecución es la de antes. Cada corrida imprime ahora sus segmentos FSK y, con el modelo encendido, sus tiradas. El script de reparto separa `data → FSK → data` de `data → gap → data`, aunque en las 11 originales no hay transiciones solo de gap.
+
+Transiciones dentro de AC3 (sin modelo → con `rmtRealTime`):
+
+| Transición | Régimen | Sin modelo | Con `rmtRealTime` | Sobre el límite (con modelo) |
+| --- | --- | --- | --- | --- |
+| `data → data` | turnos exactos | 1197/1197 | 1197/1197 | −3,99 a −1,24 ms |
+| `data → data` | jitter | 972/975 | 972/975 | −5,40 a 0,95 ms |
+| `data → data` | paradas / rechazos | 390/390, 65/65 | 390/390, 65/65 | por debajo |
+| `data → FSK → data` | turnos exactos | 18/434 | 0/434 | 1,01 a 6,66 ms |
+| `data → FSK → data` | jitter | 75/165 | 2/165 | −0,94 a 8,99 ms |
+| `data → FSK → data` | paradas / rechazos | 30/66, 5/11 | 0/66, 0/11 | 2,96 a 6,66 ms |
+
+Modelo en las 329 corridas: 0 underruns, 0 tiradas cortadas y 0 conflictos UART/RMT.
+
+En 14 de las 15 reproducciones completas, el tiempo de RMT coincide con la FSK de la cinta. La que no coincide (SIM TC1, registros de arranque) es un plan que se corta en `lastSegment`: la cuenta de FSK de la cinta llega solo hasta el corte. No se investigó más.
+
+Conformidad:
+
+- Sin el modelo: 26 pruebas y 10 fallos, todos AC3, como en `d0af335`.
+- Con el modelo: 26 pruebas y 18 fallos, todos AC3. Los 8 nuevos son SIM TC1–TC6, Cywilizacja y Barahir.
+
+Dictamen:
+
+- `data → data` no cambia, como era de esperar.
+- `data → FSK → data`: con W gastado por el reproductor, todas las transiciones con turnos exactos superan el límite de AC3 en 1,0–6,7 ms. Los aciertos anteriores de las tiradas largas eran un artefacto de `play_all()`.
+- El exceso es el coste del reproductor alrededor de la tirada, ya medido en karate: unos 4 turnos en la fase FSK y 1 turno con el pin.
+- No se corrige: A2 no está autorizado. Este resultado es del simulador. El tiempo de FujiNet alrededor de una tirada sigue sin medir (protocolo abajo).
+
+#### Protocolo de medida en FujiNet original (preparado, no ejecutado)
+
+Objetivo: medir en la placa, con el firmware de referencia, los tiempos que el simulador no puede dar.
+
+- Inactividad `data → data`.
+- Preparación antes de la tirada FSK (S_pre), duración W y desmontaje después (S_post).
+- Huecos dentro de un registro.
+
+Así la referencia de AC3 para `data → FSK → data` puede revisarse con datos. Cambiar el umbral sigue siendo decisión del responsable.
+
+Requisitos previos: necesita autorización expresa, como prueba física y por el flasheo del firmware de referencia. No usa COM3 sin esa autorización.
+
+**Firmware de referencia**:
+
+- FujiNet en `cf3382f`, compilado desde su fuente por el responsable con el entorno que usa para la placa (por confirmar), sin cambios ni trazas añadidas, para no alterar los tiempos.
+- Se anotan el hash del binario y el entorno de compilación.
+- RetroBridge no participa en la medida.
+
+**Equipo**:
+
+- Placa FujiNet ESP32 con el firmware de referencia.
+- Atari 65XE con su fuente.
+- Cable SIO con derivación en paralelo (no se corta ninguna línea).
+- Analizador lógico de 4 canales o más a 1 MS/s o más (resolución 1 µs; un bit a 600 baudios dura 1667 µs).
+- Osciloscopio opcional, para ver flancos en el paso UART/RMT.
+- Polímetro.
+
+**Cintas**:
+
+- `international_karate.cas` (tiradas FSK cortas).
+- Una con tiradas FSK largas: Bank Bang! o Barahir.
+- Una solo de datos: Boulder Dash.
+
+Las cintas se usan con su SHA-256 comprobado y nunca entran en Git ni en artefactos.
+
+**Señales**, en el conector SIO del lado del Atari:
+
+| Patilla | Señal | Para qué |
+| --- | --- | --- |
+| 3 | DATA IN (hacia el Atari) | bytes de datos, tiradas FSK y huecos |
+| 7 | COMMAND | liberaciones y tomas |
+| 8 | MOTOR CONTROL | pausas y reanudación |
+| 10 | +5 V / Ready | estado de alimentación durante la medida |
+| 4 o 6 | GND | referencia común del analizador |
+
+**Condiciones eléctricas**:
+
+- Atari y FujiNet alimentados como en uso normal, no solo por USB. En la placa del proyecto, con USB solo, se midieron unos 0,87 V en SIO +5 V (C-1, PR #118).
+- Antes de conectar, medir con el polímetro el nivel alto de MOTOR y de +5 V. Si alguno supera 5,5 V, usar divisor o sonda 10×.
+- Umbral del analizador para TTL de 5 V: 1,4–1,6 V. Entradas de alta impedancia, sin resistencias de pull añadidas y con masa común.
+- Analizador conectado y armado antes de encender el Atari.
+
+**Procedimiento**, por cinta:
+
+1. Tres cargas completas, desde MOTOR encendido hasta el fin de cinta o hasta que el Atari arranca el programa.
+2. Una carga con una pausa de MOTOR a mitad de un gap y otra a mitad de un registro.
+3. Exportar los flancos a CSV, con la carga, la cinta y el SHA-256.
+
+**Resultados por transición** (tablas en el documento FTD):
+
+- `data → data`: del bit de parada del último byte de un registro al bit de inicio del siguiente. Se compara con gap × 1000 µs.
+- `data → FSK → data`: S_pre (último bit de parada → primer flanco FSK), W medido frente a la suma de la cinta y S_post (último flanco FSK → primer bit de inicio).
+- Huecos dentro de un registro: pares 0–1 y 1–2, y cada 256 bytes.
+- DATA IN en el paso UART ↔ RMT: nivel y pulsos espurios.
+- MOTOR: qué pasa con el registro en curso y el gap al apagarlo y encenderlo.
+
+**Resultados esperados**. Son hipótesis tomadas de la lectura de `cf3382f`, sin medir:
+
+- `data → data` ≈ gap × 999 µs + la latencia del bucle de servicio, que es desconocida (`sio.cpp` no se leyó).
+- Sin huecos dentro de un registro salvo, quizá, en los límites de 256 bytes (vaciado por bloque).
+- S_pre de milisegundos (lectura de la tirada, creación del canal RMT) y S_post de pocos milisegundos (borrado del canal, pin a UART).
+- W igual a la suma de la cinta, con un margen de pocos µs por flanco.
+- Con MOTOR apagado en un gap, el bloque siguiente vuelve a empezar.
+
+El fin de la medida es confirmar o refutar estas hipótesis.
+
+#### Resultados del checkpoint
+
+| Prueba | Resultado |
+| --- | --- |
+| CI 46498753938 (`e39c90b`) | en verde |
+| Suite host (`ctest -LE conformance`, local) | 117/117 (incluye `test_fake_rmt_realtime` 11/11) |
+| PR #130 y S1: `test_esp_data_in_shared`, `test_esp_sio_uart`, `test_esp_data_in_pacing` | pasan |
+| `test_cassette_tick_h6` | 9 pruebas: 7 RED por el motivo esperado, 2 guardas en verde |
+| Conformidad sin modelo / con `rmtRealTime` | 10 / 18 fallos, todos AC3; 11 SHA-256 verificados |
+
+#### Pendiente tras esta revisión
+
+- Implementar H6.1/H6.2, A2 y cambios en UART2 o RMT reales: sin autorizar.
+- La medida en FujiNet original necesita autorización expresa, como prueba física.
+- Sin firmware, flash, PR, fusión ni cierre de #126.
+
 ## Reproducir
 
 ```powershell
@@ -491,7 +659,7 @@ $env:RB_CAS_KARATE = 'D:/Consolas/atari800/Dogdark/international_karate.cas'; bu
 
 ## Riesgos
 
-- `play_all()` reproduce el RMT al instante: AC3 no mide el tiempo real de las tiradas FSK.
+- Sin `RB_RMT_REALTIME=1`, `play_all()` reproduce el RMT al instante y AC3 no mide el tiempo de las tiradas FSK. Con él, `rmtRealTime` es un modelo, no el RMT real.
 - `fake_idf` modela el anillo, la FIFO y el registro de desplazamiento, pero no es el IDF real.
 - La cinta sintética no sirve para conclusiones de compatibilidad: sus tiradas FSK no son las reales.
 

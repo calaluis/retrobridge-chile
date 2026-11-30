@@ -7,6 +7,7 @@
 // an error, and rmt_tx_wait_all_done() that times out logs "flush timeout" every time.
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <utility>
 #include <vector>
 
@@ -142,6 +143,42 @@ struct State {
     unsigned heapAllocs = 0;
     unsigned heapFrees = 0;
     bool failHeap = false;               // heap_caps_malloc/calloc return nullptr
+
+    // --- Issue #126: the RMT in model time (rmtRealTime) ----------------------------------------
+    // Off by default: play_all()/play_symbols() play a run at once, as before. On: rmt_transmit() starts the run at
+    // nowUs and tx_advance() (and the delays that call it) plays its symbols on the same clock as UART2's shift
+    // register. The RMT memory holds mem_block_symbols symbols: filled from the encoder when the run starts and
+    // refilled each time half of it has played (ping-pong). The run ends when the encoder said done and the memory
+    // has played: on_trans_done at that instant. If the memory runs dry before done, the run also ends there
+    // (underrun), as play_all() ends it. rmt_disable() cuts a run: no on_trans_done. play_all()/play_symbols() do
+    // nothing while this is on. 1 tick = 1e6 / resolution_hz us (1 us at EspDataIn's 1 MHz).
+    struct RmtSymbol {
+        uint32_t ticks0;
+        uint32_t level0;
+        uint32_t ticks1;
+        uint32_t level1;
+    };
+    struct RmtRun {
+        int64_t startUs;
+        int64_t endUs;        // -1 while in flight
+        std::size_t symbols;  // symbols the encoder gave
+        bool encoderDone;     // the encoder said done
+        bool underrun;        // the memory ran dry before done
+        bool aborted;         // rmt_disable() or rmt_del_channel() cut it
+    };
+    bool rmtRealTime = false;
+    uint32_t rmtResolutionHz = 0;          // rmt_new_tx_channel's resolution_hz
+    std::size_t rmtMemSymbols = 0;         // rmt_new_tx_channel's mem_block_symbols
+    std::deque<RmtSymbol> rmtMem;          // symbols in the RMT memory, the playing one first
+    int rmtPortion = 0;                    // half of the front symbol playing: 0 or 1
+    int64_t rmtPortionLeftUs = -1;         // < 0: the front portion has not started
+    bool rmtEncoderDone = false;
+    unsigned rmtRefills = 0;               // encoder calls of a run after its first fill
+    std::vector<int64_t> rmtEncoderCallUs; // model time of every encoder call (first fill included)
+    std::vector<RmtRun> rmtRuns;
+    std::vector<int64_t> rmtDoneUs;        // instants on_trans_done was called
+    unsigned rmtTransmitWithUartBusy = 0;  // rmt_transmit() with UART2 data bytes not yet on the wire
+    unsigned uartByteDuringRmt = 0;        // a UART2 byte entered the shift register while a run was in flight
 };
 
 constexpr int kTxFifo = 128;
@@ -163,7 +200,8 @@ std::size_t play_all();
 std::size_t play_symbols(std::size_t symbols);
 // True when DATA IN is at mark: nothing drives it low. A run in flight may drive it.
 bool line_released();
-// TX model: lets `us` of line time pass (the shift register sends, the interrupt refills the FIFO).
+// TX model: lets `us` of line time pass (the shift register sends, the interrupt refills the FIFO). With
+// rmtRealTime, the RMT run in flight plays on the same clock.
 void tx_advance(int64_t us);
 // TX model: data bytes not yet on the wire (ring + FIFO + shift register), headers not counted.
 int tx_in_flight();
@@ -172,5 +210,8 @@ void tx_hardware_now();  // runs the interrupt and the hardware once, without ti
 // TX model: uart_get_tx_buffer_free_size() as ESP-IDF 6.1 computes it for the current ring.
 int tx_free_size();
 void put_item(int payload, int data);  // TX model: one ring item (blocks while it does not fit)
+// rmtRealTime: rmt_transmit() starts a run with these; rmt_disable()/rmt_del_channel() cut it.
+void rmt_start_run();
+void rmt_abort_run();
 
 }  // namespace fake_idf

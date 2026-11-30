@@ -383,6 +383,13 @@ rb_add_host_test(test_esp_data_in_pacing esp_cassette/test_esp_data_in_pacing.cp
 target_include_directories(test_esp_data_in_pacing PRIVATE ${rb_root}/components/rb_esp_cassette/include)
 target_link_libraries(test_esp_data_in_pacing PRIVATE fake_idf rb_cassette rb_board)
 
+# Issue #126: fake_idf's rmtRealTime (the RMT played in model time on UART2's clock), off by default.
+rb_add_host_test(test_fake_rmt_realtime esp_cassette/test_fake_rmt_realtime.cpp
+                 ${rb_root}/components/rb_esp_cassette/src/esp_data_in.cpp
+                 fakes/idf/fake_gpio_route.cpp)
+target_include_directories(test_fake_rmt_realtime PRIVATE ${rb_root}/components/rb_esp_cassette/include)
+target_link_libraries(test_fake_rmt_realtime PRIVATE fake_idf rb_cassette rb_board)
+
 # Bench C8a, phase F1 (docs/hardware/banco-c8a-aislado.md): the SIO +5 V interlock and the one-shot console order
 # (main/bench_c8_gate.hpp), and the C8 sequence of main/bench_c8.cpp against fake_idf's GPIO matrix.
 rb_add_host_test(test_bench_c8_gate bench/test_bench_c8_gate.cpp)

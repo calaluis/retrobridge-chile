@@ -215,11 +215,20 @@ struct Run {
 alignas(EspDataIn) unsigned char g_storage[sizeof(EspDataIn)];
 uint8_t g_bank[64 * 1024];
 
+// Issue #126: RB_RMT_REALTIME=1 plays FSK runs in model time (fake_idf rmtRealTime): the player spends W, the
+// run's length, as the oracle does. Unset: the RMT plays a run at once (play_all), as before.
+bool rmtRealTime()
+{
+    const char* v = std::getenv("RB_RMT_REALTIME");
+    return v != nullptr && v[0] == '1';
+}
+
 EspDataIn* setupLine()
 {
     fake_idf::reset();
     auto& s = fake_idf::state();
     s.txModel = true;
+    s.rmtRealTime = rmtRealTime();
     s.txWaitIdleOnly = true;  // ESP-IDF 6.1 uart_wait_tx_done()
     s.uartBaud = 19200;
     TEST_ASSERT_EQUAL(ESP_OK, uart_driver_install(UART_NUM_2, 1024, kRing, 0, nullptr, 0));
@@ -302,7 +311,9 @@ void runPlayer(Run& run, const Plan& plan)
             if (!fake_idf::tx_empty()) {
                 run.ac4.push_back(s.nowUs);
             }
-            (void)fake_idf::play_all();
+            if (!s.rmtRealTime) {
+                (void)fake_idf::play_all();
+            }
         } else if (pinSegment >= 0) {
             run.rmtToUs[static_cast<std::size_t>(pinSegment)] = s.nowUs;
             pinSegment = -1;
@@ -488,6 +499,29 @@ std::string judge(const char* label, const Run& run, uint32_t lastSegment, uint3
                 "AC4 violations %zu\n",
                 label, s.txLine.size(), s.written.size(), static_cast<long long>(run.maxTurnUs),
                 static_cast<long long>(run.stallUs), run.refusals, run.ac4.size());
+    {
+        // The tape's FSK segments; with rmtRealTime, the RMT runs, their length and the faults the model can see.
+        unsigned underruns = 0;
+        unsigned aborted = 0;
+        int64_t played = 0;
+        for (const auto& r : s.rmtRuns) {
+            underruns += r.underrun ? 1 : 0;
+            aborted += r.aborted ? 1 : 0;
+            played += r.endUs >= 0 ? r.endUs - r.startUs : 0;
+        }
+        int64_t tapeFsk = 0;
+        std::string fskSegs;
+        for (uint32_t k = 0; k < run.count && k <= lastSegment; ++k) {
+            if (run.table[k].kind == rb::cassette::SegmentKind::Fsk) {
+                tapeFsk += fskUs(run.file, run.table[k]);
+                fskSegs += std::to_string(k + 1) + ",";
+            }
+        }
+        std::printf("  rmt realtime %s, runs %zu, played %lld us, tape fsk %lld us, underruns %u, aborted %u, "
+                    "transmit with UART busy %u, UART bytes during a run %u; fsk segs %s\n",
+                    s.rmtRealTime ? "on" : "off", s.rmtRuns.size(), static_cast<long long>(played),
+                    static_cast<long long>(tapeFsk), underruns, aborted, s.rmtTransmitWithUartBusy, s.uartByteDuringRmt, fskSegs.empty() ? "-" : fskSegs.c_str());
+    }
     std::printf("  seg baud  len   gap | idle0-1 idle1-2 | inner max@byte (pairs) | 256-boundary idles | "
                 "silence [lo..hi] us | content\n");
     std::string ac1, ac2, ac3, ac5;

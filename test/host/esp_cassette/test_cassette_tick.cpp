@@ -593,6 +593,102 @@ void test_the_end_is_published_only_after_uart2_drains_then_the_line_goes_back()
     TEST_ASSERT_TRUE(c.s.written == all);
 }
 
+// --- H6 (issue #126), characterization only: what happens today when the last record's bytes were all taken by
+// UART2 and finish leaving it after MOTOR went off. The player does not look at the line with MOTOR off, so the
+// record stays unfinished until MOTOR comes back or the line is released. These tests pin that behaviour so a
+// later H6 change shows what it changes; they do not approve it.
+
+// Helper for H6: pending bytes, MOTOR off, and UART2 left to empty with MOTOR still off.
+void drainWithMotorOff(SharedChain& c)
+{
+    c.playToPendingBytes();
+    c.motor.motor = false;
+    for (int i = 0; i < 200 && !c.dataIn->drained(); ++i) {
+        TEST_ASSERT_TRUE(c.step() == DataInChange::None);
+    }
+    TEST_ASSERT_TRUE(c.dataIn->drained());
+    for (int i = 0; i < 50; ++i) {  // 100 ms more with MOTOR off and the line empty
+        TEST_ASSERT_TRUE(c.step() == DataInChange::None);
+    }
+    TEST_ASSERT_TRUE(c.arbiter.owner() == DataInOwner::Tape);
+}
+
+// H6-a: UART2 empties with MOTOR off. Today: the record stays unfinished and the end is not published; when MOTOR
+// comes back the record ends at once (no byte sent again) and the end is published.
+void test_h6_characterizes_motor_back_after_the_line_emptied()
+{
+    SharedChain c;
+    drainWithMotorOff(c);
+    TEST_ASSERT_FALSE(c.tape.player.atEnd());  // H6: the line is empty, the record is not over
+    TEST_ASSERT_FALSE(c.ended());
+    c.motor.motor = true;
+    bool sawEnd = false;
+    for (int i = 0; i < 50 && !sawEnd; ++i) {
+        (void)c.step();
+        sawEnd = c.ended();
+    }
+    TEST_ASSERT_TRUE(sawEnd);
+    const Bytes all{0x11, 0x22, 0x33};
+    TEST_ASSERT_TRUE(c.s.written == all);  // no byte sent twice
+}
+
+// H6-b: UART2 empties with MOTOR off, then COMMAND low releases the line, then a new take. Today: no end is
+// published, the line goes to the disk at once (UART2 is already empty), and the new take plays the record again
+// whole although every byte of it had already left on DATA IN.
+void test_h6_characterizes_release_after_the_line_emptied_then_a_new_take()
+{
+    SharedChain c;
+    drainWithMotorOff(c);
+    c.commandLow = true;
+    DataInChange change = DataInChange::None;
+    for (int i = 0; i < 50 && change != DataInChange::ToDisk; ++i) {
+        change = c.step();
+        TEST_ASSERT_FALSE(c.ended());
+    }
+    TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
+    TEST_ASSERT_FALSE(c.ended());  // H6: the tape never reached its end
+    const Bytes all{0x11, 0x22, 0x33};
+    TEST_ASSERT_TRUE(c.s.written == all);
+    c.motor.motor = true;
+    c.commandLow = false;
+    for (int i = 0; i < 400 && c.arbiter.owner() != DataInOwner::Tape; ++i) {
+        (void)c.step();
+    }
+    TEST_ASSERT_TRUE(c.arbiter.owner() == DataInOwner::Tape);
+    bool sawEnd = false;
+    for (int i = 0; i < 20000 && !sawEnd; ++i) {
+        const bool drainedAtTick = c.dataIn->drained();
+        (void)c.step();
+        if (c.ended()) {
+            TEST_ASSERT_TRUE(drainedAtTick);
+            sawEnd = true;
+        }
+    }
+    TEST_ASSERT_TRUE(sawEnd);
+    TEST_ASSERT_TRUE(c.s.written == all + all);  // H6: the record left twice
+}
+
+// H6-c: UART2 empties with MOTOR off, then COMMAND low and the route back fails (Lost). Today: the end is never
+// published and the line never goes back to the disk.
+void test_h6_characterizes_lost_after_the_line_emptied()
+{
+    SharedChain c;
+    drainWithMotorOff(c);
+    c.s.failUartSetPin = true;
+    c.commandLow = true;
+    bool released = false;
+    for (int i = 0; i < 300; ++i) {
+        const DataInChange change = c.step();
+        released = released || change == DataInChange::Released;
+        TEST_ASSERT_TRUE(change != DataInChange::ToDisk);
+        TEST_ASSERT_FALSE(c.ended());
+    }
+    TEST_ASSERT_TRUE(released);
+    TEST_ASSERT_FALSE(c.outputs.live());
+    const Bytes all{0x11, 0x22, 0x33};
+    TEST_ASSERT_TRUE(c.s.written == all);
+}
+
 // After a Lost release, a new confirmed take starts afresh: the next end of tape is published again.
 void test_a_new_take_after_a_lost_line_publishes_the_end_again()
 {
@@ -771,6 +867,9 @@ int main(void)
     RUN_TEST(test_a_lost_line_with_bytes_left_in_uart2_never_publishes_the_end);
     RUN_TEST(test_motor_off_with_bytes_in_uart2_keeps_the_line_and_publishes_no_end);
     RUN_TEST(test_the_end_is_published_only_after_uart2_drains_then_the_line_goes_back);
+    RUN_TEST(test_h6_characterizes_motor_back_after_the_line_emptied);
+    RUN_TEST(test_h6_characterizes_release_after_the_line_emptied_then_a_new_take);
+    RUN_TEST(test_h6_characterizes_lost_after_the_line_emptied);
     RUN_TEST(test_a_new_take_after_a_lost_line_publishes_the_end_again);
     RUN_TEST(test_a_released_line_comes_back_on_a_new_release_and_the_end_is_published_again);
     RUN_TEST(test_the_disk_lends_uart2_to_the_tape_and_gets_it_back);

@@ -301,6 +301,100 @@ Dictamen:
 - Sin firmware, flash, PR, fusión ni cierre de #126.
 
 
+### Revisión independiente de `0814b39` (2026-11-30)
+
+Aprobadas las correcciones de TC7 y de las seis pruebas heredadas. Autorizado solo S1 de H5. H6 y AC3: diseño, caracterización y análisis, sin implementar.
+
+#### H5 / S1: `paced()` según el modo
+
+- Producción (una línea): `EspDataIn::paced()` devuelve `shared_`. Sin cambios en `sharedRoom()`, UART2, RMT ni sus límites.
+- Prueba nueva `test_esp_data_in_pacing` (6), con el reproductor sobre el `EspDataIn` real y el modelo TX de `fake_idf`, registro de 3000 B a 600 baud (más que el anillo de 2048 B y la FIFO juntos), turnos de 2 ms:
+
+| Prueba | Comprueba | Antes de S1 | Con S1 |
+| --- | --- | --- | --- |
+| `test_paced_follows_the_mode` | compartido: `paced()` cierto; exclusivo: falso | FAIL | PASS |
+| `test_shared_mode_sends_the_record_back_to_back` | 3000 B seguidos (pausa interna 0), ≤ 32 B en vuelo, ninguna escritura bloqueada, contenido exacto | PASS | PASS |
+| `test_exclusive_mode_keeps_the_clock` | UART2 nunca toma más de lo que permite el reloj + 1 B; ≤ 3 B en vuelo; el registro dura su longitud a 600 baud | FAIL | PASS |
+| `test_exclusive_mode_never_blocks_the_loop` | ninguna llamada a `uart_write_bytes()` espera sitio; nunca más allá de la FIFO | FAIL: una llamada bloqueó 8 533 504 µs | PASS |
+| `test_shared_mode_motor_off_mid_record` | MOTOR apagado a mitad: nada nuevo en 4 s; salen ≤ 32 B; al volver, el registro termina sin pérdidas ni duplicados | PASS | PASS |
+| `test_exclusive_mode_motor_off_mid_record` | igual, con ≤ 3 B saliendo tras apagar | FAIL | PASS |
+
+- Garantías de traspaso de DATA IN: solo existen en el modo compartido (`CassetteService` presta UART2 al disco). Siguen cubiertas por `test_cassette_tick` (14/14). El modo exclusivo no tiene traspaso.
+
+#### H6: registro con bytes aceptados que termina de vaciarse con MOTOR apagado
+
+Caracterización (pruebas nuevas en `test_cassette_tick`, que fijan el comportamiento actual sin aprobarlo):
+
+| Prueba | Hoy |
+| --- | --- |
+| `test_h6_characterizes_motor_back_after_the_line_emptied` | UART2 se vacía con MOTOR apagado; el registro no termina y no hay fin publicado. Al volver MOTOR, el registro termina en el primer turno y se publica el fin. Ningún byte sale dos veces |
+| `test_h6_characterizes_release_after_the_line_emptied_then_a_new_take` | Tras vaciarse, COMMAND bajo: ToDisk sin fin publicado. En la nueva toma **el registro sale otra vez entero** (`written` = 2 × registro), aunque todos sus bytes ya salieron por DATA IN |
+| `test_h6_characterizes_lost_after_the_line_emptied` | Tras vaciarse, COMMAND bajo y `Lost`: nunca ToDisk ni fin |
+
+Causa: con MOTOR apagado, `CassettePlayer::tick()` vuelve antes de mirar la línea. El registro solo termina en `playBytesPaced()`, que necesita MOTOR. En `CassetteTick::answer()`, la liberación selecciona la salida de descarte (paso 6) antes de `giveBack()`. Como el registro sigue en `Bytes`, la siguiente toma (`changeOutputs` sin salida previa) lo repite entero.
+
+Propuesta de diseño (no implementada):
+
+- H6.1, finalización por vaciado pendiente: con MOTOR apagado, si el registro actual tiene todos sus bytes aceptados (`sentInRecord_ == length`), la salida marca el ritmo (`bytes.paced()`, así que nunca la de descarte) y `bytes.drained()` es cierto, el reproductor da el registro por terminado. Pasa al segmento siguiente con el tiempo a cero: ni reloj, ni lectura de la cinta, ni `setBaud()`, ni `send()`. El gap siguiente solo cuenta con MOTOR encendido. Si era el último segmento, `ended()` se cumple con la línea vacía de verdad, y el fin publicado es real.
+- H6.2, entrega confirmada por la liberación: si la liberación llega con bytes pendientes, `giveBack()` devuelve `Uart` solo con `txEmpty()` (vaciado real, PR #125/#130). En ese momento `CassetteTick` podría avisar al reproductor de que el registro pendiente salió entero, para no repetirlo en la siguiente toma. Con `Busy` no cambia nada. Con `Lost` no se avisa nunca: no se sabe qué llegó, así que se repite el registro, como hoy.
+- Comportamiento esperado con H6.1 + H6.2:
+  - Liberación por COMMAND: sin repetición; el fin se publica solo si la cinta terminó de verdad (último registro entregado y línea vacía).
+  - `Lost`: sin cambios (sin fin; repetición en la siguiente toma).
+  - Nueva toma: continúa en el segmento siguiente.
+  - MOTOR que parpadea antes del vaciado: sin cambios.
+- Coherente con FujiNet cf3382f: escribe el registro y vacía la línea sin mirar MOTOR. Solo durante el gap siguiente comprueba MOTOR y, si cae, vuelve a empezar ese bloque.
+- Pruebas que cambiarían al implementarlo: las tres de caracterización (a: fin publicado con MOTOR apagado en cuanto UART2 se vacía; b: `written` = 1 × registro; c: sin cambios), más una prueba nueva: la salida de descarte nunca termina un registro pendiente.
+- Riesgo a revisar: el aviso de H6.2 y el orden `tick` → `pump` → `publish` → `answer` dentro del mismo turno.
+
+#### AC3: `data → data` frente a `data → FSK → data`
+
+Resultados por tipo de transición (corrida con S1; sin TC7; «exceso» = inactividad − gap × 1000):
+
+| Transición | Régimen | Transiciones | Fuera de AC3 | Exceso |
+| --- | --- | --- | --- | --- |
+| `data → data` | turnos exactos | 1197 | 0 | 0,01–2,76 ms |
+| `data → data` | jitter 0,5/1/3 ms | 975 | 3 | 0,04–6,45 ms (máx. 0,95 ms sobre el límite) |
+| `data → data` | paradas / rechazo | 455 | 0 | 0,02–2,76 ms |
+| `data → FSK → data` | karate (FSK de 0,3–1 ms) | 548 | 548 | 5,7–14,5 ms por encima de gaps + FSK |
+| `data → FSK → data` | Bank Bang!, Barahir, Cywilizacja (gaps intermedios + FSK de 0,19–3,8 s) | 51 | 0 | **153–3049 ms por debajo** de gaps + FSK |
+| `data → FSK → data` | cinta sintética | 77 | 0 | 15–90 ms por debajo |
+
+Lo que muestra:
+
+- `data → data`: el reproductor cumple AC3 en todas las originales con turnos exactos, paradas y rechazos. Solo falla con jitter (3 de 975), por dos latencias de un turno.
+- `data → FSK → data`: el simulador no gasta el tiempo de la tirada (`play_all()` es instantáneo), pero el límite superior sí lo incluye. Con tiradas largas, AC3 pasa con segundos de margen sin medir nada. Con tiradas cortas, falla por el coste de turnos del reproductor. Además, el oráculo (TC7) avanza la duración de la tirada y el reproductor no: en estas transiciones no se comparan cosas equivalentes.
+
+Dictamen: AC3 es válido como criterio del simulador para `data → data`. Para `data → FSK → data`, ni el modelo de referencia (sin preparación de FujiNet) ni el simulador (sin duración de la tirada) son válidos: sus resultados, en verde o en rojo, no prueban nada sobre la placa. AC3 y sus resultados RED se conservan sin cambios.
+
+Propuesta de referencia justificable por cf3382f (ADR-012; `sio.cpp` sin leer):
+
+- `data → data`: FujiNet vacía la línea, vuelve al bucle de servicio, espera gap × 999 µs y escribe. Referencia: [gap × 999, gap × 999 + L], con L la latencia entre llamadas del bucle de servicio (en `sio.cpp`, sin leer: solo se puede medir). Mientras L no se mida, se mantiene AC3 tal cual como objetivo de diseño del simulador.
+- `data → FSK → data`: referencia = Σ (gaps intermedios × 999 µs) + W + S + gap × 999 µs del registro, donde:
+  - W = duración de las tiradas, calculable exactamente desde la cinta;
+  - S = pasos fijos documentados de FujiNet por tirada: lectura de la tirada (o espera de la puerta del cargador en las progresivas), paso del pin, creación y habilitación del canal RMT y del codificador, espera del fin por evento, desmontaje y vuelta del pin, más dos latencias del bucle de servicio.
+  - S no sale del código: hay que medirlo en la placa con FujiNet cf3382f (por ejemplo, analizador lógico en DATA IN con karate, tiradas cortas, y Bank Bang!, tiradas largas). Sin esa medida, no se fija ninguna tolerancia.
+- Antes de evaluar esa referencia en el simulador, `fake_idf` tendría que reproducir la tirada en tiempo de modelo (que el RMT ocupe W). Es un cambio del banco de pruebas que necesita aprobación aparte.
+- Hasta entonces, la decisión sobre A2 no debería basarse en los fallos de AC3 con FSK intermedia.
+
+#### Resultados del checkpoint
+
+| Prueba | Resultado |
+| --- | --- |
+| Suite host (`ctest -LE conformance`, local, MinGW) | 116/116 |
+| PR #130: `test_esp_data_in_shared`, `test_esp_sio_uart` | pasan |
+| `test_esp_data_in_pacing` (S1) | 6/6 (4 en RED antes de S1) |
+| `test_cassette_tick` | 14/14, incluidas las 3 de caracterización H6 |
+| Conformidad + regresión con las 11 originales (SHA-256 verificados en cada corrida) | 16 pasan, 10 fallan solo por AC3 (51 menciones de AC3, ninguna de AC1, AC2, AC4 o AC5): las mismas que en `0814b39`. S1 no cambia el modo compartido |
+| Sanitizers (ASan/UBSan) y compilación ESP-IDF | los corre la CI del commit; no hay sanitizers en la cadena MinGW local |
+
+#### Pendiente tras esta revisión
+
+- H6: decidir H6.1 y H6.2 (sin implementar).
+- AC3: decidir la referencia para `data → FSK → data` y la medida de S en la placa; el cambio de `fake_idf` para que el RMT ocupe W necesita aprobación aparte.
+- A2 y S2 sin implementar. La reparación no está terminada mientras AC3 y H6 sigan pendientes.
+- Sin firmware, flash, PR, fusión ni cierre de #126.
+
+
 ## Reproducir
 
 ```powershell

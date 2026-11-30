@@ -92,8 +92,9 @@ public:
     // UART2 has nothing left to send (ring, FIFO, shift register). True when not configured: nothing
     // was sent.
     bool drained() const override;
-    // Issue #126: UART2 sends each byte at the line's rate; send() takes only what fits (sharedRoom()).
-    bool paced() const override { return true; }
+    // Issue #126 (H5, S1): paced by the line only in shared mode, where send() takes only what fits (sharedRoom()).
+    // Exclusive mode has no such bound (send() would fill the 2048-byte ring and block): the player's clock paces it.
+    bool paced() const override { return shared_; }
 
     // WaveOut
     bool push(const rb::cassette::FskPortion& portion) override;

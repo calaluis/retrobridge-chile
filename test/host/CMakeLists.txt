@@ -376,6 +376,13 @@ rb_add_host_test(test_esp_data_in_player esp_cassette/test_esp_data_in_player.cp
 target_include_directories(test_esp_data_in_player PRIVATE ${rb_root}/components/rb_esp_cassette/include)
 target_link_libraries(test_esp_data_in_player PRIVATE fake_idf rb_cassette rb_board)
 
+# Issue #126, H5 / S1: paced by the line only in shared mode (sharedRoom); exclusive mode keeps the player's clock.
+rb_add_host_test(test_esp_data_in_pacing esp_cassette/test_esp_data_in_pacing.cpp
+                 ${rb_root}/components/rb_esp_cassette/src/esp_data_in.cpp
+                 fakes/idf/fake_gpio_route.cpp)
+target_include_directories(test_esp_data_in_pacing PRIVATE ${rb_root}/components/rb_esp_cassette/include)
+target_link_libraries(test_esp_data_in_pacing PRIVATE fake_idf rb_cassette rb_board)
+
 # Bench C8a, phase F1 (docs/hardware/banco-c8a-aislado.md): the SIO +5 V interlock and the one-shot console order
 # (main/bench_c8_gate.hpp), and the C8 sequence of main/bench_c8.cpp against fake_idf's GPIO matrix.
 rb_add_host_test(test_bench_c8_gate bench/test_bench_c8_gate.cpp)

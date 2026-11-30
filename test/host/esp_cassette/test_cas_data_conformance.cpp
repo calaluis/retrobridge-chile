@@ -473,6 +473,9 @@ struct Counts {
     uint32_t ac2 = 0;
     uint32_t ac3 = 0;
     uint32_t ac5 = 0;
+    uint32_t long3 = 0;        // records of 3 bytes or more: they have both pairs 0-1 and 1-2
+    uint32_t shortRecs = 0;    // records of 1 or 2 bytes
+    uint32_t shortFailed = 0;  // short records failing a check they have (AC1 pair 0-1, AC2, AC3, AC5)
 };
 
 // Prints one row a record and returns the criteria that failed, e.g. "AC1[seg 2,4] AC2[seg 2]".
@@ -507,6 +510,13 @@ std::string judge(const char* label, const Run& run, uint32_t lastSegment, uint3
                     static_cast<long long>(m.hi), m.contentOk ? "ok" : "BAD");
         const std::string seg = std::to_string(r.segment + 1) + " ";
         ++c.records;
+        if (r.length >= 3) {
+            ++c.long3;
+        } else {
+            ++c.shortRecs;
+            const bool pair01 = r.length > 1 && m.sync01 != 0;
+            c.shortFailed += (pair01 || m.innerMax != 0 || !m.silenceOk || !m.contentOk) ? 1 : 0;
+        }
         if ((r.length > 1 && m.sync01 != 0) || (r.length > 2 && m.sync12 != 0)) {
             ac1 += seg;
             ++c.ac1;
@@ -665,7 +675,15 @@ void caseTc7(const Bytes& file, uint32_t last, uint32_t expectedRecords, const c
     Counts bad;
     (void)judge((std::string(tag) + " TC7 mutant (1 ms idle after byte 1)").c_str(), mutant, last, 0, UINT32_MAX, &bad);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(expectedRecords, bad.records, "records judged (mutant)");
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(expectedRecords, bad.ac1, "the mutant must fail AC1 on every record");
+    // The mutant's idle sits between bytes 1 and 2: every record that has that pair (3 bytes or more) must fail
+    // AC1. A record of 1 or 2 bytes has no such pair, so the mutant cannot show there; those records must still
+    // pass every check they have (pair 0-1, AC2, AC3, AC5: content and byte duration), with the oracle and the
+    // mutant alike.
+    std::printf("  TC7 records: %u of 3 bytes or more, %u of 1-2 bytes\n", bad.long3, bad.shortRecs);
+    TEST_ASSERT_TRUE_MESSAGE(bad.long3 > 0, "no record of 3 bytes or more: the mutant cannot be judged");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(bad.long3, bad.ac1, "the mutant must fail AC1 on every record of 3+ bytes");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, good.shortFailed, "a record of 1-2 bytes failed a check (oracle)");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, bad.shortFailed, "a record of 1-2 bytes failed a check (mutant)");
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, bad.ac3, "the mutant must not move the gaps (AC3)");
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, bad.ac5, "the mutant must not change the bytes (AC5)");
 }

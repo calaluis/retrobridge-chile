@@ -218,7 +218,7 @@ Ninguna se ha modificado. Propuesta de equivalencia para revisar antes de tocarl
 | `test_cassette_tick`: `test_the_published_end_waits_for_uart2_and_then_gives_the_line_back` | Con bytes de la cinta en UART2, MOTOR apagado no lleva la línea al disco: el árbitro sigue en Tape hasta vaciar, luego ReleaseRequested y ToDisk; todos los bytes salen | Supone «fin de cinta con el último byte en UART2» (`TEST_ASSERT_FALSE(drained())` tras `atEnd()`). Con la condición 5 el fin solo llega tras `drained()`: el estado ya no existe | Preparar el mismo estado a mitad de registro: todos los bytes tomados (`s.written == all`) y `!drained()`, entonces MOTOR apagado. Mismas aserciones de espera, ReleaseRequested, ToDisk y bytes. Añadir: en el primer turno con `atEnd()`, `drained()` es cierto |
 | `test_cassette_tick`: `test_a_release_with_bytes_left_in_uart2_does_not_publish_the_end` | Con un byte de la cinta en UART2, liberar (MOTOR apagado + COMMAND bajo) no publica el fin hasta que la línea vuelve | Igual (en `playToEndAndRelease`) | Liberar a mitad de registro con bytes en UART2. Se conservan: sin fin publicado mientras quedan bytes, ToDisk solo tras vaciar, `written == all`. Cambia la última aserción: el fin no se publica tras ToDisk, porque la cinta no llegó al final (el registro se repite entero en la siguiente toma). Esto debe revisarlo el responsable |
 | `test_cassette_tick`: `test_a_lost_line_with_bytes_left_in_uart2_never_publishes_the_end` | Lost con un byte en UART2 nunca publica el fin, ni cuando UART2 se vacía | Igual | Misma preparación a mitad de registro; aserciones sin cambios |
-| `test_esp_data_in_player`: `test_cut_after_the_last_push_replays_the_run` | H1: una tirada cortada tras el último empuje se repite desde su gap y cuenta un solo corte | Tras la tirada, el registro de 1 byte (gap 0) termina en el mismo turno: `fake_idf` sin modelo TX vacía al instante, así que `segment()` es 2, no 1 | Dar al registro de prueba un gap distinto de 0 (p. ej. 1000 ms en `aux`), para que el reproductor se quede en el segmento 1. Aserciones sin cambios. Volver a pasar las 9 pruebas del archivo |
+| `test_esp_data_in_player`: `test_cut_after_the_last_push_replays_the_run` | H1: una tirada cortada tras el último empuje se repite desde su gap y cuenta un solo corte | Tras la tirada, el registro de 1 byte (gap 0) termina en el mismo turno: `fake_idf` sin modelo TX vacía al instante, así que `segment()` es 2, no 1 | Dar al registro de prueba un gap distinto de 0 (p. ej. 1000 ms en `aux`), para que el reproductor se quede en el segmento 1. Aserciones sin cambios. Volver a pasar las 7 pruebas del archivo |
 | `test_esp_data_in_player`: `test_normal_end_is_not_replayed` | Una tirada que terminó pasa al segmento siguiente una sola vez, sin cortes ni reinicios | Igual | Igual |
 | `test_esp_data_in_player`: `test_rewind_after_a_cut_then_a_normal_run` | Tras rebobinar después de un corte, la tirada siguiente no arrastra el corte anterior | Igual | Igual |
 
@@ -230,6 +230,76 @@ Observación para la revisión: con la preparación a mitad de registro, los byt
 - Aprobar la equivalencia de las seis pruebas heredadas antes de modificarlas.
 - Recuento de TC7 en registros de 3 bytes o más (`reg_05`).
 - Sin firmware, flash, PR, fusión ni cierre de #126.
+
+### Revisión independiente de `66ef4ac` (2026-11-30)
+
+CI 46358378324: host en rojo (los 6 casos heredados, con ASan/UBSan); ESP-IDF y capas en verde. Se autorizaron solo correcciones de pruebas y documentación. Producción sin cambios.
+
+#### TC7 con registros cortos
+
+El mutante mete 1 ms entre los bytes 1 y 2. TC7 exige ahora AC1 en **todo registro de 3 bytes o más**. Los registros de 1 y 2 bytes no tienen ese par: deben pasar todas las comprobaciones que sí tienen (par 0–1 si hay 2 bytes, AC2, AC3, AC5 con contenido y duración por byte), con el oráculo y con el mutante. Si no hay ningún registro de 3 bytes o más, la prueba falla. AC1 no cambia para los registros largos.
+
+Resultado con las 11 originales, la cinta real y la sintética (13 corridas de TC7): el oráculo cumple AC1–AC5 y el mutante falla AC1 en todos los registros de 3 bytes o más (106 en la cinta real, como antes). Drop It! tiene 15 registros largos, todos con AC1 fallido en el mutante, y 10 de 2 bytes, que pasan todas sus comprobaciones con el oráculo y con el mutante. `reg_05` pasa. Ninguna original tiene registros de 1 byte: esa longitud solo la cubre la prueba unitaria del reproductor (seguidos, contenido completo), no TC7.
+
+#### Seis pruebas heredadas
+
+| Prueba | Cambio | Aserciones |
+| --- | --- | --- |
+| `test_esp_data_in_player`: `test_cut_after_the_last_push_replays_the_run`, `test_normal_end_is_not_replayed`, `test_rewind_after_a_cut_then_a_normal_run` | El registro posterior a la tirada tiene un gap de 1000 ms (`aux`). Con gap 0 terminaba en el mismo turno, porque `fake_idf` sin modelo TX se vacía al instante | Sin cambios: cortes, repetición entera, rebobinado y sin repeticiones indebidas. El archivo pasa 7/7 |
+| `test_cassette_tick`: `test_a_release_with_bytes_left_in_uart2_does_not_publish_the_end` | Preparación a mitad del último registro: los 3 bytes tomados por UART2 y parte aún saliendo; MOTOR apagado + COMMAND bajo | Sin DATA IN al disco con bytes pendientes; sin fin publicado; `written` completo. Se quita la antigua expectativa de fin tras la liberación: la cinta no terminó. Nueva toma: el registro sale otra vez entero y el fin se publica solo con UART2 vacía |
+| `test_cassette_tick`: `test_a_lost_line_with_bytes_left_in_uart2_never_publishes_the_end` | Misma preparación | Sin cambios: nunca ToDisk ni fin tras `Lost`, aunque UART2 se vacíe después |
+| `test_cassette_tick`: `test_the_published_end_waits_for_uart2_and_then_gives_the_line_back` | Sustituida por `test_motor_off_with_bytes_in_uart2_keeps_the_line_and_publishes_no_end`: bytes pendientes y MOTOR apagado solo (pausa, regla 2) | La línea sigue con la cinta, sin fin publicado, los bytes ya tomados salen; COMMAND bajo devuelve la línea; `written` completo |
+| Nueva: `test_the_end_is_published_only_after_uart2_drains_then_the_line_goes_back` | Último registro entero con MOTOR encendido | El fin se publica solo si UART2 estaba vacía en ese turno, y hubo una ventana con bytes saliendo; después MOTOR apagado devuelve la línea (regla 3); cada byte sale una vez |
+
+Control negativo, con la fuente restaurada después: con el registro terminando antes de `drained()` (M1) o con `paced()` ignorado (M4), fallan las tres pruebas con bytes pendientes. La prueba nueva del fin sobrevive a M1 y M4, porque `CassettePlayer::ended()` también exige `drained()`. Con M1 y además `ended()` sin `drained()`, fallan las cuatro.
+
+Hallazgo H6, sin cambiar producción: si MOTOR cae en el turno en que el último byte sale, el reproductor no confirma `drained()` con MOTOR apagado. El registro queda sin terminar y el fin no se publica hasta la siguiente toma o hasta COMMAND bajo (regla 3). La prueba `test_motor_off_with_bytes_in_uart2_keeps_the_line_and_publishes_no_end` lo fija como comportamiento actual. Con el reloj anterior el registro terminaba antes de vaciar la línea. Queda para la decisión sobre R2 y la condición 6.
+
+#### H5: `paced()` en el modo exclusivo
+
+- Modos: el paquete menu-sio usa el modo compartido (`CassetteService` → `attachShared`). El paquete solo de cinta y el banco C8 usan el modo exclusivo (`app_main` → `configure`, con el controlador UART2 instalado con un anillo TX de 2048 bytes).
+- `EspDataIn::paced()` devuelve `true` en los dos modos, pero `send()` solo comprueba `sharedRoom()` con `shared_`. En el modo exclusivo, `send()` llama a `uart_write_bytes()` sin límite.
+- Máximo aceptado por delante de la línea: anillo de 2048 B + FIFO de 128 B + registro de desplazamiento ≈ 2177 B (≈ 36 s a 600 baud). Por encima, `uart_write_bytes()` bloquea el bucle de la cinta hasta que haya sitio (ESP-IDF copia al anillo y espera): `send()` no rechaza nunca. El reproductor ofrece hasta 512 B por turno.
+- Efecto con MOTOR apagado: siguen saliendo hasta unos 2177 B (frente a ≤ 32 en el modo compartido). El bucle de la cinta puede quedar bloqueado varios segundos dentro de `send()`: sin turnos para FSK, MOTOR ni traspaso.
+- No lo cubre ninguna prueba: las del reproductor usan una salida con un hueco de 32 B, y la conformidad usa el modo compartido.
+- Solución acotada propuesta, sin tocar el modo compartido:
+  - S1 (mínima): `paced()` devuelve `shared_`. El modo exclusivo sigue con el reloj, como antes de la corrección (con sus pausas AC1/AC2). Una línea.
+  - S2 (si se quiere continuidad en el modo exclusivo): el mismo límite de `kSharedInFlight` en `send()` también en el modo exclusivo, con el anillo de `kUartTxBuffer` en la cuenta de `inFlight()`. Los valores del modo compartido no cambian. Necesita pruebas del modo exclusivo en `fake_idf`, y comprobar que `uart_write_bytes()` nunca bloquea.
+
+#### AC3 frente a FujiNet cf3382f
+
+Comportamiento de `lib/device/sio/cassette.cpp` y `cassetteFSK.cpp` en cf3382f, descrito con palabras propias (ADR-012; `sio.cpp` no se ha leído):
+
+- Registro `data`: espera del gap (gap × 999 µs, en espera activa), escritura en trozos de hasta 256 B y vaciado tras cada trozo. Al volver, la tarea vuelve al bucle de servicio, que llama de nuevo al envío del bloque siguiente.
+- Tirada FSK intermedia, en el mismo envío de bloque: espera de su gap; luego, para una tirada corta (sin carga progresiva), lee la tirada del archivo (búsqueda, reserva en PSRAM, lectura de todos sus trozos) y calcula su duración; vacía UART2; desconecta UART2 del pin; crea el canal RMT y el codificador; los habilita; transmite; espera el final con `rmt_tx_wait_all_done` (por evento, con plazo de 100 ms y comprobación de MOTOR); deshabilita y borra el canal y el codificador; devuelve el pin a UART2. Las tiradas largas esperan la puerta del cargador, comprobada en cada tick de RTOS.
+- Entre el vaciado del registro y el primer bit del siguiente hay, por tanto: preparación de la tirada (E/S de archivo, reserva, canal RMT), su duración, el desmontaje, la latencia del bucle de servicio entre llamadas (definida en `sio.cpp`, no leído) y el gap × 999 µs del registro siguiente.
+
+Dictamen:
+
+- El límite inferior de AC3 (gap × 999 µs − 1 ms) sí sale del comportamiento de FujiNet: el gap se espera completo después del vaciado. Es válido.
+- El límite superior en transiciones con FSK intermedia (gap + FSK + turno + 2 ms) **no** sale del comportamiento documentado de cf3382f. El oráculo da a la tirada coste cero de preparación y de desmontaje, y no tiene bucle de servicio. FujiNet hace E/S de archivo, reserva y creación de canal RMT en ese intervalo. Su duración no se ha medido, y nada indica que quepa en 2 ms más un turno.
+- En transiciones solo de datos, el modelo es razonable, salvo la latencia del bucle de servicio de FujiNet, que no se puede comprobar sin leer `sio.cpp`.
+- Conclusión: AC3 queda como está y en RED, sin relajarlo. Pero sus 10 fallos con FSK intermedia no bastan para justificar ampliar la corrección (A2). Antes hay que decidir si el intervalo de referencia con FSK debe incluir los pasos documentados de FujiNet, medidos en la placa (por ejemplo con analizador lógico en DATA IN con FujiNet cf3382f), o fijar una cota aparte para ellos. Es decisión del responsable.
+
+#### Resultados del checkpoint
+
+| Prueba | Resultado |
+| --- | --- |
+| Suite host (`ctest -LE conformance`, local) | 115/115 |
+| `test_esp_data_in_player` | 7/7 |
+| `test_cassette_tick` | todas pasan, incluidas las 4 con UART2 ocupada y la nueva del fin |
+| `test_rb_cassette_player_paced` | 11/11 |
+| Conformidad + regresión (26) | 16 pasan, 10 fallan, solo por AC3 (51 menciones de AC3; ninguna de AC1, AC2 o AC5; 0 violaciones de AC4 en 329 corridas) |
+| AC3 | en RED, sin cambios: mismas transiciones y márgenes que en `66ef4ac` (karate con FSK intermedia: 9,1–11,0 ms de exceso; sin FSK: 3 corridas con jitter, 0,07–0,95 ms sobre el límite) |
+| Producción | sin cambios desde `66ef4ac` |
+| CI | la del commit de este punto de revisión |
+
+#### Pendiente tras esta revisión
+
+- Decidir H5 (S1 o S2) y H6, y el intervalo de referencia de AC3 con FSK intermedia.
+- A2.1–A2.4 sin implementar.
+- Sin firmware, flash, PR, fusión ni cierre de #126.
+
 
 ## Reproducir
 

@@ -152,7 +152,9 @@ private:
     bool playBytesPaced(const CasSegment& segment, ByteOut& bytes) noexcept;  // true: all taken and drained
     bool emptiedWithMotorOff(const ByteOut& bytes) const noexcept;  // issue #126 (H6.1): S2 on the live line
     bool takenByThePacedLine() const noexcept;  // issue #126 (H6.1/H6.2): every byte taken by a paced output
-    void deliver() noexcept;                    // issue #126 (H6.1/H6.2): the record counts as played
+    void deliver() noexcept;
+    void preloadNextRun() noexcept;
+    void dropPreload() noexcept;                    // issue #126 (H6.1/H6.2): the record counts as played
     bool wasCut(const WaveOut& wave) const noexcept;  // the output cut this run since its signal started
     FskProgress playFsk(WaveOut& wave) noexcept;
 
@@ -171,6 +173,7 @@ private:
     bool haveNow_ = false;
     bool motorWasOn_ = false;
     bool loaderStarted_ = false;
+    bool preloaded_ = false;  // issue #126 (A2.1): the next run's loader was started in S1
     FskWave wave_;
     uint32_t valueAt_ = 0;     // next run value not handed to wave_ yet
     bool pieceOpen_ = false;   // wave_ holds a piece not fully played

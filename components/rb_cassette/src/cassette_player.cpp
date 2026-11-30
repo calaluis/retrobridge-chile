@@ -61,15 +61,19 @@ void CassettePlayer::enterSegment() noexcept
 void CassettePlayer::nextSegment() noexcept
 {
     const uint64_t carry = budgetUs_;
+    const bool preloaded = preloaded_;
+    preloaded_ = false;
     ++segment_;
     enterSegment();
-    budgetUs_ = carry;  // leftover tape time goes on into the next segment
+    budgetUs_ = carry;           // leftover tape time goes on into the next segment
+    loaderStarted_ = preloaded;  // A2.1: the run's loader was started while the record drained
 }
 
 // Stops a run that is loading or playing: no more signal, DATA IN to idle mark, the
 // producer stops. Nothing to do for a record.
 void CassettePlayer::cutFsk(WaveOut& wave) noexcept
 {
+    dropPreload();
     if (loaderStarted_) {
         loader_.requestStop();
     }
@@ -155,6 +159,7 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
         }
         case PlayerPhase::Bytes:
             if (!playBytes(segment, bytes)) {
+                preloadNextRun();
                 return;
             }
             nextSegment();
@@ -227,6 +232,7 @@ bool CassettePlayer::ended(const ByteOut& bytes, const WaveOut& wave) const noex
 void CassettePlayer::changeOutputs(WaveOut& previous, bool previousDrove) noexcept
 {
     sentBaud_ = 0;  // the new ByteOut has not been given the rate
+    dropPreload();  // A2.1: a change of output stops the preload; S1 on the new output starts it again
     if (!loaded() || atEnd()) {
         return;
     }
@@ -355,6 +361,29 @@ void CassettePlayer::deliver() noexcept
     budgetUs_ = 0;
     scaled_ = 0;
     nextSegment();
+}
+
+// Issue #126 (A2.1): every byte of the record is on the live paced line (S1) and the next segment is an FSK run:
+// start its loader now (FskLoader::start reads nothing and touches no pin; the producer reads). Nothing is pushed
+// before drained(): the run's phases come only after the record ends. A start that fails is left to the gap, as before.
+void CassettePlayer::preloadNextRun() noexcept
+{
+    if (preloaded_ || blocked_ || !takenByThePacedLine() || segment_ + 1 >= segments_.size()) {
+        return;
+    }
+    const CasSegment& next = segments_[segment_ + 1];
+    if (next.kind != SegmentKind::Fsk || loader_.state() == LoaderState::Loading) {
+        return;
+    }
+    preloaded_ = loader_.start(*source_, next);
+}
+
+void CassettePlayer::dropPreload() noexcept
+{
+    if (preloaded_) {
+        loader_.requestStop();
+        preloaded_ = false;
+    }
 }
 
 void CassettePlayer::lineEmptied() noexcept

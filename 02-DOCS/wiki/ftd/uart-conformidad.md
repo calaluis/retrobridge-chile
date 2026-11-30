@@ -828,6 +828,91 @@ Una sola pasada, secuencial, contra `test_cassette_tick`, `test_cassette_tick_h6
 
 - Sin autorizar: A2, UART2 o RMT reales, AC1–AC5, medida física, firmware, flash, PR y fusión.
 
+**Decisión del mantenedor (2026-11-30): H6.2 aceptado técnicamente en `274e23d`, con la CI de la rama en verde.**
+
+
+### A2 (2026-11-30)
+
+Autorización del mantenedor: solo A2, según la propuesta A2 de este documento, preservando H6.1 y H6.2. Sin cambios de UART2 o RMT reales, sin cambios de AC1–AC5, sin medidas físicas, firmware, flash, PR ni fusión.
+
+#### Alcance aplicado
+
+- Implementados A2.1 y A2.2, en `CassettePlayer`.
+- **A2.3 sin implementar (bloqueado):** cambia `EspDataIn`, el controlador de UART2/RMT reales, que esta autorización excluye. La propuesta ya pedía para A2.3 una aprobación aparte.
+- **A2.4 sin implementar (pendiente de decisión):** cambia el orden de `CassetteTick`. La propuesta lo deja para una decisión aparte, y ese orden es parte de lo que garantizan H6.1 y H6.2.
+
+#### Implementación
+
+- **A2.1:** en S1 (`takenByThePacedLine()`: todos los bytes del registro tomados por la salida con ritmo, y la línea aún no vacía), si el segmento siguiente es una tirada FSK, `preloadNextRun()` arranca su cargador.
+  - `FskLoader::start()` no lee la cinta ni toca el pin; quien lee es el productor.
+  - Nada se empuja antes de `drained()`: las fases de la tirada solo llegan cuando el registro termina.
+  - No precarga en S0, con una salida con reloj, ni antes de un registro.
+  - Si el arranque falla, se queda en el gap como antes; no bloquea el registro.
+- **A2.2:** `nextSegment()` pasa la precarga al segmento siguiente (`loaderStarted_`). En el turno que ve `drained()`, una tirada con gap 0 pasa a `FskWait` con la puerta abierta y a `FskPlay` en ese mismo turno. Una tirada con gap cuenta el gap entero desde `drained()`.
+- **Cancelación:** `dropPreload()` (`FskLoader::requestStop()`) se ejecuta en un cambio de salida (`changeOutputs`, también por Lost), al rebobinar, al descargar y al reiniciar una tirada (`cutFsk`).
+- **H6.1 y H6.2:** una entrega con MOTOR apagado (`deliver()`) pasa la precarga a la tirada. El orden de `CassetteTick` no cambia.
+
+#### Pruebas
+
+Pruebas nuevas en `test_rb_cassette_player_paced`:
+
+| Prueba | Antes (RED) | Ahora |
+| --- | --- | --- |
+| `test_a2_1_preloads_the_next_run_and_a2_2_starts_it_in_the_drained_tick` | «no preload in S1» | GREEN |
+| `test_a2_1_a_preloaded_run_still_waits_its_whole_gap` | RED | GREEN |
+| `test_a2_1_the_preload_stops_on_output_change_rewind_and_unload` | RED | GREEN |
+| `test_a2_1_no_preload_in_s0_on_a_clock_or_before_a_record` | prueba negativa añadida por los mutantes A5 y A6 | GREEN |
+
+Expectativa cambiada en `test_h6_1_then_fsk_characterizes_the_preload_with_motor_off`: en el turno N el cargador ya está en `Loading`. Lo arrancó A2.1 en S1, con MOTOR encendido; antes arrancaba en N + 1, con MOTOR apagado. Lo demás no cambia:
+
+- el turno N no envía ni lee;
+- el turno N + 1 no lee;
+- la primera lectura la hace el productor;
+- el gap cuenta solo con MOTOR encendido.
+
+Así, la precarga aceptada sigue cumpliéndose.
+
+#### Resultados
+
+- `test_rb_cassette_player_paced`: 21/21.
+- `test_cassette_tick`: 15/15.
+- `test_cassette_tick_h6`: 9/9 (H6.1 y H6.2 sin cambios).
+- PR #130 y S1: 32/32, 27/27 y 6/6.
+- Suite normal: 117/117.
+- **Conformidad:** 26 pruebas; 10 fallos sin el modelo y 18 con `rmtRealTime`, todos AC3. Las pruebas que fallan son las mismas que sin A2, y se verificaron 11 SHA-256.
+- **Efecto medido** en las transiciones registro → FSK → registro, con «sobre el límite» como el máximo de cada régimen. La base es la misma rama sin la llamada a `preloadNextRun()`:
+
+  | Régimen | Base | A2 |
+  | --- | --- | --- |
+  | Turnos exactos, sin modelo | 6,66 ms | 4,66 ms |
+  | Turnos exactos, `rmtRealTime` | 6,66 ms | 5,06 ms |
+  | Jitter, `rmtRealTime` | 8,99 ms | 6,45 ms |
+
+  Con jitter y `rmtRealTime`, las transiciones fuera de límite bajan de 163 a 159 de 165.
+
+  Ahorra un turno (≈ 2 ms), como preveía la propuesta. AC3 sigue en RED. Las transiciones registro → registro no cambian.
+
+#### Mutantes de A2
+
+Una sola pasada, secuencial, contra el reproductor, `CassetteTick` y la especificación H6.
+
+| Mutante | Resultado |
+| --- | --- |
+| A1 sin precarga | detectado |
+| A2 la precarga no pasa al segmento siguiente | detectado |
+| A3 `cutFsk` no la cancela | detectado |
+| A4 el cambio de salida no la cancela | detectado |
+| A5 precarga también fuera de S1 | detectado (tras añadir la prueba negativa) |
+| A8 cancelar sin `requestStop()` | detectado |
+| A6 sin comprobar que el siguiente es FSK | sobrevive, equivalente: `FskLoader::start()` ya rechaza un registro |
+| A7 sin esperar a que el productor anterior pare | sobrevive: guarda defensiva, la misma regla que `startLoader()`. Con un solo hilo en el banco no se alcanza |
+
+#### Pendiente
+
+- A2.3 (`EspDataIn`) y A2.4 (orden de `CassetteTick`) requieren decisión aparte.
+- AC3 sigue en RED; no se decide nada sobre los criterios.
+- Sin UART2 o RMT reales, AC1–AC5, medida física, firmware, flash, PR ni fusión.
+
 ## Reproducir
 
 ```powershell

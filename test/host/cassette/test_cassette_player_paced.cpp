@@ -754,12 +754,13 @@ void test_h6_1_then_fsk_characterizes_the_preload_with_motor_off()
         }
     }
     TEST_ASSERT_TRUE(tickN >= 0);
-    // Tick N: delivered and returned before the preload.
+    // Tick N: delivered and returned. Since A2.1 the loader was already started in S1, with MOTOR on (start() reads
+    // nothing); before A2.1 it started in tick N + 1, with MOTOR off.
     TEST_ASSERT_TRUE(rig.player.phase() == rb::cassette::PlayerPhase::Gap);
-    TEST_ASSERT_TRUE(rig.loader.state() == rb::cassette::LoaderState::Idle);
+    TEST_ASSERT_TRUE(rig.loader.state() == rb::cassette::LoaderState::Loading);
     TEST_ASSERT_EQUAL_UINT32(calls, rig.line.sendCalls);
     TEST_ASSERT_EQUAL_UINT32(reads, rig.source.reads);
-    // Tick N + 1, MOTOR still off: the loader is started; start() reads nothing.
+    // Tick N + 1, MOTOR still off: the loader is still loading, started once; no tape read in the player's tick.
     rig.line.advance(2000);
     rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, rig.line, rig.wave);
     TEST_ASSERT_TRUE(rig.loader.state() == rb::cassette::LoaderState::Loading);
@@ -789,6 +790,141 @@ void test_h6_1_then_fsk_characterizes_the_preload_with_motor_off()
     }
     TEST_ASSERT_TRUE(leftGap >= motorOn + 100 * 999);
     TEST_ASSERT_EQUAL(20, static_cast<int>(rig.line.line.size()));
+}
+
+// --- Issue #126, A2.1 + A2.2: while a record waits for the line to drain with every byte taken by the live paced
+// output (S1), the next FSK run's loader starts (FskLoader::start reads nothing; the producer reads). Nothing is
+// pushed until drained(); in the tick that sees drained() the run starts at once (gap 0, gate already open).
+Tape dataThenRun(uint16_t runGapMs)
+{
+    Tape t;
+    const Bytes record = pattern(20, 1);
+    t.records.push_back(record);
+    Bytes values;
+    for (int i = 0; i < 200; ++i) {
+        values.push_back(5);
+        values.push_back(0);
+    }
+    t.file = chunk("FUJI", 0, {}) + chunk("baud", 600, {}) + chunk("data", 250, record) + chunk("fsk ", runGapMs, values);
+    MemoryTapeSource index(Span<const uint8_t>(t.file.data(), t.file.size()));
+    const CasIndexResult built = CasIndex::build(index, Span<CasSegment>(t.table, 64));
+    TEST_ASSERT_EQUAL(static_cast<int>(CasStatus::Ok), static_cast<int>(built.status));
+    t.count = built.count;
+    TEST_ASSERT_EQUAL_UINT32(2, t.count);
+    return t;
+}
+
+void test_a2_1_preloads_the_next_run_and_a2_2_starts_it_in_the_drained_tick()
+{
+    H61Rig rig(dataThenRun(0));
+    rig.toPending();
+    TEST_ASSERT_TRUE_MESSAGE(rig.loader.state() == rb::cassette::LoaderState::Loading, "no preload in S1");
+    TEST_ASSERT_EQUAL_UINT32(0, rig.wave.portions());
+    bool started = false;
+    for (int i = 0; i < 1000 && !started; ++i) {
+        (void)rig.loader.step();  // the producer
+        rig.line.advance(2000);
+        const bool drained = rig.line.drained();
+        rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, rig.line, rig.wave);
+        started = rig.wave.portions() > 0;
+        if (!drained) {
+            TEST_ASSERT_FALSE_MESSAGE(started, "a portion was pushed before the line was drained");
+            TEST_ASSERT_EQUAL_UINT32(0, rig.player.segment());
+        } else {
+            TEST_ASSERT_TRUE_MESSAGE(started, "the run did not start in the tick that saw drained()");
+        }
+    }
+    TEST_ASSERT_TRUE(started);
+    TEST_ASSERT_EQUAL(20, static_cast<int>(rig.line.line.size()));
+}
+
+// A run with a gap: preloaded in S1, but the gap still counts in full from drained().
+void test_a2_1_a_preloaded_run_still_waits_its_whole_gap()
+{
+    H61Rig rig(dataThenRun(100));
+    rig.toPending();
+    TEST_ASSERT_TRUE(rig.loader.state() == rb::cassette::LoaderState::Loading);
+    int64_t drainedAt = -1;
+    for (int i = 0; i < 1000 && rig.wave.portions() == 0; ++i) {
+        (void)rig.loader.step();
+        rig.line.advance(2000);
+        if (drainedAt < 0 && rig.line.drained()) {
+            drainedAt = rig.line.now;
+        }
+        rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, rig.line, rig.wave);
+    }
+    TEST_ASSERT_TRUE(rig.wave.portions() > 0);
+    TEST_ASSERT_TRUE(rig.line.now >= drainedAt + 100 * 1000);
+}
+
+// The preload is dropped (FskLoader::requestStop) on a change of output, a rewind and an unload.
+void test_a2_1_the_preload_stops_on_output_change_rewind_and_unload()
+{
+    for (int how = 0; how < 3; ++how) {
+        H61Rig rig(dataThenRun(0));
+        DiscardByteOut discardBytes;
+        DiscardWaveOut discardWave;
+        PlayerOutputs outputs(discardBytes, discardWave);
+        outputs.setLive(rig.line, rig.wave);
+        TEST_ASSERT_TRUE(outputs.select(true, rig.player));
+        for (int i = 0; i < 1000 && rig.line.line.size() + rig.line.queue.size() < 20; ++i) {
+            rig.line.advance(2000);
+            rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, outputs.bytes(), outputs.wave());
+        }
+        TEST_ASSERT_TRUE(rig.loader.state() == rb::cassette::LoaderState::Loading);
+        if (how == 0) {
+            TEST_ASSERT_TRUE(outputs.select(false, rig.player));
+        } else if (how == 1) {
+            rig.player.rewind(rig.wave);
+        } else {
+            rig.player.unload(rig.wave);
+        }
+        while (rig.loader.step() == rb::cassette::LoaderStep::Progress) {
+        }
+        TEST_ASSERT_TRUE_MESSAGE(rig.loader.state() == rb::cassette::LoaderState::Stopped, "the preload was kept");
+    }
+}
+
+// No preload outside S1: not while the live line still has bytes of the record to take (S0), not on a clocked
+// output, and not when the next segment is a record.
+void test_a2_1_no_preload_in_s0_on_a_clock_or_before_a_record()
+{
+    {
+        H61Rig rig(dataThenRun(0));
+        rig.line.room = 4;  // the record cannot all fit: S0 for a while
+        for (int i = 0; i < 1000 && rig.line.line.size() + rig.line.queue.size() < 20; ++i) {
+            rig.line.advance(2000);
+            rig.player.tick(static_cast<uint64_t>(rig.line.now), rig.motor, rig.line, rig.wave);
+            if (rig.line.line.size() + rig.line.queue.size() < 20) {
+                TEST_ASSERT_TRUE_MESSAGE(rig.loader.state() == rb::cassette::LoaderState::Idle, "preloaded in S0");
+            }
+        }
+    }
+    {
+        Tape t = dataThenRun(0);
+        MemoryTapeSource source(Span<const uint8_t>(t.file.data(), t.file.size()));
+        FskLoader loader;
+        loader.bind(Span<uint8_t>(g_bank, sizeof g_bank));
+        CassettePlayer player{loader};
+        DiscardWaveOut wave;
+        FakeMotor motor;
+        int64_t now = 0;
+        ClockBytes bytes;
+        bytes.now = &now;
+        player.load(source, Span<const CasSegment>(t.table, t.count), wave);
+        for (int i = 0; i < 1000 && player.segment() == 0; ++i) {
+            player.tick(static_cast<uint64_t>(now), motor, bytes, wave);
+            now += 2000;
+            if (player.segment() == 0) {
+                TEST_ASSERT_TRUE_MESSAGE(loader.state() == rb::cassette::LoaderState::Idle, "preloaded on a clock");
+            }
+        }
+    }
+    {
+        H61Rig rig(build({{600, 20}, {600, 20}}));
+        rig.toPending();
+        TEST_ASSERT_TRUE_MESSAGE(rig.loader.state() == rb::cassette::LoaderState::Idle, "preloaded before a record");
+    }
 }
 
 // H6.2 and Lost (G-H6-2): the line that carried a record in S1 was answered Lost. A later release answered Uart,
@@ -884,5 +1020,9 @@ int main()
     RUN_TEST(test_h6_1_not_paced_output_never_delivers_with_motor_off);
     RUN_TEST(test_h6_1_then_fsk_characterizes_the_preload_with_motor_off);
     RUN_TEST(test_h6_2_never_delivers_after_a_lost_line);
+    RUN_TEST(test_a2_1_preloads_the_next_run_and_a2_2_starts_it_in_the_drained_tick);
+    RUN_TEST(test_a2_1_a_preloaded_run_still_waits_its_whole_gap);
+    RUN_TEST(test_a2_1_the_preload_stops_on_output_change_rewind_and_unload);
+    RUN_TEST(test_a2_1_no_preload_in_s0_on_a_clock_or_before_a_record);
     return UNITY_END();
 }

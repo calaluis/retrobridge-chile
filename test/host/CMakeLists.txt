@@ -390,8 +390,9 @@ option(RB_CONFORMANCE "Add the RED UART conformance tests of the cassette data r
 if(RB_CONFORMANCE)
     rb_add_host_test(test_cas_data_conformance esp_cassette/test_cas_data_conformance.cpp
                      ${rb_root}/components/rb_esp_cassette/src/esp_data_in.cpp
-                     fakes/idf/fake_gpio_route.cpp)
-    target_include_directories(test_cas_data_conformance PRIVATE ${rb_root}/components/rb_esp_cassette/include)
+                     fakes/idf/fake_gpio_route.cpp ${rb_root}/components/rb_menu/src/sha256.cpp)
+    target_include_directories(test_cas_data_conformance PRIVATE ${rb_root}/components/rb_esp_cassette/include
+                               ${rb_root}/components/rb_menu/include)
     target_link_libraries(test_cas_data_conformance PRIVATE fake_idf rb_cassette rb_board)
     set_tests_properties(test_cas_data_conformance PROPERTIES LABELS conformance)
 endif()

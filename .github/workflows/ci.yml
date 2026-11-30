@@ -26,7 +26,8 @@ jobs:
         run: |
           # TSan cannot map its shadow with the runner's 32 random mmap bits.
           sudo sysctl -w vm.mmap_rnd_bits=28
-          cmake -S test/host -B build/host-tsan -G Ninja -DRB_TSAN=ON
+          # Clang: GCC refuses std::atomic_thread_fence under TSan (-Werror=tsan), which FskCutLog::take uses.
+          cmake -S test/host -B build/host-tsan -G Ninja -DRB_TSAN=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
           cmake --build build/host-tsan --target test_fsk_cut_log_concurrency
           # The binary really carries TSan: a check that cannot fail proves nothing.
           nm build/host-tsan/test_fsk_cut_log_concurrency > tsan-symbols.txt

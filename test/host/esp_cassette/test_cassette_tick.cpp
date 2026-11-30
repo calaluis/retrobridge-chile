@@ -366,84 +366,14 @@ alignas(rb::esp::EspSioUart) unsigned char g_sioStorage[sizeof(rb::esp::EspSioUa
 
 }  // namespace
 
-// The tape at its end with its last byte still in UART2 and MOTOR off: no release. Once UART2 has sent it,
-// ReleaseRequested, then Disk.
-void test_the_published_end_waits_for_uart2_and_then_gives_the_line_back()
-{
-    fake_idf::reset();
-    auto& s = fake_idf::state();
-    s.txModel = true;
-    s.uartBaud = 19200;
-    (void)uart_driver_install(UART_NUM_2, 1024, 2048, 0, nullptr, 0);
-    (void)uart_set_pin(UART_NUM_2, 21, 33, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-    auto* dataIn = new (g_dataInStorage) rb::esp::EspDataIn();
-    TEST_ASSERT_TRUE(dataIn->attachShared(granted(), 2048));
-
-    rb::cassette::DiscardByteOut discardBytes;
-    rb::cassette::DiscardWaveOut discardWave;
-    PlayerOutputs outputs{discardBytes, discardWave};
-    outputs.setLive(*dataIn, *dataIn);
-    FakeMotor motor;
-    Tape tape(fuji() + chunk("data", 0, {0x11, 0x22, 0x33}), discardWave);
-    CassetteTick tick{tape.player, outputs, motor};
-    DataInHandover handover;
-    rb::menusio::HandoverLender lender{handover};
-    rb::host::TapeProgress progress;
-    rb::menusio::ProgressSink sink{progress};
-    tick.lend(lender, *dataIn);
-    tick.report(sink);
-    FakeDisk disk;
-    HandoverTapeLine tapeLine{handover};
-    DataInArbiter arbiter{disk, tapeLine};
-
-    auto step = [&]() {
-        tape.produce();
-        tick.tick(static_cast<uint64_t>(s.nowUs));
-        fake_idf::tx_advance(static_cast<int64_t>(kTickUs));
-        DataInInputs in = inputs(motor.motor);
-        in.tapeEnded = rb::menusio::tapeEnded(progress);
-        return arbiter.step(in, static_cast<uint64_t>(s.nowUs));
-    };
-    for (int i = 0; i < 400 && arbiter.owner() != DataInOwner::Tape; ++i) {
-        (void)step();
-    }
-    TEST_ASSERT_TRUE(arbiter.owner() == DataInOwner::Tape);
-    for (int i = 0; i < 20000 && !tape.player.atEnd(); ++i) {
-        (void)step();
-    }
-    TEST_ASSERT_TRUE(tape.player.atEnd());
-    motor.motor = false;
-    TEST_ASSERT_FALSE(dataIn->drained());  // the last byte is still on its way out
-    int held = 0;
-    DataInChange change = DataInChange::None;
-    for (int i = 0; i < 200 && change == DataInChange::None; ++i) {
-        const bool owed = !dataIn->drained();
-        change = step();
-        if (change == DataInChange::None) {
-            TEST_ASSERT_TRUE(arbiter.owner() == DataInOwner::Tape);
-            held += owed ? 1 : 0;
-        }
-    }
-    TEST_ASSERT_TRUE(held > 0);
-    TEST_ASSERT_TRUE(change == DataInChange::ReleaseRequested);
-    TEST_ASSERT_TRUE(dataIn->drained());
-    for (int i = 0; i < 50 && change != DataInChange::ToDisk; ++i) {
-        change = step();
-    }
-    TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
-    TEST_ASSERT_EQUAL(1, disk.resumes);
-    const Bytes all{0x11, 0x22, 0x33};
-    TEST_ASSERT_TRUE(s.written == all);
-}
-
-// Review of PR #106: the tape at its end with its last byte still in UART2, and the Atari talks to a disk
-// (MOTOR off, COMMAND low: rule 3 releases at once). After select(false) the player looks at the discard
-// outputs, which are always drained: TapeProgress must still say "not ended" until giveBack() has the line
-// back, because the tape's byte is still going out on GPIO21.
+// Reviews of PR #106, redone for issue #126. With a paced output (EspDataIn) a record ends only once UART2 is
+// empty, so the tape can no longer be at its end with a byte still in UART2. The risk those reviews covered
+// stays, mid-record: every byte of the tape's last record taken by UART2, some still going out on GPIO21, and
+// then MOTOR off, COMMAND low or a lost line. DATA IN must not go to the disk while bytes are pending, the end
+// must not be published, and no byte already taken may be lost.
 namespace {
 
-// The cassette task and the SIO task on the real EspDataIn in shared mode (600 baud, fake_idf's TX model),
-// played to the end of the tape with its last byte still in UART2.
+// The cassette task and the SIO task on the real EspDataIn in shared mode (600 baud, fake_idf's TX model).
 struct SharedChain {
     fake_idf::State& s;
     rb::esp::EspDataIn* dataIn = nullptr;
@@ -473,7 +403,8 @@ struct SharedChain {
         return st;
     }
 
-    SharedChain() : s(freshIdf()), tape(fuji() + chunk("data", 0, {0x11, 0x22, 0x33}), discardWave)
+    explicit SharedChain(const Bytes& file = fuji() + chunk("data", 0, {0x11, 0x22, 0x33}))
+        : s(freshIdf()), tape(file, discardWave)
     {
         dataIn = new (g_dataInStorage) rb::esp::EspDataIn();
         TEST_ASSERT_TRUE(dataIn->attachShared(granted(), 2048));
@@ -495,18 +426,28 @@ struct SharedChain {
 
     bool ended() const { return rb::menusio::tapeEnded(progress); }
 
-    // To the end of the tape, live, with the last byte still going out; then MOTOR off and COMMAND low (rule 3).
-    void playToEndAndRelease()
+    // Live, to the tape's last record with every byte taken by UART2 and some still going out (50 ms at 600
+    // baud): the record is not over, so neither is the tape.
+    void playToPendingBytes()
     {
         for (int i = 0; i < 400 && arbiter.owner() != DataInOwner::Tape; ++i) {
             (void)step();
         }
         TEST_ASSERT_TRUE(arbiter.owner() == DataInOwner::Tape);
-        for (int i = 0; i < 20000 && !tape.player.atEnd(); ++i) {
+        const Bytes all{0x11, 0x22, 0x33};
+        for (int i = 0; i < 20000 && s.written != all; ++i) {
             (void)step();
         }
-        TEST_ASSERT_TRUE(tape.player.atEnd());
-        TEST_ASSERT_FALSE(dataIn->drained());  // the last byte is still on its way out
+        TEST_ASSERT_TRUE(s.written == all);     // UART2 took every byte of the record
+        TEST_ASSERT_FALSE(dataIn->drained());   // ...and some are still going out
+        TEST_ASSERT_FALSE(tape.player.atEnd());  // the record ends only once UART2 is empty
+        TEST_ASSERT_FALSE(ended());
+    }
+
+    // Then the Atari talks to a disk: MOTOR off, COMMAND low (rule 3 releases at once).
+    void playToPendingBytesAndRelease()
+    {
+        playToPendingBytes();
         motor.motor = false;
         commandLow = true;
         TEST_ASSERT_TRUE(step() == DataInChange::ReleaseRequested);
@@ -515,35 +456,49 @@ struct SharedChain {
 
 }  // namespace
 
-void test_a_release_with_bytes_left_in_uart2_does_not_publish_the_end()
+// Issue #126, CA-H6-5 (approved on the review of e39c90b; replaces the expectation "no end after a release with
+// bytes left"): the last record's bytes all taken, then a release while some are still in UART2. No end and no disk
+// while UART2 has bytes; giveBack() == Uart confirms the record left whole (H6.2): the tape did end, and the end is
+// published in the next turn. A new take does not play the finished tape again; nothing is lost or sent twice.
+void test_a_release_with_bytes_left_in_uart2_publishes_the_end_only_once_uart2_is_empty()
 {
     SharedChain c;
-    c.playToEndAndRelease();
+    c.playToPendingBytesAndRelease();
     DataInChange change = DataInChange::None;
     int owed = 0;
     for (int i = 0; i < 200 && change != DataInChange::ToDisk; ++i) {
         if (!c.dataIn->drained()) {
             ++owed;
-            TEST_ASSERT_FALSE_MESSAGE(c.ended(), "end published with a tape byte in UART2");
+            TEST_ASSERT_TRUE_MESSAGE(c.arbiter.owner() != DataInOwner::Disk, "DATA IN to the disk with bytes pending");
         }
+        TEST_ASSERT_FALSE_MESSAGE(c.ended(), "end published with a tape byte in UART2");
         change = c.step();
     }
-    TEST_ASSERT_TRUE(owed >= 2);  // the release was answered while the byte was still going out
+    TEST_ASSERT_TRUE(owed >= 2);  // the release was answered while bytes were still going out
     TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
+    TEST_ASSERT_TRUE(c.dataIn->drained());
     TEST_ASSERT_FALSE(c.outputs.live());
-    c.tick.tick(static_cast<uint64_t>(c.s.nowUs));  // the line came back after this tick's publish
-    TEST_ASSERT_TRUE(c.ended());                     // the line is back: now the end is real
+    TEST_ASSERT_FALSE_MESSAGE(c.ended(), "end published in the turn that confirmed the release");
+    (void)c.step();
+    TEST_ASSERT_TRUE_MESSAGE(c.ended(), "the last record confirmed by the release: no end in the next turn");
+    c.motor.motor = true;
+    c.commandLow = false;
+    for (int i = 0; i < 1000; ++i) {
+        (void)c.step();
+        TEST_ASSERT_TRUE(c.arbiter.owner() != DataInOwner::Tape);
+        TEST_ASSERT_TRUE(c.ended());
+    }
     const Bytes all{0x11, 0x22, 0x33};
-    TEST_ASSERT_TRUE(c.s.written == all);
+    TEST_ASSERT_TRUE(c.s.written == all);  // nothing lost, nothing twice
 }
 
 // Second review of PR #106: giveBack() answers Lost (UART2 did not take GPIO21 back) before it looks at UART2,
-// with the tape's last byte still in it. Lost frees the line for safety; it says nothing about the byte. The
+// with bytes of the tape's last record still in it. Lost frees the line for safety; it says nothing about the byte. The
 // end is never published after it, not even once UART2 is empty: nobody knows what reached the Atari.
 void test_a_lost_line_with_bytes_left_in_uart2_never_publishes_the_end()
 {
     SharedChain c;
-    c.playToEndAndRelease();
+    c.playToPendingBytesAndRelease();
     c.s.failUartSetPin = true;  // the route back to UART2 fails: Lost
     DataInChange change = DataInChange::None;
     bool released = false;
@@ -559,6 +514,154 @@ void test_a_lost_line_with_bytes_left_in_uart2_never_publishes_the_end()
     TEST_ASSERT_TRUE(owedAfterLost >= 1);  // Lost was confirmed with the byte still in UART2
     TEST_ASSERT_TRUE(c.dataIn->drained());  // ...and UART2 emptied later: still no end
     TEST_ASSERT_FALSE(c.outputs.live());
+}
+
+// Issue #126 (replaces the PR #106 test of the end published with a byte in UART2; H6.1, CA-H6-1): every byte
+// of the last record taken, some still going out, then MOTOR off alone (a pause, rule 2). While UART2 has bytes the
+// line stays with the tape and the end is not published; the bytes already taken still leave. Once UART2 is empty
+// (S2) the record is delivered and the end is published in that turn; MOTOR off with the end gives the line back
+// (rule 3) without COMMAND. Each byte once.
+void test_motor_off_with_bytes_in_uart2_ends_the_tape_only_once_uart2_is_empty()
+{
+    SharedChain c;
+    c.playToPendingBytes();
+    c.motor.motor = false;
+    int held = 0;
+    for (int i = 0; i < 200 && !c.ended(); ++i) {
+        const bool owed = !c.dataIn->drained();
+        const DataInChange change = c.step();
+        if (c.ended()) {
+            TEST_ASSERT_FALSE_MESSAGE(owed, "end published with MOTOR off before UART2 was empty");
+            TEST_ASSERT_TRUE(change == DataInChange::ReleaseRequested);  // rule 3 sees the end in the same turn
+        } else {
+            TEST_ASSERT_TRUE(change == DataInChange::None);
+            TEST_ASSERT_TRUE(c.arbiter.owner() == DataInOwner::Tape);
+        }
+        held += owed ? 1 : 0;
+    }
+    TEST_ASSERT_TRUE(held >= 2);
+    TEST_ASSERT_TRUE(c.ended());
+    TEST_ASSERT_TRUE(c.dataIn->drained());
+    DataInChange change = DataInChange::None;
+    for (int i = 0; i < 50 && change != DataInChange::ToDisk; ++i) {
+        change = c.step();
+    }
+    TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
+    TEST_ASSERT_EQUAL(1, c.disk.resumes);
+    TEST_ASSERT_TRUE(c.ended());
+    const Bytes all{0x11, 0x22, 0x33};
+    TEST_ASSERT_TRUE(c.s.written == all);
+}
+
+// Issue #126: the tape's last record played whole with MOTOR on. The end is published only once UART2 is empty,
+// never while a byte of the record is still going out; then MOTOR off gives the line back (rule 3), and every
+// byte came out once.
+void test_the_end_is_published_only_after_uart2_drains_then_the_line_goes_back()
+{
+    SharedChain c;
+    for (int i = 0; i < 400 && c.arbiter.owner() != DataInOwner::Tape; ++i) {
+        (void)c.step();
+    }
+    TEST_ASSERT_TRUE(c.arbiter.owner() == DataInOwner::Tape);
+    int pending = 0;
+    bool sawEnd = false;
+    for (int i = 0; i < 20000 && !sawEnd; ++i) {
+        const bool drainedAtTick = c.dataIn->drained();  // what the player sees in this step's tick
+        (void)c.step();
+        if (c.ended()) {
+            TEST_ASSERT_TRUE_MESSAGE(drainedAtTick, "end published with a tape byte in UART2");
+            TEST_ASSERT_TRUE(c.tape.player.atEnd());
+            sawEnd = true;
+        } else if (!c.s.written.empty() && !c.dataIn->drained()) {
+            ++pending;
+        }
+    }
+    TEST_ASSERT_TRUE(sawEnd);
+    TEST_ASSERT_TRUE(pending >= 2);  // there was a window with the record's bytes still going out
+    c.motor.motor = false;
+    DataInChange change = DataInChange::None;
+    for (int i = 0; i < 50 && change != DataInChange::ToDisk; ++i) {
+        change = c.step();
+    }
+    TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
+    TEST_ASSERT_EQUAL(1, c.disk.resumes);
+    TEST_ASSERT_TRUE(c.ended());
+    const Bytes all{0x11, 0x22, 0x33};
+    TEST_ASSERT_TRUE(c.s.written == all);
+}
+
+// --- H6.1 (issue #126): the last record's bytes were all taken by UART2 and finish leaving it after MOTOR went off.
+// Until H6.1 these tests pinned that the record stayed unfinished; with H6.1 the record is delivered from S2 (UART2
+// empty, seen on the live paced line) and the end is published with MOTOR off. They now pin that, and what follows.
+
+// Helper for H6.1: pending bytes, MOTOR off, until UART2 is empty. No end while UART2 has bytes; the end in the turn
+// UART2 is seen empty, where the arbiter already asks for the line back (rule 3: MOTOR off and the end).
+void drainWithMotorOff(SharedChain& c)
+{
+    c.playToPendingBytes();
+    c.motor.motor = false;
+    for (int i = 0; i < 200 && !c.ended(); ++i) {
+        const bool owed = !c.dataIn->drained();
+        const DataInChange change = c.step();
+        if (c.ended()) {
+            TEST_ASSERT_FALSE(owed);
+            TEST_ASSERT_TRUE(change == DataInChange::ReleaseRequested);  // rule 3 sees the end in the same turn
+        } else {
+            TEST_ASSERT_TRUE(change == DataInChange::None);
+        }
+    }
+    TEST_ASSERT_TRUE(c.dataIn->drained());
+    TEST_ASSERT_TRUE(c.ended());
+    TEST_ASSERT_TRUE(c.tape.player.atEnd());
+}
+
+// H6.1-a: UART2 empties with MOTOR off: the end is published with MOTOR still off. MOTOR back: nothing is sent
+// again and the end stays published.
+void test_h6_1_motor_off_line_emptied_publishes_the_end_and_motor_back_sends_nothing()
+{
+    SharedChain c;
+    drainWithMotorOff(c);
+    c.motor.motor = true;
+    for (int i = 0; i < 200; ++i) {
+        (void)c.step();
+        TEST_ASSERT_TRUE(c.ended());
+    }
+    const Bytes all{0x11, 0x22, 0x33};
+    TEST_ASSERT_TRUE(c.s.written == all);  // no byte sent twice
+}
+
+// H6.1-b: UART2 empties with MOTOR off: the end gives the line back to the disk (rule 3, no COMMAND needed). A new
+// take request afterwards (MOTOR on, COMMAND high) does not play the finished tape again.
+namespace {
+void endByH61AndGiveTheLineBack(SharedChain& c);  // CA-H6-5 post-end checks, below
+void expectAFinishedTapeIsNotPlayedAgain(SharedChain& c, const Bytes& sent);
+}  // namespace
+
+void test_h6_1_line_emptied_gives_the_line_back_and_a_new_take_does_not_replay()
+{
+    SharedChain c;
+    endByH61AndGiveTheLineBack(c);
+    expectAFinishedTapeIsNotPlayedAgain(c, Bytes{0x11, 0x22, 0x33});  // the record left once
+}
+
+// H6.1-c: UART2 empties with MOTOR off (the record is delivered, the end published), then the route back fails
+// (Lost). The line never goes back to the disk and nothing is sent again.
+void test_h6_1_line_emptied_then_lost_never_goes_back_to_the_disk()
+{
+    SharedChain c;
+    drainWithMotorOff(c);
+    c.s.failUartSetPin = true;
+    bool released = false;
+    for (int i = 0; i < 300; ++i) {
+        const DataInChange change = c.step();
+        released = released || change == DataInChange::Released;
+        TEST_ASSERT_TRUE(change != DataInChange::ToDisk);
+    }
+    TEST_ASSERT_TRUE(released);
+    TEST_ASSERT_FALSE(c.outputs.live());
+    TEST_ASSERT_EQUAL(0, c.disk.resumes);
+    const Bytes all{0x11, 0x22, 0x33};
+    TEST_ASSERT_TRUE(c.s.written == all);
 }
 
 // After a Lost release, a new confirmed take starts afresh: the next end of tape is published again.
@@ -728,16 +831,363 @@ void test_the_disk_lends_uart2_to_the_tape_and_gets_it_back()
     TEST_ASSERT_EQUAL_UINT(0, c.s.uartDeletes);
 }
 
+// --- CA-H6-5 post-end checks (issue #126), shared by the RED spec (end after a confirmed release, H6.2) and the
+// normal suite (end after H6.1, which exists today), so they run and pass now and keep their meaning for H6.2.
+namespace {
+
+// Plays live until the tape's end is published; true if it was published only with UART2 empty.
+bool playToThePublishedEnd(SharedChain& c)
+{
+    for (int i = 0; i < 20000; ++i) {
+        const bool drainedAtTick = c.dataIn->drained();
+        (void)c.step();
+        if (c.ended()) {
+            return drainedAtTick;
+        }
+    }
+    TEST_FAIL_MESSAGE("the end was never published");
+    return false;
+}
+
+// A new take after a release: MOTOR on, COMMAND high, until the tape owns the line again.
+void newTake(SharedChain& c)
+{
+    c.motor.motor = true;
+    c.commandLow = false;
+    for (int i = 0; i < 400 && c.arbiter.owner() != DataInOwner::Tape; ++i) {
+        (void)c.step();
+    }
+    TEST_ASSERT_TRUE(c.arbiter.owner() == DataInOwner::Tape);
+}
+
+// After the tape's end, with the line back at the disk: a new take request (MOTOR on, COMMAND high, 2 s) does not
+// play the finished tape again. The tape never takes the line (rule 1 needs a tape that has not ended), no byte goes
+// out again and the end stays published.
+void expectAFinishedTapeIsNotPlayedAgain(SharedChain& c, const Bytes& sent)
+{
+    TEST_ASSERT_TRUE(c.ended());
+    c.motor.motor = true;
+    c.commandLow = false;
+    for (int i = 0; i < 1000; ++i) {
+        (void)c.step();
+        TEST_ASSERT_TRUE(c.arbiter.owner() != DataInOwner::Tape);
+        TEST_ASSERT_TRUE(c.ended());
+    }
+    TEST_ASSERT_TRUE(c.s.written == sent);
+}
+
+// After the tape's end, with the line back at the disk: a rewind (as `cas rewind` does, between two turns) clears the
+// end; the next take plays the tape again from its first byte, whole, and the end is published again only once UART2
+// is empty.
+void expectRewindPlaysTheTapeAgain(SharedChain& c, const Bytes& sent)
+{
+    TEST_ASSERT_TRUE(c.ended());
+    TEST_ASSERT_TRUE(c.arbiter.owner() != DataInOwner::Tape);
+    c.tape.player.rewind(c.discardWave);
+    (void)c.step();
+    TEST_ASSERT_FALSE(c.ended());
+    newTake(c);
+    TEST_ASSERT_TRUE(playToThePublishedEnd(c));
+    TEST_ASSERT_TRUE(c.s.written == sent + sent);
+}
+
+// Up to the end by H6.1 (UART2 emptied with MOTOR off), then the line back at the disk (rule 3).
+void endByH61AndGiveTheLineBack(SharedChain& c)
+{
+    drainWithMotorOff(c);
+    DataInChange change = DataInChange::None;
+    for (int i = 0; i < 50 && change != DataInChange::ToDisk; ++i) {
+        change = c.step();
+        TEST_ASSERT_TRUE(c.ended());
+    }
+    TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
+    TEST_ASSERT_EQUAL(1, c.disk.resumes);
+}
+
+}  // namespace
+
+// CA-H6-5 post-end checks, positive today: after an H6.1 end a rewind allows a new playback. (The other post-end
+// check, no replay by a new take, runs in test_h6_1_line_emptied_gives_the_line_back_and_a_new_take_does_not_replay.)
+void test_ca_h6_5_post_end_rewind_plays_again_after_an_h6_1_end()
+{
+    SharedChain c;
+    endByH61AndGiveTheLineBack(c);
+    expectRewindPlaysTheTapeAgain(c, Bytes{0x11, 0x22, 0x33});
+}
+
+#ifdef RB_H6_RED
+// --- H6 specification (issue #126), RED until H6.1 / H6.2 are approved and implemented. Built only with
+// -DRB_CONFORMANCE=ON (test_cassette_tick_h6, label `conformance`). CA-H6-*: criteria that fail today;
+// G-H6-*: guards that hold today and must keep holding. States of the record on the live line:
+//   S0 partial: not every byte accepted by UART2;  S1 pending: every byte accepted, UART2 not empty;
+//   S2 emptied: every byte accepted and UART2 empty (txEmpty(), PR #125/#130), seen on the live line.
+// A record is delivered only from S2, seen either by the player on the live (paced) output or by a confirmed
+// release (giveBack() == Uart). Never from S0, never from the discard output, never after Lost.
+
+namespace {
+
+const Bytes kRec1{0xA1, 0xA2, 0xA3};
+const Bytes kRec2{0x11, 0x22, 0x33};
+constexpr uint16_t kGap2Ms = 500;
+
+Bytes twoRecords() { return fuji() + chunk("data", 0, kRec1) + chunk("data", kGap2Ms, kRec2); }
+
+Bytes cat(const Bytes& a, const Bytes& b) { return a + b; }
+
+// Live, to S1 on the tape's first record (`count` bytes accepted, some still going out).
+void toPending(SharedChain& c, std::size_t count)
+{
+    c.s.txLineLog = true;
+    for (int i = 0; i < 400 && c.arbiter.owner() != DataInOwner::Tape; ++i) {
+        (void)c.step();
+    }
+    TEST_ASSERT_TRUE(c.arbiter.owner() == DataInOwner::Tape);
+    for (int i = 0; i < 20000 && c.s.written.size() < count; ++i) {
+        (void)c.step();
+    }
+    TEST_ASSERT_EQUAL_size_t(count, c.s.written.size());
+    TEST_ASSERT_FALSE(c.dataIn->drained());
+    TEST_ASSERT_EQUAL_UINT32(0, c.tape.player.segment());
+}
+
+// MOTOR off in S1, then steps until UART2 is empty (S2), MOTOR still off (up to 32 bytes: 0.53 s at 600 baud).
+void toEmptiedWithMotorOff(SharedChain& c)
+{
+    c.motor.motor = false;
+    for (int i = 0; i < 2000 && !c.dataIn->drained(); ++i) {
+        (void)c.step();
+    }
+    TEST_ASSERT_TRUE(c.dataIn->drained());
+}
+
+}  // namespace
+
+// CA-H6-1 (H6.1): the tape's last record reaches S2 with MOTOR off. Within one turn the record is delivered and the
+// end is published (UART2 already empty), with no byte sent again; the end with MOTOR off gives the line back
+// (rule 3) without waiting for COMMAND.
+void test_ca_h6_1_last_record_emptied_with_motor_off_ends_the_tape()
+{
+    SharedChain c;
+    toPending(c, 3);
+    toEmptiedWithMotorOff(c);
+    (void)c.step();  // one turn to see it
+    TEST_ASSERT_TRUE_MESSAGE(c.tape.player.atEnd(), "S2 with MOTOR off: the record was not delivered");
+    TEST_ASSERT_TRUE(c.ended());
+    TEST_ASSERT_TRUE(c.dataIn->drained());
+    DataInChange change = DataInChange::None;
+    for (int i = 0; i < 50 && change != DataInChange::ToDisk; ++i) {
+        change = c.step();
+    }
+    TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
+    TEST_ASSERT_TRUE(c.s.written == kRec2);
+}
+
+// CA-H6-2 (H6.1): a record that is not the last reaches S2 with MOTOR off. It is delivered and the player moves to
+// the next record, whose gap does not count while MOTOR is off: no byte of it while off, and its first byte starts
+// no sooner than its whole gap after MOTOR comes back. Every byte once.
+void test_ca_h6_2_emptied_with_motor_off_moves_on_and_the_gap_waits_for_motor()
+{
+    SharedChain c(twoRecords());
+    toPending(c, 3);
+    toEmptiedWithMotorOff(c);
+    for (int i = 0; i < 500; ++i) {  // 1 s of MOTOR off
+        TEST_ASSERT_TRUE(c.step() == DataInChange::None);
+        TEST_ASSERT_EQUAL_size_t(3, c.s.written.size());  // nothing of the next record
+    }
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, c.tape.player.segment(), "S2 with MOTOR off: the record was not delivered");
+    c.motor.motor = true;
+    const int64_t motorOnUs = c.s.nowUs;
+    TEST_ASSERT_TRUE(playToThePublishedEnd(c));
+    TEST_ASSERT_TRUE(c.s.written == cat(kRec1, kRec2));
+    TEST_ASSERT_TRUE(c.s.txLine.size() == 6);
+    TEST_ASSERT_TRUE(c.s.txLine[3].startUs - motorOnUs >= static_cast<int64_t>(kGap2Ms) * 999);
+}
+
+// CA-H6-3 (H6.1 + COMMAND release): S2 with MOTOR off, then COMMAND low and a new take. The delivered record is not
+// sent again: the new take goes on with the next record.
+void test_ca_h6_3_release_after_s2_then_a_new_take_does_not_repeat()
+{
+    SharedChain c(twoRecords());
+    toPending(c, 3);
+    toEmptiedWithMotorOff(c);
+    c.commandLow = true;
+    DataInChange change = DataInChange::None;
+    for (int i = 0; i < 50 && change != DataInChange::ToDisk; ++i) {
+        change = c.step();
+        TEST_ASSERT_FALSE(c.ended());  // not the last record: never an end
+    }
+    TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
+    newTake(c);
+    TEST_ASSERT_TRUE(playToThePublishedEnd(c));
+    TEST_ASSERT_TRUE_MESSAGE(c.s.written == cat(kRec1, kRec2), "the delivered record was sent again");
+}
+
+// CA-H6-4 (H6.2): release in S1 (MOTOR off, COMMAND low with bytes pending). DATA IN stays off the disk and the
+// record is not delivered while UART2 has bytes; giveBack() == Uart confirms S2 on the line that carried it, so the
+// record is delivered: the new take goes on with the next record, nothing twice.
+void test_ca_h6_4_confirmed_release_in_s1_delivers_the_record()
+{
+    SharedChain c(twoRecords());
+    toPending(c, 3);
+    c.motor.motor = false;
+    c.commandLow = true;
+    DataInChange change = DataInChange::None;
+    for (int i = 0; i < 200 && change != DataInChange::ToDisk; ++i) {
+        if (!c.dataIn->drained()) {
+            TEST_ASSERT_TRUE(c.arbiter.owner() != DataInOwner::Disk);   // PR #130 / handover: never with bytes left
+            TEST_ASSERT_EQUAL_UINT32(0, c.tape.player.segment());        // not delivered from S1, nor from discard
+        }
+        TEST_ASSERT_FALSE(c.ended());
+        change = c.step();
+    }
+    TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
+    newTake(c);
+    TEST_ASSERT_TRUE(playToThePublishedEnd(c));
+    TEST_ASSERT_TRUE_MESSAGE(c.s.written == cat(kRec1, kRec2), "the record confirmed by the release was sent again");
+}
+
+// CA-H6-5 (H6.2, last record; approved by the owner on the review of e39c90b): release in S1 on the tape's last
+// record. Once giveBack() == Uart, the record is delivered and the tape did end. The end is never published before
+// UART2 is empty, nor in the turn whose answer() confirmed the release (CassetteTick publishes before it answers):
+// it is published in the next turn, with the order player.tick -> pump -> publish -> answer unchanged.
+namespace {
+
+// The CA-H6-5 release: S1 on the last record, MOTOR off, COMMAND low, until the arbiter hands the line to the disk.
+void releaseTheLastRecordInS1(SharedChain& c)
+{
+    toPending(c, 3);
+    c.motor.motor = false;
+    c.commandLow = true;
+    DataInChange change = DataInChange::None;
+    for (int i = 0; i < 200 && change != DataInChange::ToDisk; ++i) {
+        const bool drainedAtTick = c.dataIn->drained();
+        change = c.step();
+        if (c.ended()) {
+            TEST_ASSERT_TRUE(drainedAtTick);
+        }
+    }
+    TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
+    TEST_ASSERT_FALSE_MESSAGE(c.ended(), "the end was published in the turn that confirmed the release");
+}
+
+}  // namespace
+
+void test_ca_h6_5_confirmed_release_of_the_last_record_publishes_the_end()
+{
+    SharedChain c;
+    releaseTheLastRecordInS1(c);
+    (void)c.step();
+    TEST_ASSERT_TRUE_MESSAGE(c.ended(), "the last record confirmed by the release: the end is not published in the next turn");
+    TEST_ASSERT_TRUE(c.s.written == kRec2);
+}
+
+// CA-H6-5: a finished tape is not played again by a new take request. After the end, MOTOR on and COMMAND high again
+// for 2 s: the tape does not take the line (rule 1 needs a tape that has not ended), no byte goes out again and the
+// end stays published.
+void test_ca_h6_5_a_finished_tape_is_not_played_again_by_a_new_take_request()
+{
+    SharedChain c;
+    releaseTheLastRecordInS1(c);
+    (void)c.step();
+    TEST_ASSERT_TRUE_MESSAGE(c.ended(), "the last record confirmed by the release: the end is not published in the next turn");
+    expectAFinishedTapeIsNotPlayedAgain(c, kRec2);
+}
+
+// CA-H6-5: rewinding a finished tape allows a new playback. After the end, a rewind (as `cas rewind` does, between
+// two turns): the end is no longer published, the next take plays the tape again from its first byte, whole, and the
+// end is published again only once UART2 is empty.
+void test_ca_h6_5_rewind_after_the_end_allows_a_new_playback()
+{
+    SharedChain c;
+    releaseTheLastRecordInS1(c);
+    (void)c.step();
+    TEST_ASSERT_TRUE_MESSAGE(c.ended(), "the last record confirmed by the release: the end is not published in the next turn");
+    expectRewindPlaysTheTapeAgain(c, kRec2);
+}
+
+// G-H6-1: a partial record (S0) is never delivered: MOTOR off with some bytes accepted, UART2 empties, COMMAND low.
+// No end, the player stays on the record, and the new take plays it again whole.
+void test_g_h6_1_a_partial_record_is_never_delivered()
+{
+    Bytes big(100);
+    for (std::size_t i = 0; i < big.size(); ++i) {
+        big[i] = static_cast<uint8_t>(0x40 + i);
+    }
+    SharedChain c(fuji() + chunk("data", 0, big));
+    c.s.txLineLog = true;
+    for (int i = 0; i < 400 && c.arbiter.owner() != DataInOwner::Tape; ++i) {
+        (void)c.step();
+    }
+    for (int i = 0; i < 20000 && c.s.written.empty(); ++i) {
+        (void)c.step();
+    }
+    const std::size_t part = c.s.written.size();
+    TEST_ASSERT_TRUE(part > 0 && part < big.size());  // S0
+    toEmptiedWithMotorOff(c);
+    for (int i = 0; i < 50; ++i) {
+        (void)c.step();
+        TEST_ASSERT_EQUAL_UINT32(0, c.tape.player.segment());
+        TEST_ASSERT_FALSE(c.ended());
+    }
+    c.commandLow = true;
+    DataInChange change = DataInChange::None;
+    for (int i = 0; i < 50 && change != DataInChange::ToDisk; ++i) {
+        change = c.step();
+        TEST_ASSERT_FALSE(c.ended());
+    }
+    TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
+    newTake(c);
+    TEST_ASSERT_TRUE(playToThePublishedEnd(c));
+    const Bytes first(big.begin(), big.begin() + static_cast<std::ptrdiff_t>(part));
+    TEST_ASSERT_TRUE(c.s.written == cat(first, big));  // the whole record again, from its first byte
+}
+
+// G-H6-2: Lost in S1: the record is never delivered (nobody knows what reached the Atari) and the end is never
+// published; the line never goes back to the disk.
+void test_g_h6_2_lost_in_s1_never_delivers()
+{
+    SharedChain c;
+    toPending(c, 3);
+    c.s.failUartSetPin = true;
+    c.motor.motor = false;
+    c.commandLow = true;
+    for (int i = 0; i < 300; ++i) {
+        TEST_ASSERT_TRUE(c.step() != DataInChange::ToDisk);
+        TEST_ASSERT_FALSE(c.ended());
+        TEST_ASSERT_FALSE(c.tape.player.atEnd());
+    }
+    TEST_ASSERT_TRUE(c.dataIn->drained());
+    TEST_ASSERT_FALSE(c.outputs.live());
+}
+#endif
+
 int main(void)
 {
     UNITY_BEGIN();
+#ifdef RB_H6_RED
+    RUN_TEST(test_ca_h6_1_last_record_emptied_with_motor_off_ends_the_tape);
+    RUN_TEST(test_ca_h6_2_emptied_with_motor_off_moves_on_and_the_gap_waits_for_motor);
+    RUN_TEST(test_ca_h6_3_release_after_s2_then_a_new_take_does_not_repeat);
+    RUN_TEST(test_ca_h6_4_confirmed_release_in_s1_delivers_the_record);
+    RUN_TEST(test_ca_h6_5_confirmed_release_of_the_last_record_publishes_the_end);
+    RUN_TEST(test_ca_h6_5_a_finished_tape_is_not_played_again_by_a_new_take_request);
+    RUN_TEST(test_ca_h6_5_rewind_after_the_end_allows_a_new_playback);
+    RUN_TEST(test_g_h6_1_a_partial_record_is_never_delivered);
+    RUN_TEST(test_g_h6_2_lost_in_s1_never_delivers);
+    return UNITY_END();
+#endif
     RUN_TEST(test_a_pending_take_loses_nothing_and_the_whole_tape_goes_live);
     RUN_TEST(test_without_live_outputs_the_tape_moves_into_discard);
     RUN_TEST(test_a_release_selects_discard_first_and_confirms_disk_once_the_line_is_back);
     RUN_TEST(test_a_lost_line_is_confirmed_released);
-    RUN_TEST(test_the_published_end_waits_for_uart2_and_then_gives_the_line_back);
-    RUN_TEST(test_a_release_with_bytes_left_in_uart2_does_not_publish_the_end);
+    RUN_TEST(test_a_release_with_bytes_left_in_uart2_publishes_the_end_only_once_uart2_is_empty);
     RUN_TEST(test_a_lost_line_with_bytes_left_in_uart2_never_publishes_the_end);
+    RUN_TEST(test_motor_off_with_bytes_in_uart2_ends_the_tape_only_once_uart2_is_empty);
+    RUN_TEST(test_the_end_is_published_only_after_uart2_drains_then_the_line_goes_back);
+    RUN_TEST(test_h6_1_motor_off_line_emptied_publishes_the_end_and_motor_back_sends_nothing);
+    RUN_TEST(test_h6_1_line_emptied_gives_the_line_back_and_a_new_take_does_not_replay);
+    RUN_TEST(test_h6_1_line_emptied_then_lost_never_goes_back_to_the_disk);
+    RUN_TEST(test_ca_h6_5_post_end_rewind_plays_again_after_an_h6_1_end);
     RUN_TEST(test_a_new_take_after_a_lost_line_publishes_the_end_again);
     RUN_TEST(test_a_released_line_comes_back_on_a_new_release_and_the_end_is_published_again);
     RUN_TEST(test_the_disk_lends_uart2_to_the_tape_and_gets_it_back);

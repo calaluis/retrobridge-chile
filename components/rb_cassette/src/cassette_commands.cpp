@@ -9,7 +9,7 @@ namespace rb::cassette {
 namespace {
 
 constexpr std::size_t kPathMax = 256;
-constexpr const char* kUsage = "usage: cas mount <path> | status | eject | rewind";
+constexpr const char* kUsage = "usage: cas mount <path> | status | cuts | eject | rewind";
 constexpr const char* kBusy = "busy: the last tape is still closing";
 
 bool isSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
@@ -91,6 +91,8 @@ void CassetteCommands::run(const char* args, const MotorIn& motor, WaveOut& wave
         mount(rest, wave, out);
     } else if (takeWord(line, "status", rest) && *rest == '\0') {
         status(motor, out);
+    } else if (takeWord(line, "cuts", rest) && *rest == '\0') {
+        cuts(motor, wave, out);
     } else if (takeWord(line, "eject", rest) && *rest == '\0') {
         eject(wave, out);
     } else if (takeWord(line, "rewind", rest) && *rest == '\0') {
@@ -160,6 +162,12 @@ void CassetteCommands::mount(const char* args, WaveOut& wave, rb::core::Span<cha
         }
     }
     player_.load(*fresh, rb::core::Span<const CasSegment>(spare_.data(), index.count), wave);
+    // Issue #126, H3: the new tape's diagnosis starts clean, as load() does with the counters. Only here,
+    // once the mount succeeded: a mount that fails keeps the mounted tape and its evidence.
+    if (FskCutLog* log = player_.cutLog()) {
+        log->discard();
+    }
+    cutsLost_ = 0;
     const rb::core::Span<CasSegment> table = active_;
     active_ = spare_;
     spare_ = table;
@@ -173,6 +181,27 @@ void CassetteCommands::mount(const char* args, WaveOut& wave, rb::core::Span<cha
         (void)closeRetired();
     }
     reply(out, "mounted %s: %u data, %u fsk", name_, data, fsk);
+}
+
+// Issue #126: the runs the player cut and played again, after the position. ", cuts 0" when none; the
+// causes only when there is one. Appended, so the reply still starts "<name>: " (CasTapeDeck).
+void appendCuts(const CassettePlayer& player, rb::core::Span<char> out) noexcept
+{
+    const std::size_t used = std::strlen(out.data());
+    if (used + 1 >= out.size()) {
+        return;
+    }
+    const rb::core::Span<char> rest(out.data() + used, out.size() - used);
+    if (player.fskCuts() == 0) {
+        reply(rest, ", cuts 0");
+        return;
+    }
+    reply(rest, ", cuts %u (dry %u, output %u, loader %u, motor %u, switch %u)",
+          static_cast<unsigned>(player.fskCuts()), static_cast<unsigned>(player.fskCuts(FskCutCause::Dry)),
+          static_cast<unsigned>(player.fskCuts(FskCutCause::Output)),
+          static_cast<unsigned>(player.fskCuts(FskCutCause::Loader)),
+          static_cast<unsigned>(player.fskCuts(FskCutCause::Motor)),
+          static_cast<unsigned>(player.fskCuts(FskCutCause::Switch)));
 }
 
 void CassetteCommands::status(const MotorIn& motor, rb::core::Span<char> out) const noexcept
@@ -193,11 +222,48 @@ void CassetteCommands::status(const MotorIn& motor, rb::core::Span<char> out) co
     }
     if (player_.atEnd()) {
         reply(out, "%s: end, motor %s", name_, motorText);
+        appendCuts(player_, out);
         return;
     }
     reply(out, "%s: segment %u/%u, %s, motor %s%s", name_, static_cast<unsigned>(player_.segment() + 1),
           static_cast<unsigned>(count_), phaseName(player_.phase()), motorText,
           player_.blocked() ? ", run too big" : "");
+    appendCuts(player_, out);
+}
+
+// Issue #126, H1: the next cut the player logged, one per call. Nothing is printed while the tape plays:
+// the console would share the time of a signal going out. Read on the loop, as the player writes it.
+void CassetteCommands::cuts(const MotorIn& motor, const WaveOut& wave, rb::core::Span<char> out) noexcept
+{
+    FskCutLog* log = player_.cutLog();
+    if (log == nullptr) {
+        reply(out, "cuts: not logged");
+        return;
+    }
+    if (motor.on() || !wave.idle()) {
+        reply(out, "cuts: tape playing (%s); ask with the tape stopped", motor.on() ? "motor on" : "signal on");
+        return;
+    }
+    FskCutEvent cut;
+    if (!log->take(cut, cutsLost_)) {
+        if (cutsLost_ == 0) {
+            reply(out, "cuts: none");
+        } else {
+            reply(out, "cuts: none, %u lost", static_cast<unsigned>(cutsLost_));
+        }
+        return;
+    }
+    reply(out, "cut %u (%s) at %u ms: segment %u, offset %u, prepared %u of %u values",
+          static_cast<unsigned>(cut.number), fskCutCauseName(cut.cause), static_cast<unsigned>(cut.timeMs),
+          static_cast<unsigned>(cut.segment + 1), static_cast<unsigned>(cut.offset),
+          static_cast<unsigned>(cut.valuesPrepared), static_cast<unsigned>(cut.runValues));
+    if (cutsLost_ != 0) {
+        const std::size_t used = std::strlen(out.data());
+        if (used + 1 < out.size()) {
+            reply(rb::core::Span<char>(out.data() + used, out.size() - used), ", %u lost",
+                  static_cast<unsigned>(cutsLost_));
+        }
+    }
 }
 
 void CassetteCommands::eject(WaveOut& wave, rb::core::Span<char> out) noexcept

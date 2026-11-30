@@ -30,6 +30,7 @@
 #include <cstdint>
 
 #include "rb/cassette/cas_index.hpp"
+#include "rb/cassette/fsk_cut_log.hpp"
 #include "rb/cassette/fsk_loader.hpp"
 #include "rb/cassette/fsk_wave.hpp"
 #include "rb/cassette/tape_source.hpp"
@@ -54,6 +55,10 @@ public:
     // Everything sent has left DATA IN (menu-cinta T9a.4): nothing in a ring, a FIFO or the shift
     // register. A ByteOut that cannot tell answers false.
     virtual bool drained() const = 0;
+    // Issue #126: the hardware sets the pace of what send() takes (a UART: each byte leaves at the line's rate).
+    // The player then offers a record's bytes as fast as they are taken and ends the record only once drained().
+    // False (the default): the player paces the bytes by its own clock, as a tape would (DiscardByteOut).
+    virtual bool paced() const { return false; }
 
 protected:
     ~ByteOut() = default;
@@ -106,6 +111,11 @@ public:
     //   it to its end.
     void changeOutputs(WaveOut& previous, bool previousDrove) noexcept;
 
+    // Issue #126 (H6.2): the live line that carried the record was given back with UART2 empty (giveBack() == Uart,
+    // CassetteTick::answer()). A record whose every byte that line took (S1) is delivered: the next segment, no
+    // clock, no read, no send. Anything else (S0, a record another output took, a run, a gap) is left as it is.
+    void lineEmptied() noexcept;
+
     bool loaded() const noexcept { return source_ != nullptr; }
     // The tape has played to its end and nothing of it is still on its way out (menu-cinta T9a.4,
     // TapeProgress): a tape is loaded, its last part is done, `bytes` is drained and `wave` is idle.
@@ -116,6 +126,16 @@ public:
     PlayerPhase phase() const noexcept { return atEnd() ? PlayerPhase::End : phase_; }
     uint32_t fskRestarts() const noexcept { return fskRestarts_; }
     uint32_t fskUnderruns() const noexcept { return fskUnderruns_; }  // runs replayed: the signal ran dry
+    // Issue #126 (diagnosis only): every run cut and played again from its gap, one per replay, by cause;
+    // reset by load(). The log, when set, gets one event per cut; it is never read here.
+    void setCutLog(FskCutLog* log) noexcept { cutLog_ = log; }
+    FskCutLog* cutLog() const noexcept { return cutLog_; }
+    uint32_t fskCuts() const noexcept { return cutsTotal_; }
+    uint32_t fskCuts(FskCutCause cause) const noexcept
+    {
+        const auto i = static_cast<std::size_t>(cause);
+        return i < kFskCutCauses ? cuts_[i] : 0;
+    }
     // A run that does not fit the loader's bank: the tape cannot go past it.
     bool blocked() const noexcept { return blocked_; }
 
@@ -126,8 +146,15 @@ private:
 
     void cutFsk(WaveOut& wave) noexcept;
     void restartRun(WaveOut& wave) noexcept;
+    void noteCut(FskCutCause cause) noexcept;  // before restartRun(): counts it and logs it, changes nothing
     bool startLoader(const CasSegment& segment) noexcept;
     bool playBytes(const CasSegment& segment, ByteOut& bytes) noexcept;  // true: segment done
+    bool playBytesPaced(const CasSegment& segment, ByteOut& bytes) noexcept;  // true: all taken and drained
+    bool emptiedWithMotorOff(const ByteOut& bytes) const noexcept;  // issue #126 (H6.1): S2 on the live line
+    bool takenByThePacedLine() const noexcept;  // issue #126 (H6.1/H6.2): every byte taken by a paced output
+    void deliver() noexcept;
+    void preloadNextRun() noexcept;
+    void dropPreload() noexcept;                    // issue #126 (H6.1/H6.2): the record counts as played
     bool wasCut(const WaveOut& wave) const noexcept;  // the output cut this run since its signal started
     FskProgress playFsk(WaveOut& wave) noexcept;
 
@@ -140,11 +167,13 @@ private:
     uint64_t budgetUs_ = 0;  // tape time not yet used
     uint64_t scaled_ = 0;    // in Bytes: unused time times the rate (us * baud)
     uint32_t sentInRecord_ = 0;
+    uint32_t pacedInRecord_ = 0;  // issue #126 (H6.1): record bytes a paced output took
     uint32_t sentBaud_ = 0;  // 0: no rate sent since load or rewind
     uint64_t lastNowUs_ = 0;
     bool haveNow_ = false;
     bool motorWasOn_ = false;
     bool loaderStarted_ = false;
+    bool preloaded_ = false;  // issue #126 (A2.1): the next run's loader was started in S1
     FskWave wave_;
     uint32_t valueAt_ = 0;     // next run value not handed to wave_ yet
     bool pieceOpen_ = false;   // wave_ holds a piece not fully played
@@ -154,8 +183,12 @@ private:
     FskPortion portion_{};
     uint32_t fskRestarts_ = 0;
     uint32_t fskUnderruns_ = 0;
+    FskCutLog* cutLog_ = nullptr;
+    uint32_t cuts_[kFskCutCauses] = {};
+    uint32_t cutsTotal_ = 0;
     bool blocked_ = false;
     uint8_t buffer_[kMaxSend] = {};
+    uint32_t buffered_ = 0;  // paced: record bytes read into buffer_ (from sentInRecord_ on), not taken yet
 };
 
 }  // namespace rb::cassette

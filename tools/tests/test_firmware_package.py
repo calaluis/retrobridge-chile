@@ -420,6 +420,8 @@ CASSETTE_ELF = (ELF_BYTES + b"\0_ZN2rb3esp9EspDataIn9configureERKNS_5board24Cass
                 b"_ZN2rb3esp15CassetteService5startEv\0")
 SET_PIN = "(void)uart_set_pin(kUart, pin_, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);\n"
 GPIO_RESET = "(void)gpio_reset_pin(static_cast<gpio_num_t>(pin_));\n"
+GPIO_MARK = "(void)gpio_set_level(static_cast<gpio_num_t>(pin_), 1);\n"
+GPIO_OUT = "esp_rom_gpio_connect_out_signal(static_cast<uint32_t>(pin_), SIG_GPIO_OUT_IDX, false, false);\n"
 
 
 def cassette_source(path, calls=None):
@@ -430,7 +432,8 @@ def cassette_source(path, calls=None):
         lines.append("void f(rmt_tx_channel_config_t config) { config.gpio_num = pin_; }\n")
     for file, name, count in (fp.CASSETTE_SIO_CALLS if calls is None else calls):
         if file == path:
-            line = {"uart_set_pin": SET_PIN, "gpio_reset_pin": GPIO_RESET}.get(name, f"(void){name}(kUart, pin_);\n")
+            line = {"uart_set_pin": SET_PIN, "gpio_reset_pin": GPIO_RESET, "gpio_set_level": GPIO_MARK,
+                    "esp_rom_gpio_connect_out_signal": GPIO_OUT}.get(name, f"(void){name}(kUart, pin_);\n")
             lines += [line] * count
     return "".join(lines)
 
@@ -716,6 +719,12 @@ class CassettePackageTest(unittest.TestCase):
         write(self.f.src / "components" / "rb_esp_cassette" / "src" / "esp_data_in.cpp",
               ESP_DATA_IN.replace(GPIO_RESET, GPIO_RESET.replace("pin_", "33"), 1))
         self.assert_refused("GPIO/UART del SIO solo en rb_esp_cassette (código)")
+
+    def test_gpio_mark_or_matrix_on_another_pin_is_refused(self):  # issue #126
+        for line in (GPIO_MARK, GPIO_OUT):
+            write(self.f.src / "components" / "rb_esp_cassette" / "src" / "esp_data_in.cpp",
+                  ESP_DATA_IN.replace(line, line.replace("pin_", "33"), 1))
+            self.assert_refused("GPIO/UART del SIO solo en rb_esp_cassette (código)")
 
     def test_uart_other_than_uart2_is_refused(self):
         write(self.f.src / "components" / "rb_esp_cassette" / "src" / "esp_data_in.cpp",

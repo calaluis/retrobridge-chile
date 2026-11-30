@@ -8,6 +8,7 @@
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_tx.h"
 #include "driver/uart.h"
+#include "esp_rom_gpio.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
@@ -30,7 +31,7 @@ std::size_t play_all()
 {
     State& s = g_state;
     std::size_t total = 0;
-    if (s.encoderCallback == nullptr) {
+    if (s.encoderCallback == nullptr || s.rmtRealTime) {
         return 0;
     }
     auto cb = reinterpret_cast<rmt_encode_simple_cb_t>(s.encoderCallback);
@@ -57,7 +58,7 @@ std::size_t play_symbols(std::size_t symbols)
 {
     State& s = g_state;
     std::size_t total = 0;
-    if (s.encoderCallback == nullptr) {
+    if (s.encoderCallback == nullptr || s.rmtRealTime) {
         return 0;
     }
     auto cb = reinterpret_cast<rmt_encode_simple_cb_t>(s.encoderCallback);
@@ -151,27 +152,165 @@ void tx_hardware(State& s)
     if (s.txShiftLeftUs == 0 && s.txFifo > 0) {
         --s.txFifo;
         s.txShiftLeftUs = byteUs(s);
+        if (s.rmtBusy) {
+            ++s.uartByteDuringRmt;  // UART2 and the RMT would both drive DATA IN (or the byte is lost)
+        }
+        if (s.txLineLog) {
+            s.txLine.push_back(State::LineByte{s.nowUs, s.txShiftLeftUs});
+        }
     }
+}
+
+// --- rmtRealTime (issue #126) ---------------------------------------------------------------------
+
+int64_t rmtUs(const State& s, uint32_t ticks)
+{
+    const uint64_t res = s.rmtResolutionHz > 0 ? s.rmtResolutionHz : 1000000;
+    return static_cast<int64_t>(static_cast<uint64_t>(ticks) * 1000000ULL / res);
+}
+
+bool rmtPlaying(const State& s)
+{
+    return s.rmtRealTime && s.rmtBusy && !s.rmtRuns.empty() && s.rmtRuns.back().endUs < 0;
+}
+
+std::size_t rmtMem(const State& s) { return s.rmtMemSymbols > 0 ? s.rmtMemSymbols : 64; }
+
+// One encoder call into the free part of the RMT memory. Returns the symbols it gave.
+std::size_t rmtFill(State& s)
+{
+    if (s.rmtEncoderDone || s.encoderCallback == nullptr || s.rmtMem.size() >= rmtMem(s)) {
+        return 0;
+    }
+    std::vector<rmt_symbol_word_t> buffer(rmtMem(s) - s.rmtMem.size());
+    bool done = false;
+    State::RmtRun& run = s.rmtRuns.back();
+    s.rmtEncoderCallUs.push_back(s.nowUs);
+    auto cb = reinterpret_cast<rmt_encode_simple_cb_t>(s.encoderCallback);
+    const std::size_t n = cb(nullptr, 0, run.symbols, buffer.size(), buffer.data(), &done, s.encoderArg);
+    for (std::size_t i = 0; i < n; ++i) {
+        s.rmtMem.push_back(State::RmtSymbol{buffer[i].duration0, buffer[i].level0, buffer[i].duration1,
+                                            buffer[i].level1});
+    }
+    run.symbols += n;
+    if (n > 0 && s.onSymbols != nullptr) {
+        s.onSymbols(buffer.data(), n);
+    }
+    if (done) {
+        s.rmtEncoderDone = true;
+        run.encoderDone = true;
+    }
+    return n;
+}
+
+void rmtEnd(State& s, bool aborted, bool underrun)
+{
+    State::RmtRun& run = s.rmtRuns.back();
+    run.endUs = s.nowUs;
+    run.aborted = aborted;
+    run.underrun = underrun;
+    s.rmtMem.clear();
+    s.rmtPortion = 0;
+    s.rmtPortionLeftUs = -1;
+}
+
+// Moves the run past portions that have played, refills the memory, ends the run when there is nothing left.
+// True while a portion is playing (rmtPortionLeftUs > 0).
+bool rmtSettle(State& s)
+{
+    while (rmtPlaying(s)) {
+        if (s.rmtPortionLeftUs > 0) {
+            return true;
+        }
+        if (s.rmtPortionLeftUs == 0) {  // the portion has played
+            s.rmtPortionLeftUs = -1;
+            if (s.rmtPortion == 0) {
+                s.rmtPortion = 1;
+                continue;
+            }
+            s.rmtPortion = 0;
+            s.rmtMem.pop_front();
+            if (!s.rmtEncoderDone && s.rmtMem.size() <= rmtMem(s) / 2) {
+                ++s.rmtRefills;  // half the memory has played: the refill interrupt
+                (void)rmtFill(s);
+            }
+            continue;
+        }
+        if (s.rmtMem.empty()) {
+            if (!s.rmtEncoderDone) {
+                ++s.rmtRefills;  // one last refill before the memory runs dry
+                if (rmtFill(s) > 0) {
+                    continue;
+                }
+            }
+            const bool underrun = !s.rmtEncoderDone;
+            rmtEnd(s, false, underrun);
+            s.rmtBusy = false;
+            s.rmtDoneUs.push_back(s.nowUs);
+            if (s.doneCallback != nullptr) {
+                const rmt_tx_done_event_data_t event{s.rmtRuns.back().symbols};
+                reinterpret_cast<rmt_tx_done_callback_t>(s.doneCallback)(
+                    reinterpret_cast<rmt_channel_handle_t>(&g_channel), &event, s.doneContext);
+            }
+            return false;
+        }
+        const State::RmtSymbol& front = s.rmtMem.front();
+        s.rmtPortionLeftUs = rmtUs(s, s.rmtPortion == 0 ? front.ticks0 : front.ticks1);
+    }
+    return false;
 }
 
 }  // namespace
 
+void rmt_start_run()
+{
+    State& s = g_state;
+    if (tx_in_flight() > 0) {
+        ++s.rmtTransmitWithUartBusy;  // UART2 still has data bytes to put on DATA IN
+    }
+    s.rmtMem.clear();
+    s.rmtPortion = 0;
+    s.rmtPortionLeftUs = -1;
+    s.rmtEncoderDone = false;
+    s.rmtRuns.push_back(State::RmtRun{s.nowUs, -1, 0, false, false, false});
+    (void)rmtFill(s);
+}
+
+void rmt_abort_run()
+{
+    State& s = g_state;
+    if (rmtPlaying(s)) {
+        rmtEnd(s, true, false);
+    }
+}
+
 void tx_advance(int64_t us)
 {
     State& s = g_state;
+    bool rmt = rmtSettle(s);
     while (us > 0) {
         tx_hardware(s);
-        if (s.txShiftLeftUs == 0) {
+        if (s.txShiftLeftUs == 0 && !rmt) {
             s.nowUs += us;
             return;
         }
-        const int64_t step = std::min(us, s.txShiftLeftUs);
+        int64_t step = us;
+        if (s.txShiftLeftUs > 0) {
+            step = std::min(step, s.txShiftLeftUs);
+        }
+        if (rmt) {
+            step = std::min(step, s.rmtPortionLeftUs);
+            s.rmtPortionLeftUs -= step;
+        }
         s.nowUs += step;
         us -= step;
-        s.txShiftLeftUs -= step;
-        if (s.txShiftLeftUs == 0) {
-            ++s.txBytesOut;
+        if (s.txShiftLeftUs > 0) {
+            s.txShiftLeftUs -= step;
+            if (s.txShiftLeftUs == 0) {
+                ++s.txBytesOut;
+            }
         }
+        rmt = rmtSettle(s);
     }
     tx_hardware(s);
 }
@@ -430,11 +569,16 @@ esp_err_t rmt_new_tx_channel(const rmt_tx_channel_config_t* config, rmt_channel_
         return ESP_FAIL;
     }
     s.rmtChannel = true;
+    s.ownerAtRmtNew = s.owner;  // issue #126: who drove the pin when the RMT took it
+    s.outSelAtRmtNew = s.outSel;
+    s.gpioLevelAtRmtNew = s.gpioLevel;
     s.pin = config->gpio_num;
     s.owner = Owner::Rmt;
     s.outSel = fake_idf::kRmtOut0Idx;
     s.outEnabled = true;
     s.initLevel = config->flags.init_level;
+    s.rmtResolutionHz = config->resolution_hz;
+    s.rmtMemSymbols = config->mem_block_symbols;
     *ret = reinterpret_cast<rmt_channel_handle_t>(&fake_idf::g_channel);
     return ESP_OK;
 }
@@ -451,6 +595,7 @@ esp_err_t rmt_del_channel(rmt_channel_handle_t)
         ++s.errorLogs;
         return ESP_ERR_INVALID_STATE;  // IDF: a channel is deleted only once disabled
     }
+    fake_idf::rmt_abort_run();
     s.rmtChannel = false;
     s.rmtEnabled = false;
     s.rmtBusy = false;
@@ -502,6 +647,7 @@ esp_err_t rmt_disable(rmt_channel_handle_t)
         ++s.errorLogs;
         return ESP_FAIL;  // nothing changes: still enabled, a run in flight goes on
     }
+    fake_idf::rmt_abort_run();
     s.rmtEnabled = false;
     s.rmtBusy = false;  // aborts the transmission in flight
     return ESP_OK;
@@ -517,6 +663,9 @@ esp_err_t rmt_transmit(rmt_channel_handle_t, rmt_encoder_handle_t, const void*, 
     ++s.rmtTransmits;
     s.eotLevel = config->flags.eot_level;
     s.rmtBusy = true;
+    if (s.rmtRealTime) {
+        fake_idf::rmt_start_run();
+    }
     return ESP_OK;
 }
 
@@ -636,7 +785,14 @@ esp_err_t uart_flush_input(uart_port_t)
 
 int64_t esp_timer_get_time() { return fake_idf::state().nowUs; }
 
-void esp_rom_delay_us(uint32_t us) { fake_idf::state().nowUs += us; }
+void esp_rom_delay_us(uint32_t us)
+{
+    if (fake_idf::state().rmtRealTime) {
+        fake_idf::tx_advance(us);  // a busy-wait lets the line and the RMT run for its time
+        return;
+    }
+    fake_idf::state().nowUs += us;
+}
 
 namespace {
 thread_local bool t_inTask = false;  // this thread is a task made by xTaskCreatePinnedToCore()
@@ -664,7 +820,7 @@ void vTaskDelay(TickType_t ticks)
     }
     std::this_thread::yield();  // a task thread waiting for the test thread gets to run
     auto& s = fake_idf::state();
-    if (s.txModel && s.txDelayPlaysLine) {
+    if ((s.txModel && s.txDelayPlaysLine) || s.rmtRealTime) {
         fake_idf::tx_advance(static_cast<int64_t>(ticks) * 1000);  // the line goes on while the task sleeps
     } else {
         s.nowUs += static_cast<int64_t>(ticks) * 1000;
@@ -673,4 +829,25 @@ void vTaskDelay(TickType_t ticks)
     if (s.onDelay != nullptr) {
         s.onDelay();
     }
+}
+
+// GPIO matrix and level (moved from fake_idf_fsk.cpp: EspDataIn uses them too, issue #126).
+void esp_rom_gpio_connect_out_signal(uint32_t gpio_num, uint32_t signal_idx, bool, bool)
+{
+    auto& s = fake_idf::state();
+    ++s.outSignalConnects;
+    s.pin = static_cast<int>(gpio_num);
+    s.outSel = signal_idx;
+    s.outEnabled = true;
+    if (signal_idx == fake_idf::kU2TxdOutIdx) {
+        s.owner = fake_idf::Owner::Uart;
+    } else if (signal_idx == 256) {
+        s.owner = fake_idf::Owner::Gpio;
+    }
+}
+
+esp_err_t gpio_set_level(gpio_num_t, uint32_t level)
+{
+    fake_idf::state().gpioLevel = static_cast<int>(level);
+    return ESP_OK;
 }

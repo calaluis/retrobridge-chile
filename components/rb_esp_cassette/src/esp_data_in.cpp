@@ -5,6 +5,8 @@
 #include "driver/rmt_tx.h"
 #include "driver/uart.h"
 #include "esp_log.h"
+#include "esp_rom_gpio.h"
+#include "soc/gpio_sig_map.h"
 #include "hal/uart_ll.h"
 #include "rb/esp/gpio_route.hpp"
 
@@ -338,6 +340,10 @@ bool EspDataIn::takePin() noexcept
     config.mem_block_symbols = kRmtMemSymbols;
     config.trans_queue_depth = 1;
     config.flags.init_level = 1;  // the RMT holds mark until the first symbol: DATA IN released
+    // Issue #126, as FujiNet cf3382f: UART2 leaves the pin before the RMT channel is created on it; the pin is a
+    // plain GPIO output at mark meanwhile. The level is set before the routing, so the pin never shows a low.
+    (void)traced("gpio_set_level", gpio_set_level(static_cast<gpio_num_t>(pin_), 1));
+    esp_rom_gpio_connect_out_signal(static_cast<uint32_t>(pin_), SIG_GPIO_OUT_IDX, false, false);
     rmt_channel_handle_t channel = nullptr;
     if (traced("rmt_new_tx_channel", rmt_new_tx_channel(&config, &channel)) != ESP_OK) {
         (void)pinToUart();

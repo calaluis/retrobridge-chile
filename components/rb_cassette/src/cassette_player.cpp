@@ -16,6 +16,10 @@ void CassettePlayer::load(TapeSource& source, rb::core::Span<const CasSegment> s
     sentBaud_ = 0;
     fskRestarts_ = 0;
     fskUnderruns_ = 0;
+    for (uint32_t& n : cuts_) {
+        n = 0;
+    }
+    cutsTotal_ = 0;
     segment_ = 0;
     enterSegment();
 }
@@ -44,6 +48,8 @@ void CassettePlayer::enterSegment() noexcept
     budgetUs_ = 0;
     scaled_ = 0;
     sentInRecord_ = 0;
+    pacedInRecord_ = 0;
+    buffered_ = 0;
     loaderStarted_ = false;
     valueAt_ = 0;
     pieceOpen_ = false;
@@ -55,15 +61,19 @@ void CassettePlayer::enterSegment() noexcept
 void CassettePlayer::nextSegment() noexcept
 {
     const uint64_t carry = budgetUs_;
+    const bool preloaded = preloaded_;
+    preloaded_ = false;
     ++segment_;
     enterSegment();
-    budgetUs_ = carry;  // leftover tape time goes on into the next segment
+    budgetUs_ = carry;           // leftover tape time goes on into the next segment
+    loaderStarted_ = preloaded;  // A2.1: the run's loader was started while the record drained
 }
 
 // Stops a run that is loading or playing: no more signal, DATA IN to idle mark, the
 // producer stops. Nothing to do for a record.
 void CassettePlayer::cutFsk(WaveOut& wave) noexcept
 {
+    dropPreload();
     if (loaderStarted_) {
         loader_.requestStop();
     }
@@ -94,13 +104,22 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
     } else if (dropped && (phase_ == PlayerPhase::FskPlay || phase_ == PlayerPhase::FskDrain)) {
         // The signal had started, or the output cut it: stop it now and play the run again from its
         // gap (PR #1804; review H1 of PR #121).
-        if (wasCut(wave)) {
+        const bool cut = wasCut(wave);
+        if (cut) {
             ++fskUnderruns_;
         }
+        noteCut(cut ? FskCutCause::Output : FskCutCause::Motor);
         restartRun(wave);
         return;
     }
     if (atEnd()) {
+        return;
+    }
+    if (!on && emptiedWithMotorOff(bytes)) {
+        // Issue #126 (H6.1): every byte of the record was taken by the live paced output and UART2 is empty (S2):
+        // the record is delivered, as FujiNet writes a record and flushes it whatever MOTOR does. Nothing else in
+        // this tick: no clock, no tape read, no send; the next gap counts only with MOTOR on.
+        deliver();
         return;
     }
 
@@ -140,6 +159,7 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
         }
         case PlayerPhase::Bytes:
             if (!playBytes(segment, bytes)) {
+                preloadNextRun();
                 return;
             }
             nextSegment();
@@ -163,8 +183,10 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
         }
         case PlayerPhase::FskPlay: {
             budgetUs_ = 0;
-            if ((pushedInRun_ && wave.realTime() && wave.idle()) || wasCut(wave)) {
+            const bool cut = wasCut(wave);
+            if ((pushedInRun_ && wave.realTime() && wave.idle()) || cut) {
                 ++fskUnderruns_;  // ran dry mid-run: played again from its gap, never resumed
+                noteCut(cut ? FskCutCause::Output : FskCutCause::Dry);
                 restartRun(wave);
                 return;
             }
@@ -175,6 +197,7 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
             if (progress == FskProgress::Failed) {
                 // The loader failed after the signal started: fail safe, as the owner's,
                 // the same run again from its gap.
+                noteCut(FskCutCause::Loader);
                 restartRun(wave);
                 return;
             }
@@ -185,6 +208,7 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
             budgetUs_ = 0;
             if (wasCut(wave)) {
                 ++fskUnderruns_;  // cut after the last push: its end never reached DATA IN (H1)
+                noteCut(FskCutCause::Output);
                 restartRun(wave);
                 return;
             }
@@ -208,6 +232,7 @@ bool CassettePlayer::ended(const ByteOut& bytes, const WaveOut& wave) const noex
 void CassettePlayer::changeOutputs(WaveOut& previous, bool previousDrove) noexcept
 {
     sentBaud_ = 0;  // the new ByteOut has not been given the rate
+    dropPreload();  // A2.1: a change of output stops the preload; S1 on the new output starts it again
     if (!loaded() || atEnd()) {
         return;
     }
@@ -215,6 +240,7 @@ void CassettePlayer::changeOutputs(WaveOut& previous, bool previousDrove) noexce
     if (!previousDrove) {
         // Nothing of the current segment reached DATA IN: one already begun is played again, whole.
         if (runStarted) {
+            noteCut(FskCutCause::Switch);
             restartRun(previous);
         } else if (phase_ == PlayerPhase::Bytes && sentInRecord_ > 0) {
             enterSegment();
@@ -228,9 +254,11 @@ void CassettePlayer::changeOutputs(WaveOut& previous, bool previousDrove) noexce
     } else if (phase_ == PlayerPhase::FskPlay || phase_ == PlayerPhase::FskDrain) {
         // The signal had started on the old output, or the old output cut it: stop it there, the
         // whole run again on the new one.
-        if (wasCut(previous)) {
+        const bool cut = wasCut(previous);
+        if (cut) {
             ++fskUnderruns_;
         }
+        noteCut(cut ? FskCutCause::Output : FskCutCause::Switch);
         restartRun(previous);
     }
 }
@@ -244,6 +272,10 @@ bool CassettePlayer::playBytes(const CasSegment& segment, ByteOut& bytes) noexce
         }
         sentBaud_ = segment.baud;
     }
+    if (bytes.paced()) {
+        return playBytesPaced(segment, bytes);
+    }
+    buffered_ = 0;  // the clocked path reads the tape itself
     scaled_ += budgetUs_ * segment.baud;
     budgetUs_ = 0;
     while (sentInRecord_ < segment.length) {
@@ -268,9 +300,99 @@ bool CassettePlayer::playBytes(const CasSegment& segment, ByteOut& bytes) noexce
     return true;
 }
 
+// Issue #126 (design b47c199, alternative A): the output's hardware sets the pace, so the record goes out as fast
+// as send() takes it, as FujiNet writes a record whole and flushes it. Each tick offers the next bytes; a refused
+// offer is halved down to one byte, so the offers follow the output's effective room without assuming it (with
+// kMaxSend = 512, at most ten refusals a tick, then one success per size). A refusal takes nothing and owes no time.
+// The record ends only once drained(): its last byte has left the line, and the next gap counts from then.
+bool CassettePlayer::playBytesPaced(const CasSegment& segment, ByteOut& bytes) noexcept
+{
+    budgetUs_ = 0;  // the line keeps the record's time: none is carried into the next gap
+    scaled_ = 0;
+    uint32_t offer = kMaxSend;
+    while (sentInRecord_ < segment.length) {
+        if (buffered_ == 0) {
+            const uint32_t remaining = segment.length - sentInRecord_;
+            const uint32_t count = remaining < kMaxSend ? remaining : kMaxSend;
+            if (!source_->read(segment.offset + sentInRecord_, rb::core::Span<uint8_t>(buffer_, count))) {
+                return false;  // the tape does not move: try again on the next tick
+            }
+            buffered_ = count;
+        }
+        offer = offer < buffered_ ? offer : buffered_;
+        while (!bytes.send(rb::core::Span<const uint8_t>(buffer_, offer))) {
+            if (offer == 1) {
+                return false;  // nothing fits now: the rest on the next tick
+            }
+            offer = (offer + 1) / 2;
+        }
+        sentInRecord_ += offer;
+        pacedInRecord_ += offer;
+        buffered_ -= offer;
+        for (uint32_t i = 0; i < buffered_; ++i) {
+            buffer_[i] = buffer_[i + offer];
+        }
+    }
+    return bytes.drained();
+}
+
 // Starts the loader for `segment` once the previous producer is no longer inside step()
 // (FskLoader::start is not thread-safe with step): while a stop is pending the state stays
 // Loading, and only the producer moves it on. False while waiting, or if blocked.
+// Issue #126 (H6.1): the record is in S2 on the live line. Never a gap-only record, never from S0 (a byte not
+// taken), never with bytes another output took (the discard output, or a clocked one), never with UART2 not empty.
+bool CassettePlayer::emptiedWithMotorOff(const ByteOut& bytes) const noexcept
+{
+    return takenByThePacedLine() && bytes.paced() && bytes.drained();
+}
+
+bool CassettePlayer::takenByThePacedLine() const noexcept
+{
+    if (!loaded() || atEnd()) {
+        return false;
+    }
+    const CasSegment& segment = segments_[segment_];
+    return phase_ == PlayerPhase::Bytes && segment.kind == SegmentKind::Data && segment.length > 0 &&
+           sentInRecord_ == segment.length && pacedInRecord_ == segment.length;
+}
+
+void CassettePlayer::deliver() noexcept
+{
+    budgetUs_ = 0;
+    scaled_ = 0;
+    nextSegment();
+}
+
+// Issue #126 (A2.1): every byte of the record is on the live paced line (S1) and the next segment is an FSK run:
+// start its loader now (FskLoader::start reads nothing and touches no pin; the producer reads). Nothing is pushed
+// before drained(): the run's phases come only after the record ends. A start that fails is left to the gap, as before.
+void CassettePlayer::preloadNextRun() noexcept
+{
+    if (preloaded_ || blocked_ || !takenByThePacedLine() || segment_ + 1 >= segments_.size()) {
+        return;
+    }
+    const CasSegment& next = segments_[segment_ + 1];
+    if (next.kind != SegmentKind::Fsk || loader_.state() == LoaderState::Loading) {
+        return;
+    }
+    preloaded_ = loader_.start(*source_, next);
+}
+
+void CassettePlayer::dropPreload() noexcept
+{
+    if (preloaded_) {
+        loader_.requestStop();
+        preloaded_ = false;
+    }
+}
+
+void CassettePlayer::lineEmptied() noexcept
+{
+    if (takenByThePacedLine()) {
+        deliver();
+    }
+}
+
 bool CassettePlayer::wasCut(const WaveOut& wave) const noexcept
 {
     return wave.realTime() && wave.cuts() != cutsAtStart_;
@@ -287,6 +409,30 @@ bool CassettePlayer::startLoader(const CasSegment& segment) noexcept
     loaderStarted_ = loader_.start(*source_, segment);
     blocked_ = !loaderStarted_;
     return loaderStarted_;
+}
+
+// Issue #126, diagnosis only: called right before restartRun(), while the cut run's place is still known.
+// Counts and copies; no allocation, no lock, and nothing it does changes what plays.
+void CassettePlayer::noteCut(FskCutCause cause) noexcept
+{
+    const auto i = static_cast<std::size_t>(cause);
+    if (i < kFskCutCauses) {
+        ++cuts_[i];
+    }
+    ++cutsTotal_;
+    if (cutLog_ == nullptr || atEnd()) {
+        return;
+    }
+    const CasSegment& segment = segments_[segment_];
+    FskCutEvent event;
+    event.number = cutsTotal_;
+    event.timeMs = static_cast<uint32_t>(lastNowUs_ / 1000u);
+    event.segment = segment_;
+    event.offset = segment.offset;
+    event.valuesPrepared = valueAt_;
+    event.runValues = segment.length / 2u;
+    event.cause = cause;
+    cutLog_->record(event);
 }
 
 void CassettePlayer::restartRun(WaveOut& wave) noexcept

@@ -154,6 +154,8 @@ CASSETTE_SIO_CALLS = (
     (_DATA_IN, "rmt_tx_register_event_callbacks", 1),  # the end of a run comes from on_trans_done
     (_DATA_IN, "rmt_del_channel", 3), (_DATA_IN, "rmt_del_encoder", 2),
     (_DATA_IN, "gpio_reset_pin", 2),  # H4-C C8: output off when the UART refuses the pin, and release()
+    # Issue #126: UART2 leaves the pin at mark before the RMT takes it, as FujiNet cf3382f.
+    (_DATA_IN, "gpio_set_level", 1), (_DATA_IN, "esp_rom_gpio_connect_out_signal", 1),
     (_SERVICE, "gpio_config", 1), (_SERVICE, "gpio_get_level", 1),  # MOTOR, input only
 )
 # The same calls before H4-C C8 (firmware up to f405106, the commit the retired cassette-lectura job pinned):
@@ -163,13 +165,17 @@ CASSETTE_SIO_CALLS_BEFORE_C8 = tuple(
     (path, call, {"uart_set_pin": 5, "uart_driver_delete": 1, "rmt_disable": 2, "uart_wait_tx_done": 2}.get(call, count))
     for path, call, count in CASSETTE_SIO_CALLS
     if call not in ("gpio_reset_pin", "rmt_tx_register_event_callbacks", "uart_get_tx_buffer_free_size",
-                    "uart_ll_get_txfifo_len")) + (
+                    "uart_ll_get_txfifo_len", "gpio_set_level", "esp_rom_gpio_connect_out_signal")) + (
     (_DATA_IN, "rmt_tx_wait_all_done", 1),)
 # Every uart_set_pin() of the cassette puts TX on the granted DATA IN pin and nothing else.
 CASSETTE_UART_SET_PIN = re.compile(r"uart_set_pin\s*\(\s*kUart\s*,\s*(?:pins\.dataIn\(\)|pin_)\s*,"
                                    r"\s*UART_PIN_NO_CHANGE\s*,\s*UART_PIN_NO_CHANGE\s*,\s*UART_PIN_NO_CHANGE\s*\)")
 # The one gpio_reset_pin() of the cassette resets the granted DATA IN pin and nothing else.
 CASSETTE_GPIO_RESET = re.compile(r"gpio_reset_pin\s*\(\s*static_cast\s*<\s*gpio_num_t\s*>\s*\(\s*pin_\s*\)\s*\)")
+# Issue #126: the pin leaves UART2 as a plain GPIO at mark, on the granted DATA IN pin and nothing else.
+CASSETTE_GPIO_MARK = re.compile(r"gpio_set_level\s*\(\s*static_cast\s*<\s*gpio_num_t\s*>\s*\(\s*pin_\s*\)\s*,\s*1\s*\)")
+CASSETTE_GPIO_OUT = re.compile(r"esp_rom_gpio_connect_out_signal\s*\(\s*static_cast\s*<\s*uint32_t\s*>\s*\(\s*pin_\s*\)"
+                               r"\s*,\s*SIG_GPIO_OUT_IDX\s*,\s*false\s*,\s*false\s*\)")
 CASSETTE_UART_PORT = "constexpr uart_port_t kUart = UART_NUM_2;"
 
 # menu-sio test package (menu-sio-fisico): the menu served as D1 on the physical SIO. Its two sources are the only
@@ -684,6 +690,10 @@ def check_sio_calls(src: Path, allowed: tuple, skip: tuple = (), skip_dirs: tupl
         wrong.append(f"{_DATA_IN}: uart_set_pin fuera de (kUart, pins.dataIn()/pin_, sin RX/RTS/CTS)")
     if len(CASSETTE_GPIO_RESET.findall(data_in)) != want.get((_DATA_IN, "gpio_reset_pin"), 0):
         wrong.append(f"{_DATA_IN}: gpio_reset_pin fuera de (pin_)")
+    if len(CASSETTE_GPIO_MARK.findall(data_in)) != want.get((_DATA_IN, "gpio_set_level"), 0):
+        wrong.append(f"{_DATA_IN}: gpio_set_level fuera de (pin_, 1)")
+    if len(CASSETTE_GPIO_OUT.findall(data_in)) != want.get((_DATA_IN, "esp_rom_gpio_connect_out_signal"), 0):
+        wrong.append(f"{_DATA_IN}: esp_rom_gpio_connect_out_signal fuera de (pin_, SIG_GPIO_OUT_IDX)")
     if data_in.count(CASSETTE_UART_PORT) != 1:
         wrong.append(f"{_DATA_IN}: kUart no es UART_NUM_2")
     label = "de C107"

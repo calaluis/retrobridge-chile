@@ -22,6 +22,17 @@ jobs:
         run: cmake --build build/host
       - name: Test
         run: ctest --test-dir build/host --output-on-failure
+      - name: ThreadSanitizer (FskCutLog with two threads, issue #126)
+        run: |
+          # TSan cannot map its shadow with the runner's 32 random mmap bits.
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          # Clang: GCC refuses std::atomic_thread_fence under TSan (-Werror=tsan), which FskCutLog::take uses.
+          cmake -S test/host -B build/host-tsan -G Ninja -DRB_TSAN=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build/host-tsan --target test_fsk_cut_log_concurrency
+          # The binary really carries TSan: a check that cannot fail proves nothing.
+          nm build/host-tsan/test_fsk_cut_log_concurrency > tsan-symbols.txt
+          grep -q '__tsan_init' tsan-symbols.txt
+          TSAN_OPTIONS=halt_on_error=1 build/host-tsan/test_fsk_cut_log_concurrency
 
   repository-checks:
     name: Layering and third-party notices
@@ -122,6 +133,9 @@ jobs:
                   --obj build-menu-sio/esp-idf/rb_diag_log/CMakeFiles/__idf_rb_diag_log.dir/src/line_capture.cpp.obj
           python3 -I tools/ci/check_atomic_calls.py check --expect lockstats \
                   --obj build-menu-sio/esp-idf/rb_diag_log/CMakeFiles/__idf_rb_diag_log.dir/src/lock_stats.cpp.obj
+          # Issue #126: the FSK cut log, written and read on the cassette loop (cas cuts): no libatomic, no lock.
+          python3 -I tools/ci/check_atomic_calls.py check --expect cutlog \
+                  --obj build-menu-sio/esp-idf/rb_cassette/CMakeFiles/__idf_rb_cassette.dir/src/fsk_cut_log.cpp.obj
 
   # The cassette firmware (variant "cassette", both gates) is not packaged: H4 stays unapproved, and before T9b only
   # menu-sio is installed (docs/mediciones/puertas-aceptacion-riesgo-2026-11-25.md). The read-only cassette-lectura and

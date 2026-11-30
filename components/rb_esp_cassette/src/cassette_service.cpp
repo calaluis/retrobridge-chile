@@ -157,6 +157,7 @@ bool CassetteService::start() noexcept
         commands_->showPosition(&fuji_);  // `cas status` says where the engine that plays is
     }
 #endif
+    player_.setCutLog(&cutLog_);  // before the loop runs: the player writes it, `cas cuts` reads it, both on the loop
     if (xTaskCreate(&CassetteService::producerTask, "cas_load", kProducerStackBytes, this, 4, &producer_) != pdPASS) {
         producer_ = nullptr;
         commands_ = nullptr;

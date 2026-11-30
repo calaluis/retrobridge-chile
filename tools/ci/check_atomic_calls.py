@@ -108,8 +108,13 @@ LOCKSTATS = {
     "rb::diag::LockStats::holdMaxCycles(": "load",
     "rb::diag::LockStats::waitMaxUs(": "load",
 }
+# Issue #126: the FSK cut log, written by the cassette player and read by `cas cuts` (fsk_cut_log.cpp).
+CUTLOG = {
+    "rb::cassette::FskCutLog::record(": "store",
+    "rb::cassette::FskCutLog::take(": "load",
+}
 PROFILES = {"handover": REQUIRED, "progress": PROGRESS, "probe": PROBE, "tick": TICK, "uart": UART, "menu": MENU,
-            "redactor": REDACTOR, "capture": CAPTURE, "lockstats": LOCKSTATS}
+            "redactor": REDACTOR, "capture": CAPTURE, "lockstats": LOCKSTATS, "cutlog": CUTLOG}
 FUNCTION = re.compile(r"^[0-9a-f]+ <(.+)>:$")
 INSTRUCTION = re.compile(r"^\s*[0-9a-f]+:\s+[0-9a-f]+\s+([a-z0-9.]+)")
 

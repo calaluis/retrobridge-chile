@@ -62,26 +62,6 @@ void heap_caps_free(void* ptr)
 
 std::size_t heap_caps_get_free_size(uint32_t) { return 4u * 1024u * 1024u; }
 
-void esp_rom_gpio_connect_out_signal(uint32_t gpio_num, uint32_t signal_idx, bool, bool)
-{
-    auto& s = fake_idf::state();
-    ++s.outSignalConnects;
-    s.pin = static_cast<int>(gpio_num);
-    s.outSel = signal_idx;
-    s.outEnabled = true;
-    if (signal_idx == fake_idf::kU2TxdOutIdx) {
-        s.owner = fake_idf::Owner::Uart;
-    } else if (signal_idx == 256) {
-        s.owner = fake_idf::Owner::Gpio;
-    }
-}
-
-esp_err_t gpio_set_level(gpio_num_t, uint32_t level)
-{
-    fake_idf::state().gpioLevel = static_cast<int>(level);
-    return ESP_OK;
-}
-
 uint32_t rmt_ll_tx_get_mem_blocks(rmt_dev_t*, uint32_t) { return fake_idf::state().rmtMemBlocks; }
 
 void rmt_ll_tx_reset_pointer(rmt_dev_t*, uint32_t) { ++fake_idf::state().rmtPointerResets; }

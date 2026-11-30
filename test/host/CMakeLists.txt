@@ -8,9 +8,18 @@ cmake_minimum_required(VERSION 3.22)
 project(retrobridge_host_tests LANGUAGES C CXX)
 
 option(RB_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+# Issue #126: ThreadSanitizer, for the tests with real threads (test_fsk_cut_log_concurrency). Not with ASan.
+option(RB_TSAN "Build with ThreadSanitizer" OFF)
+if(RB_SANITIZE AND RB_TSAN)
+    message(FATAL_ERROR "RB_SANITIZE and RB_TSAN cannot be combined")
+endif()
 if(RB_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
     add_link_options(-fsanitize=address,undefined)
+endif()
+if(RB_TSAN)
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
 endif()
 
 set(rb_root ${CMAKE_CURRENT_LIST_DIR}/../..)
@@ -297,8 +306,17 @@ target_link_libraries(test_fsk_wave PRIVATE rb_cassette)
 rb_add_host_test(test_fsk_loader cassette/test_fsk_loader.cpp)
 target_link_libraries(test_fsk_loader PRIVATE rb_cassette)
 # The player: records with MOTOR, FSK runs through the loader, MOTOR drop in a run (cassette-cas C104).
+rb_add_host_test(test_fsk_cut_log cassette/test_fsk_cut_log.cpp)
+target_link_libraries(test_fsk_cut_log PRIVATE rb_cassette)
+find_package(Threads REQUIRED)
+rb_add_host_test(test_fsk_cut_log_concurrency cassette/test_fsk_cut_log_concurrency.cpp)
+target_link_libraries(test_fsk_cut_log_concurrency PRIVATE rb_cassette Threads::Threads)
+
 rb_add_host_test(test_rb_cassette_player cassette/test_cassette_player.cpp)
 target_link_libraries(test_rb_cassette_player PRIVATE rb_cassette)
+# Issue #126: CassettePlayer with an output whose hardware sets the pace (design b47c199, alternative A).
+rb_add_host_test(test_rb_cassette_player_paced cassette/test_cassette_player_paced.cpp)
+target_link_libraries(test_rb_cassette_player_paced PRIVATE rb_cassette)
 # `cas mount|status|eject|rewind`: a bad file keeps the tape, closing waits for the producer (cassette-cas C105).
 rb_add_host_test(test_cassette_commands cassette/test_cassette_commands.cpp)
 target_link_libraries(test_cassette_commands PRIVATE rb_cassette)
@@ -358,6 +376,20 @@ rb_add_host_test(test_esp_data_in_player esp_cassette/test_esp_data_in_player.cp
 target_include_directories(test_esp_data_in_player PRIVATE ${rb_root}/components/rb_esp_cassette/include)
 target_link_libraries(test_esp_data_in_player PRIVATE fake_idf rb_cassette rb_board)
 
+# Issue #126, H5 / S1: paced by the line only in shared mode (sharedRoom); exclusive mode keeps the player's clock.
+rb_add_host_test(test_esp_data_in_pacing esp_cassette/test_esp_data_in_pacing.cpp
+                 ${rb_root}/components/rb_esp_cassette/src/esp_data_in.cpp
+                 fakes/idf/fake_gpio_route.cpp)
+target_include_directories(test_esp_data_in_pacing PRIVATE ${rb_root}/components/rb_esp_cassette/include)
+target_link_libraries(test_esp_data_in_pacing PRIVATE fake_idf rb_cassette rb_board)
+
+# Issue #126: fake_idf's rmtRealTime (the RMT played in model time on UART2's clock), off by default.
+rb_add_host_test(test_fake_rmt_realtime esp_cassette/test_fake_rmt_realtime.cpp
+                 ${rb_root}/components/rb_esp_cassette/src/esp_data_in.cpp
+                 fakes/idf/fake_gpio_route.cpp)
+target_include_directories(test_fake_rmt_realtime PRIVATE ${rb_root}/components/rb_esp_cassette/include)
+target_link_libraries(test_fake_rmt_realtime PRIVATE fake_idf rb_cassette rb_board)
+
 # Bench C8a, phase F1 (docs/hardware/banco-c8a-aislado.md): the SIO +5 V interlock and the one-shot console order
 # (main/bench_c8_gate.hpp), and the C8 sequence of main/bench_c8.cpp against fake_idf's GPIO matrix.
 rb_add_host_test(test_bench_c8_gate bench/test_bench_c8_gate.cpp)
@@ -369,6 +401,32 @@ target_link_libraries(test_bench_c8_sequence PRIVATE fake_idf rb_cassette rb_boa
 
 # menu-cinta T9a.2: EspDataIn in shared mode (decision 3, R9, R11) and the Fault recovery end to end,
 # against fake_idf's TX model (ring, FIFO, shift register, time) and GPIO matrix.
+# Issue #126: UART conformance of the `data` records against the FujiNet behaviour (cf3382f, ADR-012). RED by
+# design until a fix is approved, so out of the normal suite: -DRB_CONFORMANCE=ON adds it, label `conformance`.
+option(RB_CONFORMANCE "Add the RED UART conformance tests of the cassette data records (issue #126)" OFF)
+if(RB_CONFORMANCE)
+    rb_add_host_test(test_cas_data_conformance esp_cassette/test_cas_data_conformance.cpp
+                     ${rb_root}/components/rb_esp_cassette/src/esp_data_in.cpp
+                     fakes/idf/fake_gpio_route.cpp ${rb_root}/components/rb_menu/src/sha256.cpp)
+    target_include_directories(test_cas_data_conformance PRIVATE ${rb_root}/components/rb_esp_cassette/include
+                               ${rb_root}/components/rb_menu/include)
+    target_link_libraries(test_cas_data_conformance PRIVATE fake_idf rb_cassette rb_board)
+    set_tests_properties(test_cas_data_conformance PROPERTIES LABELS conformance)
+    # H6 specification (issue #126): test_cassette_tick's H6 criteria, RED until H6.1 / H6.2 are approved.
+    rb_add_host_test(test_cassette_tick_h6 esp_cassette/test_cassette_tick.cpp ${rb_root}/main/cassette_ports.cpp
+                     ${rb_root}/main/sio_disk_line.cpp ${rb_root}/components/rb_esp_sio/src/esp_sio_uart.cpp
+                     ${rb_root}/components/rb_esp_cassette/src/esp_data_in.cpp
+                     fakes/idf/fake_gpio_route.cpp
+                     ${rb_root}/components/rb_menu/src/data_in_arbiter.cpp
+                     ${rb_root}/components/rb_menu/src/data_in_handover.cpp)
+    target_include_directories(test_cassette_tick_h6 PRIVATE ${rb_root}/components/rb_esp_cassette/include
+                               ${rb_root}/components/rb_esp_sio/include ${rb_root}/components/rb_menu/include
+                               ${rb_root}/main)
+    target_link_libraries(test_cassette_tick_h6 PRIVATE fake_idf rb_cassette rb_board)
+    target_compile_definitions(test_cassette_tick_h6 PRIVATE RB_H6_RED)
+    set_tests_properties(test_cassette_tick_h6 PROPERTIES LABELS conformance)
+endif()
+
 rb_add_host_test(test_esp_data_in_shared esp_cassette/test_esp_data_in_shared.cpp
                  ${rb_root}/components/rb_esp_cassette/src/esp_data_in.cpp
                  fakes/idf/fake_gpio_route.cpp)

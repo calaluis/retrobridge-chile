@@ -84,6 +84,9 @@ public:
 
 // One FSK run of 9000 values (first chunk 18000 bytes: progressive), then a one-byte record.
 // The feed holds 4096 portions, so the run needs three fills of it.
+// Issue #126: the record has a 1000 ms gap. The checks are about the run; segment() == 1 says "past the run,
+// once". With a paced output the record ends as soon as UART2 is empty, and fake_idf without its TX model is
+// empty at once: with gap 0 the record would end in the same tick and segment() would read 2.
 constexpr uint32_t kRunValues = 9000;
 
 alignas(EspDataIn) unsigned char g_storage[sizeof(EspDataIn)];
@@ -91,7 +94,7 @@ CasSegment g_table[8];
 uint8_t g_bank[64 * 1024];
 
 struct Rig {
-    Bytes file = chunk("FUJI", 0, {}) + chunk("fsk ", 0, repeat(kRunValues, 300)) + chunk("data", 0, {7});
+    Bytes file = chunk("FUJI", 0, {}) + chunk("fsk ", 0, repeat(kRunValues, 300)) + chunk("data", 1000, {7});
     MemoryTapeSource source{Span<const uint8_t>(file.data(), file.size())};
     FskLoader loader;
     CassettePlayer player{loader};

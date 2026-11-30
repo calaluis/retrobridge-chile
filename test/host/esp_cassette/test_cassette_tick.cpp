@@ -456,7 +456,11 @@ struct SharedChain {
 
 }  // namespace
 
-void test_a_release_with_bytes_left_in_uart2_does_not_publish_the_end()
+// Issue #126, CA-H6-5 (approved on the review of e39c90b; replaces the expectation "no end after a release with
+// bytes left"): the last record's bytes all taken, then a release while some are still in UART2. No end and no disk
+// while UART2 has bytes; giveBack() == Uart confirms the record left whole (H6.2): the tape did end, and the end is
+// published in the next turn. A new take does not play the finished tape again; nothing is lost or sent twice.
+void test_a_release_with_bytes_left_in_uart2_publishes_the_end_only_once_uart2_is_empty()
 {
     SharedChain c;
     c.playToPendingBytesAndRelease();
@@ -474,33 +478,18 @@ void test_a_release_with_bytes_left_in_uart2_does_not_publish_the_end()
     TEST_ASSERT_TRUE(change == DataInChange::ToDisk);
     TEST_ASSERT_TRUE(c.dataIn->drained());
     TEST_ASSERT_FALSE(c.outputs.live());
-    for (int i = 0; i < 50; ++i) {
-        (void)c.step();
-        TEST_ASSERT_FALSE_MESSAGE(c.ended(), "end published although the tape never reached its end");
-    }
-    const Bytes all{0x11, 0x22, 0x33};
-    TEST_ASSERT_TRUE(c.s.written == all);  // nothing taken was lost
-
-    // A new take (MOTOR on, COMMAND high). The record had not ended on the live line: it plays again, whole,
-    // and the end is published only once UART2 is empty.
+    TEST_ASSERT_FALSE_MESSAGE(c.ended(), "end published in the turn that confirmed the release");
+    (void)c.step();
+    TEST_ASSERT_TRUE_MESSAGE(c.ended(), "the last record confirmed by the release: no end in the next turn");
     c.motor.motor = true;
     c.commandLow = false;
-    for (int i = 0; i < 400 && c.arbiter.owner() != DataInOwner::Tape; ++i) {
+    for (int i = 0; i < 1000; ++i) {
         (void)c.step();
+        TEST_ASSERT_TRUE(c.arbiter.owner() != DataInOwner::Tape);
+        TEST_ASSERT_TRUE(c.ended());
     }
-    TEST_ASSERT_TRUE(c.arbiter.owner() == DataInOwner::Tape);
-    TEST_ASSERT_TRUE(c.outputs.live());
-    bool sawEnd = false;
-    for (int i = 0; i < 20000 && !sawEnd; ++i) {
-        const bool drainedAtTick = c.dataIn->drained();  // what the player sees in this step's tick
-        (void)c.step();
-        if (c.ended()) {
-            TEST_ASSERT_TRUE_MESSAGE(drainedAtTick, "end published with a tape byte in UART2");
-            sawEnd = true;
-        }
-    }
-    TEST_ASSERT_TRUE(sawEnd);
-    TEST_ASSERT_TRUE(c.s.written == all + all);
+    const Bytes all{0x11, 0x22, 0x33};
+    TEST_ASSERT_TRUE(c.s.written == all);  // nothing lost, nothing twice
 }
 
 // Second review of PR #106: giveBack() answers Lost (UART2 did not take GPIO21 back) before it looks at UART2,
@@ -1191,7 +1180,7 @@ int main(void)
     RUN_TEST(test_without_live_outputs_the_tape_moves_into_discard);
     RUN_TEST(test_a_release_selects_discard_first_and_confirms_disk_once_the_line_is_back);
     RUN_TEST(test_a_lost_line_is_confirmed_released);
-    RUN_TEST(test_a_release_with_bytes_left_in_uart2_does_not_publish_the_end);
+    RUN_TEST(test_a_release_with_bytes_left_in_uart2_publishes_the_end_only_once_uart2_is_empty);
     RUN_TEST(test_a_lost_line_with_bytes_left_in_uart2_never_publishes_the_end);
     RUN_TEST(test_motor_off_with_bytes_in_uart2_ends_the_tape_only_once_uart2_is_empty);
     RUN_TEST(test_the_end_is_published_only_after_uart2_drains_then_the_line_goes_back);

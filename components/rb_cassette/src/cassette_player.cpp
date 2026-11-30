@@ -115,9 +115,7 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
         // Issue #126 (H6.1): every byte of the record was taken by the live paced output and UART2 is empty (S2):
         // the record is delivered, as FujiNet writes a record and flushes it whatever MOTOR does. Nothing else in
         // this tick: no clock, no tape read, no send; the next gap counts only with MOTOR on.
-        budgetUs_ = 0;
-        scaled_ = 0;
-        nextSegment();
+        deliver();
         return;
     }
 
@@ -339,9 +337,31 @@ bool CassettePlayer::playBytesPaced(const CasSegment& segment, ByteOut& bytes) n
 // taken), never with bytes another output took (the discard output, or a clocked one), never with UART2 not empty.
 bool CassettePlayer::emptiedWithMotorOff(const ByteOut& bytes) const noexcept
 {
+    return takenByThePacedLine() && bytes.paced() && bytes.drained();
+}
+
+bool CassettePlayer::takenByThePacedLine() const noexcept
+{
+    if (!loaded() || atEnd()) {
+        return false;
+    }
     const CasSegment& segment = segments_[segment_];
     return phase_ == PlayerPhase::Bytes && segment.kind == SegmentKind::Data && segment.length > 0 &&
-           sentInRecord_ == segment.length && pacedInRecord_ == segment.length && bytes.paced() && bytes.drained();
+           sentInRecord_ == segment.length && pacedInRecord_ == segment.length;
+}
+
+void CassettePlayer::deliver() noexcept
+{
+    budgetUs_ = 0;
+    scaled_ = 0;
+    nextSegment();
+}
+
+void CassettePlayer::lineEmptied() noexcept
+{
+    if (takenByThePacedLine()) {
+        deliver();
+    }
 }
 
 bool CassettePlayer::wasCut(const WaveOut& wave) const noexcept

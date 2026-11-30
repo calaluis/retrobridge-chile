@@ -99,6 +99,7 @@ private:
     // published. Lost does not clear it: the line was freed for safety, with no proof the bytes left
     // (reviews of PR #106).
     bool returning_ = false;
+    bool lost_ = false;  // issue #126 (H6.2): a release was answered Lost since the last confirmed take
 };
 
 }  // namespace rb::cassette

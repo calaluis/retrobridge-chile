@@ -773,6 +773,61 @@ La sección del protocolo de la revisión anterior queda corregida así.
 - La medida en FujiNet original sigue necesitando autorización expresa.
 - Sin firmware, flash, PR, fusión ni cierre de #126.
 
+### H6.2 (2026-11-30)
+
+Autorización del mantenedor: solo H6.2, con los RED existentes CA-H6-4 y CA-H6-5. Sin A2, sin cambios de UART2 o RMT, sin cambios de AC1–AC5, sin medidas físicas, firmware, flash, PR ni fusión.
+
+#### Implementación
+
+- `CassetteTick::answer()`: una liberación que responde `GiveBack::Uart` desde la línea viva (`returning_`) llama a `CassettePlayer::lineEmptied()`.
+- `lineEmptied()` entrega el registro solo en S2: los mismos requisitos que H6.1, es decir, todos los bytes tomados por la salida con ritmo (`takenByThePacedLine()`). Desde S0 no entrega nunca.
+- Nunca entrega con Lost. Tampoco tras un Lost hasta una toma nueva: guarda `lost_`, que pone a `true` el Lost y a `false` la toma confirmada.
+- El orden de `CassetteTick` no cambia. H6.1 y la precarga FSK aceptada tampoco.
+
+#### Bloqueante encontrado y corregido
+
+El mutante M2 mostró que una liberación respondida `Uart` después de un Lost, sin toma nueva, entregaba el registro. Eso incumple G-H6-2: no se sabe qué llegó al Atari.
+
+- RED: `test_h6_2_never_delivers_after_a_lost_line`.
+- GREEN: la guarda `lost_`.
+
+La misma prueba comprueba después que una toma nueva levanta la guarda. El registro se reproduce entero otra vez, una liberación con UART2 vacía lo entrega, y cada registro sale como se espera (60 bytes).
+
+#### Resultados
+
+- `test_cassette_tick_h6`: 9/9 GREEN. CA-H6-4 y las 3 pruebas de CA-H6-5 pasan de RED a GREEN.
+- Suite normal (`ctest -LE conformance`): 117/117.
+  - `test_rb_cassette_player_paced`: 17/17.
+  - `test_cassette_tick`: 15/15.
+  - PR #130 y S1: `test_esp_data_in_shared` 32/32, `test_esp_sio_uart` 27/27, `test_esp_data_in_pacing` 6/6.
+- Prueba sustituida: su expectativa era la de antes de H6.2.
+
+  | Antes | Ahora |
+  | --- | --- |
+  | `test_a_release_with_bytes_left_in_uart2_does_not_publish_the_end` | `..._publishes_the_end_only_once_uart2_is_empty`: sin fin ni disco mientras UART2 tiene bytes; el fin se publica en el turno siguiente al Disk; 1000 turnos con MOTOR encendido sin volver a la cinta; cada byte una vez |
+
+- Conformidad: sin cambios, 10 fallos sin el modelo y 18 con `rmtRealTime`, todos AC3.
+
+#### Mutantes de H6.2
+
+Una sola pasada, secuencial, contra `test_cassette_tick`, `test_cassette_tick_h6` y `test_rb_cassette_player_paced`.
+
+| Mutante | Resultado |
+| --- | --- |
+| M1 sin la llamada a `lineEmptied()` | detectado |
+| M3 llamada también con Lost | detectado |
+| M4 llamada también con Busy | detectado |
+| M5 entrega desde S0 | detectado |
+| M7 sin la guarda `lost_` | detectado |
+| M8 el Lost no activa `lost_` | detectado |
+| M9 la toma no desactiva `lost_` | detectado |
+| M2 sin la guarda `returning_` | sobrevive: con `returning_` falso el reproductor ya está en la salida de descarte, y el registro se reinició. `takenByThePacedLine()` no se cumple. Guarda defensiva |
+| M6 sin `pacedInRecord_` | sobrevive: igual que en H6.1, hoy no se llega a S1 con bytes de otra salida. Guarda defensiva |
+
+#### Pendiente
+
+- Sin autorizar: A2, UART2 o RMT reales, AC1–AC5, medida física, firmware, flash, PR y fusión.
+
 ## Reproducir
 
 ```powershell

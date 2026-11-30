@@ -791,6 +791,79 @@ void test_h6_1_then_fsk_characterizes_the_preload_with_motor_off()
     TEST_ASSERT_EQUAL(20, static_cast<int>(rig.line.line.size()));
 }
 
+// H6.2 and Lost (G-H6-2): the line that carried a record in S1 was answered Lost. A later release answered Uart,
+// with no new take in between (a take that timed out becomes a release), must not deliver the record: after Lost
+// nobody knows what reached the Atari. The next confirmed take plays the record again, whole.
+class ScriptedLine final : public LiveLine {
+public:
+    explicit ScriptedLine(PacedLine& line) : line_(line) {}
+    GiveBack answer = GiveBack::Uart;
+    bool hardwareFree() const noexcept override { return line_.drained(); }
+    GiveBack giveBack() noexcept override { return answer; }
+    void pump() noexcept override {}
+
+private:
+    PacedLine& line_;
+};
+
+void test_h6_2_never_delivers_after_a_lost_line()
+{
+    H61Rig rig(build({{600, 20}, {600, 20}}));
+    DiscardByteOut discardBytes;
+    DiscardWaveOut discardWave;
+    PlayerOutputs outputs(discardBytes, discardWave);
+    outputs.setLive(rig.line, rig.wave);
+    CassetteTick tick(rig.player, outputs, rig.motor);
+    Lender lender;
+    lender.now = &rig.line.now;
+    ScriptedLine scripted(rig.line);
+    tick.lend(lender, scripted);
+    const auto step = [&]() {
+        rig.line.advance(2000);
+        tick.tick(static_cast<uint64_t>(rig.line.now));
+    };
+    lender.ask = {DataInLender::Kind::Take, 1};
+    for (int i = 0; i < 1000 && rig.line.line.size() + rig.line.queue.size() < 20; ++i) {
+        step();
+    }
+    TEST_ASSERT_EQUAL(20, static_cast<int>(rig.line.line.size() + rig.line.queue.size()));
+    TEST_ASSERT_FALSE(rig.line.drained());  // S1
+    rig.motor.motor = false;
+    scripted.answer = LiveLine::GiveBack::Lost;
+    lender.ask = {DataInLender::Kind::Release, 2};
+    step();
+    TEST_ASSERT_TRUE(lender.confirmed.back().second == DataInLender::Ack::Released);
+    rig.line.drain();
+    scripted.answer = LiveLine::GiveBack::Uart;
+    lender.ask = {DataInLender::Kind::Release, 3};
+    step();
+    TEST_ASSERT_TRUE(lender.confirmed.back().second == DataInLender::Ack::Disk);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, rig.player.segment(), "a record was delivered after a Lost line");
+    // A new take ends the Lost: the record played again whole is delivered by the next release with UART2 empty.
+    rig.motor.motor = true;
+    lender.ask = {DataInLender::Kind::Take, 4};
+    for (int i = 0; i < 1000 && rig.line.line.size() + rig.line.queue.size() < 40; ++i) {
+        step();
+    }
+    TEST_ASSERT_EQUAL(40, static_cast<int>(rig.line.line.size() + rig.line.queue.size()));
+    rig.motor.motor = false;
+    scripted.answer = LiveLine::GiveBack::Busy;  // UART2 not empty yet: the player moves to the discard output first
+    lender.ask = {DataInLender::Kind::Release, 5};
+    step();
+    rig.line.drain();
+    scripted.answer = LiveLine::GiveBack::Uart;
+    step();
+    TEST_ASSERT_TRUE(lender.confirmed.back().second == DataInLender::Ack::Disk);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, rig.player.segment(), "a new take did not end the Lost");
+    rig.motor.motor = true;
+    lender.ask = {DataInLender::Kind::Take, 6};
+    while (!rig.player.ended(outputs.bytes(), outputs.wave())) {
+        step();
+    }
+    rig.line.drain();
+    TEST_ASSERT_EQUAL(60, static_cast<int>(rig.line.line.size()));  // record 0 twice, then record 1
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -810,5 +883,6 @@ int main()
     RUN_TEST(test_h6_1_never_delivers_from_the_discard_output);
     RUN_TEST(test_h6_1_not_paced_output_never_delivers_with_motor_off);
     RUN_TEST(test_h6_1_then_fsk_characterizes_the_preload_with_motor_off);
+    RUN_TEST(test_h6_2_never_delivers_after_a_lost_line);
     return UNITY_END();
 }

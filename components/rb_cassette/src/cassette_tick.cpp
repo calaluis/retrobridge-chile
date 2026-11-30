@@ -33,6 +33,7 @@ void CassetteTick::answer() noexcept
         lender_->confirm(ask.seq, DataInLender::Ack::Tape);
         answered_ = ask.seq;
         returning_ = false;  // a new take: the live line is the tape's again
+        lost_ = false;
         return;
     }
     if (outputs_.live()) {
@@ -41,6 +42,11 @@ void CassetteTick::answer() noexcept
     (void)outputs_.select(false, player_);  // step 6: the player discards from the next tick on
     switch (line_->giveBack()) {
     case LiveLine::GiveBack::Uart:
+        if (returning_ && !lost_) {
+            // Issue #126 (H6.2): the line that carried the record is empty. Never on Lost, nor after one until a new
+            // take: what reached the Atari is not known.
+            player_.lineEmptied();
+        }
         lender_->confirm(ask.seq, DataInLender::Ack::Disk);
         answered_ = ask.seq;
         returning_ = false;
@@ -48,6 +54,7 @@ void CassetteTick::answer() noexcept
     case LiveLine::GiveBack::Lost:
         lender_->confirm(ask.seq, DataInLender::Ack::Released);
         answered_ = ask.seq;  // returning_ stays: Lost frees the line for safety, the bytes may never have left
+        lost_ = true;
         break;
     case LiveLine::GiveBack::Busy:
         break;

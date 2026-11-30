@@ -111,6 +111,11 @@ public:
     //   it to its end.
     void changeOutputs(WaveOut& previous, bool previousDrove) noexcept;
 
+    // Issue #126 (H6.2): the live line that carried the record was given back with UART2 empty (giveBack() == Uart,
+    // CassetteTick::answer()). A record whose every byte that line took (S1) is delivered: the next segment, no
+    // clock, no read, no send. Anything else (S0, a record another output took, a run, a gap) is left as it is.
+    void lineEmptied() noexcept;
+
     bool loaded() const noexcept { return source_ != nullptr; }
     // The tape has played to its end and nothing of it is still on its way out (menu-cinta T9a.4,
     // TapeProgress): a tape is loaded, its last part is done, `bytes` is drained and `wave` is idle.
@@ -146,6 +151,8 @@ private:
     bool playBytes(const CasSegment& segment, ByteOut& bytes) noexcept;  // true: segment done
     bool playBytesPaced(const CasSegment& segment, ByteOut& bytes) noexcept;  // true: all taken and drained
     bool emptiedWithMotorOff(const ByteOut& bytes) const noexcept;  // issue #126 (H6.1): S2 on the live line
+    bool takenByThePacedLine() const noexcept;  // issue #126 (H6.1/H6.2): every byte taken by a paced output
+    void deliver() noexcept;                    // issue #126 (H6.1/H6.2): the record counts as played
     bool wasCut(const WaveOut& wave) const noexcept;  // the output cut this run since its signal started
     FskProgress playFsk(WaveOut& wave) noexcept;
 

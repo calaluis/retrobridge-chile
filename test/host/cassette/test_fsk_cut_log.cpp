@@ -127,6 +127,25 @@ void test_reading_between_writes_loses_nothing()
     TEST_ASSERT_EQUAL_UINT32(0, lost);
 }
 
+// H3: a new tape drops what the last one left, read or not, and losses do not grow; newer events come out.
+void test_discard_drops_every_event_so_far()
+{
+    FskCutLog log;
+    for (uint32_t n = 1; n <= FskCutLog::kSize + 4; ++n) {
+        log.record(event(n, FskCutCause::Dry));
+    }
+    log.discard();
+    FskCutEvent out;
+    uint32_t lost = 0;
+    TEST_ASSERT_FALSE(log.take(out, lost));
+    TEST_ASSERT_EQUAL_UINT32(0, lost);
+    log.record(event(FskCutLog::kSize + 5, FskCutCause::Motor));
+    TEST_ASSERT_TRUE(log.take(out, lost));
+    TEST_ASSERT_EQUAL_UINT32(FskCutLog::kSize + 5, out.number);
+    TEST_ASSERT_EQUAL_UINT32(0, lost);
+    TEST_ASSERT_FALSE(log.take(out, lost));
+}
+
 void test_record_and_take_never_allocate()
 {
     static FskCutLog log;  // built before counting
@@ -158,6 +177,7 @@ int main()
     RUN_TEST(test_events_come_out_whole_and_in_order);
     RUN_TEST(test_a_reader_that_falls_behind_is_told_what_it_lost);
     RUN_TEST(test_reading_between_writes_loses_nothing);
+    RUN_TEST(test_discard_drops_every_event_so_far);
     RUN_TEST(test_record_and_take_never_allocate);
     RUN_TEST(test_every_cause_has_its_own_name);
     return UNITY_END();

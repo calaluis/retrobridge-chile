@@ -49,6 +49,8 @@ public:
     // Reader only. False when there is nothing new. Keeps the newest kSize events; `lost` grows by the
     // older ones overwritten before they could be read.
     bool take(FskCutEvent& out, uint32_t& lost) noexcept;
+    // Reader only. Drops every event recorded so far, unread; the next take() sees only newer ones.
+    void discard() noexcept;
 
 private:
     static constexpr std::size_t kFields = 7;

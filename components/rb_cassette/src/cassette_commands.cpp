@@ -162,6 +162,12 @@ void CassetteCommands::mount(const char* args, WaveOut& wave, rb::core::Span<cha
         }
     }
     player_.load(*fresh, rb::core::Span<const CasSegment>(spare_.data(), index.count), wave);
+    // Issue #126, H3: the new tape's diagnosis starts clean, as load() does with the counters. Only here,
+    // once the mount succeeded: a mount that fails keeps the mounted tape and its evidence.
+    if (FskCutLog* log = player_.cutLog()) {
+        log->discard();
+    }
+    cutsLost_ = 0;
     const rb::core::Span<CasSegment> table = active_;
     active_ = spare_;
     spare_ = table;

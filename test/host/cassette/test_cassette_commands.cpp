@@ -489,6 +489,51 @@ void test_cuts_say_how_many_were_lost()
     TEST_ASSERT_EQUAL_STRING("cuts: none, 2 lost", rig.run("cuts"));
 }
 
+// Issue #126, H3: a log holding the tape's last kSize + 2 cuts, the first one already read ("2 lost").
+void fillTheLogAndReadOne(Rig& rig, FskCutLog& log)
+{
+    rig.motor.motor = false;
+    rig.player.setCutLog(&log);
+    for (uint32_t n = 1; n <= FskCutLog::kSize + 2; ++n) {
+        FskCutEvent e;
+        e.number = n;
+        e.timeMs = 1000u * n;
+        e.segment = 80;
+        e.offset = 4096u + n;
+        e.valuesPrepared = 512;
+        e.runValues = 1024;
+        e.cause = FskCutCause::Dry;
+        log.record(e);
+    }
+    TEST_ASSERT_EQUAL_STRING("cut 3 (dry) at 3000 ms: segment 81, offset 4099, prepared 512 of 1024 values, 2 lost",
+                             rig.run("cuts"));
+}
+
+// Issue #126, H3: a tape mounted fine starts its own diagnosis: the last tape's cuts and losses are gone.
+void test_mounting_a_tape_drops_the_last_tape_cuts()
+{
+    Rig rig;
+    FskCutLog log;
+    rig.run("mount fsk.cas");
+    fillTheLogAndReadOne(rig, log);
+    TEST_ASSERT_EQUAL_STRING("mounted a.cas: 1 data, 2 fsk", rig.run("mount a.cas"));
+    TEST_ASSERT_EQUAL_STRING("cuts: none", rig.run("cuts"));
+}
+
+// Issue #126, H3: a mount that fails leaves the mounted tape, and its evidence, as they were.
+void test_a_failed_mount_keeps_the_cuts()
+{
+    Rig rig;
+    FskCutLog log;
+    rig.files.files["bad.cas"] = chunk("data", 0, {1});
+    rig.run("mount fsk.cas");
+    fillTheLogAndReadOne(rig, log);
+    TEST_ASSERT_EQUAL_STRING("bad.cas: not a valid .cas (FUJI header, cut block or baud 0)", rig.run("mount bad.cas"));
+    TEST_ASSERT_EQUAL_STRING("cannot open missing.cas", rig.run("mount missing.cas"));
+    TEST_ASSERT_EQUAL_STRING("cut 4 (dry) at 4000 ms: segment 81, offset 4100, prepared 512 of 1024 values, 2 lost",
+                             rig.run("cuts"));
+}
+
 void test_eject()
 {
     Rig rig;
@@ -713,6 +758,8 @@ int main()
     RUN_TEST(test_cuts_without_a_log_or_without_cuts);
     RUN_TEST(test_cuts_are_shown_only_with_the_tape_stopped);
     RUN_TEST(test_cuts_say_how_many_were_lost);
+    RUN_TEST(test_mounting_a_tape_drops_the_last_tape_cuts);
+    RUN_TEST(test_a_failed_mount_keeps_the_cuts);
     RUN_TEST(test_eject);
     RUN_TEST(test_rewind);
     RUN_TEST(test_unknown_or_empty_is_usage);

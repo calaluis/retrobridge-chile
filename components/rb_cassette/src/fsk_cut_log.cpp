@@ -35,6 +35,11 @@ void FskCutLog::record(const FskCutEvent& event) noexcept
     written_.store(n + 1, std::memory_order_release);
 }
 
+void FskCutLog::discard() noexcept
+{
+    read_ = written_.load(std::memory_order_acquire);
+}
+
 bool FskCutLog::take(FskCutEvent& out, uint32_t& lost) noexcept
 {
     for (;;) {

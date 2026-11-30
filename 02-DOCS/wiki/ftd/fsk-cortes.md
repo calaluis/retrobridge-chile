@@ -21,6 +21,7 @@ Ver en la consola y en `cas status` cada tirada FSK que el reproductor corta y r
 - `CassettePlayer::noteCut()`, llamado justo antes de cada `restartRun()` que corta una tirada con señal: cuenta por causa (`dry`, `output`, `loader`, `motor`, `switch`) y registra tiempo (ms del reloj del reproductor), segmento, offset de la tirada y valores preparados (`valuesPrepared`: se cuentan por pieza entera al dársela al codificador, antes de enviarla; no es lo que llegó a DATA IN). Un corte = un evento; un corte de la salida visto con la caída de MOTOR cuenta como `output`, no como `motor`. `load()` pone los contadores a cero.
 - `cas status`: `, cuts N` al final; con N > 0, el desglose por causa. La respuesta sigue empezando por `<nombre>: ` (lo único que lee `CasTapeDeck`).
 - `cas cuts` (revisión H1): muestra el siguiente evento guardado en RAM, uno por llamada, en el bucle de la casetera y solo con la cinta parada (MOTOR apagado y sin señal saliendo). Mientras suena responde `cuts: tape playing (...)` y conserva los eventos. Dice cuántos se perdieron. Sin tarea propia ni `ESP_LOGW` durante la reproducción.
+- Montaje (revisión H3): un `cas mount` correcto descarta los eventos de la cinta anterior (`FskCutLog::discard()`, del lector) y pone a cero las pérdidas, como `load()` hace con los contadores. Un montaje que falla no borra nada.
 - `tools/ci/check_atomic_calls.py` y CI: perfil `cutlog` sobre `fsk_cut_log.cpp.obj`.
 - Sin cambios: UART2, tiempos, búferes, generación FSK, lógica de repetición, `EspDataIn`.
 - No registra el fallo de la puerta de carga antes de la señal (no corta nada que haya salido por DATA IN).
@@ -40,6 +41,9 @@ Ver en la consola y en `cas status` cada tirada FSK que el reproductor corta y r
 - [x] Revisión de `0f49b14`: H1 (`cas_cuts` imprimía durante la señal) y H2 (`valuesPushed` prometía más precisión de la real).
 - [x] H1/H2 RED: con `cas cuts` sin implementar fallan 4 pruebas de comandos (3 nuevas y el texto de uso). GREEN: `test_cassette_commands` 32 (1 ignorada); host 114/114; `tools/tests` OK.
 - [x] Mutantes de la protección de H1 (todos fallan): sin protección, sin MOTOR, sin señal. Restaurado: pasa.
+- [x] Revisión de `25ce865`: H1 y H2 aprobados; H3 (los eventos y las pérdidas pasaban de una cinta a otra) y H4 (nota del banco).
+- [x] H3 RED: `test_mounting_a_tape_drops_the_last_tape_cuts` falla sin el descarte. GREEN: más `test_a_failed_mount_keeps_the_cuts` y `test_discard_drops_every_event_so_far`; `test_cassette_commands` 34 (1 ignorada), host 114/114, `tools/tests` 354 OK.
+- [x] Mutantes de H3 (todos fallan): `discard()` vacío, sin poner a cero las pérdidas, descartar antes de validar el montaje. Restaurado: pasa.
 - [ ] Revisión independiente del nuevo SHA.
 - [ ] Prueba física: no autorizada.
 
@@ -47,6 +51,7 @@ Ver en la consola y en `cas status` cada tirada FSK que el reproductor corta y r
 
 - El registro guarda los 16 cortes más recientes; con más, `cas cuts` pierde los más viejos y dice cuántos. `cas status` los cuenta todos.
 - Con MOTOR sin leer (M3a sin firmar), la protección solo mira la señal.
+- H4: la respuesta de `cas cuts` se imprime después, en la tarea de la consola; la protección mira la cinta al preguntar, no al imprimir. En el banco físico los eventos se consultan solo después de apagar el Atari, con la FujiNet alimentada por USB todo el tiempo (desconectar el USB la reinicia y borra el registro).
 - `cas status` es más largo: un nombre muy largo puede recortar el final de la respuesta (160 B).
 
 ## Next

@@ -8,6 +8,8 @@
 //   cas status         the mounted tape, where it goes and MOTOR.
 //   cas cuts           issue #126: the next FSK cut kept in RAM, one per call, only with the tape
 //                      stopped (MOTOR off and no signal going out); while it plays, nothing is shown.
+//                      The console prints the reply later, on its own task. A mount that succeeds
+//                      drops the last tape's cuts and losses; one that fails keeps them.
 //   cas eject          no tape.
 //   cas rewind         back to the beginning.
 //

@@ -22,6 +22,16 @@ jobs:
         run: cmake --build build/host
       - name: Test
         run: ctest --test-dir build/host --output-on-failure
+      - name: ThreadSanitizer (FskCutLog with two threads, issue #126)
+        run: |
+          # TSan cannot map its shadow with the runner's 32 random mmap bits.
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          cmake -S test/host -B build/host-tsan -G Ninja -DRB_TSAN=ON
+          cmake --build build/host-tsan --target test_fsk_cut_log_concurrency
+          # The binary really carries TSan: a check that cannot fail proves nothing.
+          nm build/host-tsan/test_fsk_cut_log_concurrency > tsan-symbols.txt
+          grep -q '__tsan_init' tsan-symbols.txt
+          TSAN_OPTIONS=halt_on_error=1 build/host-tsan/test_fsk_cut_log_concurrency
 
   repository-checks:
     name: Layering and third-party notices

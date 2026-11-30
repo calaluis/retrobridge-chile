@@ -8,9 +8,18 @@ cmake_minimum_required(VERSION 3.22)
 project(retrobridge_host_tests LANGUAGES C CXX)
 
 option(RB_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+# Issue #126: ThreadSanitizer, for the tests with real threads (test_fsk_cut_log_concurrency). Not with ASan.
+option(RB_TSAN "Build with ThreadSanitizer" OFF)
+if(RB_SANITIZE AND RB_TSAN)
+    message(FATAL_ERROR "RB_SANITIZE and RB_TSAN cannot be combined")
+endif()
 if(RB_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
     add_link_options(-fsanitize=address,undefined)
+endif()
+if(RB_TSAN)
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
 endif()
 
 set(rb_root ${CMAKE_CURRENT_LIST_DIR}/../..)
@@ -299,6 +308,9 @@ target_link_libraries(test_fsk_loader PRIVATE rb_cassette)
 # The player: records with MOTOR, FSK runs through the loader, MOTOR drop in a run (cassette-cas C104).
 rb_add_host_test(test_fsk_cut_log cassette/test_fsk_cut_log.cpp)
 target_link_libraries(test_fsk_cut_log PRIVATE rb_cassette)
+find_package(Threads REQUIRED)
+rb_add_host_test(test_fsk_cut_log_concurrency cassette/test_fsk_cut_log_concurrency.cpp)
+target_link_libraries(test_fsk_cut_log_concurrency PRIVATE rb_cassette Threads::Threads)
 
 rb_add_host_test(test_rb_cassette_player cassette/test_cassette_player.cpp)
 target_link_libraries(test_rb_cassette_player PRIVATE rb_cassette)

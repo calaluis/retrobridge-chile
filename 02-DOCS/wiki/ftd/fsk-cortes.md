@@ -33,7 +33,10 @@ Ver en la consola y en `cas status` cada tirada FSK que el reproductor corta y r
 - [x] El registro no cambia lo que suena: mismo resultado con y sin registro (`test_the_log_changes_nothing_that_plays`).
 - [x] Mutante: atribuir siempre a `motor` la caída de MOTOR hace fallar `test_motor_drop_after_an_output_cut_is_one_output_cut`; restaurado, pasa.
 - [x] Host completo local: 113/113 (MinGW, sin sanitizers). `tools/tests` 354 OK. `check_layering`, `check_notices`, `check_fujinet_fsk` OK.
-- [ ] CI (ESP-IDF build, ASan/UBSan, perfil `cutlog` en Xtensa).
+- [x] CI de `854e58a` verde (run 46338951027): ESP-IDF build, host ASan/UBSan, capas; perfil `cutlog` OK sobre `fsk_cut_log.cpp.obj` en Xtensa.
+- [x] Concurrencia real (`test_fsk_cut_log_concurrency`): productor y consumidor simultáneos, 20 000 eventos por corrida, consumidor rápido y lento, plazo de 30 s. Comprueba campos, orden, sin duplicados y perdidos = números saltados. Local: 30 corridas sin fallos.
+- [x] RED por mutantes del registro (3 corridas cada uno, todos fallan): sin comprobación tras copiar, sin ranura de más, perdidos mal contados, salto sin contar, publicar antes de escribir. Restaurado: pasa.
+- [ ] CI con ThreadSanitizer (`RB_TSAN`, solo esta prueba).
 - [ ] Revisión independiente.
 - [ ] Prueba física: no autorizada.
 

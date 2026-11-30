@@ -9,6 +9,7 @@ set(rb_srcs
     "src/cas_index.cpp"
     "src/fsk_wave.cpp"
     "src/fsk_loader.cpp"
+    "src/fsk_cut_log.cpp"
     "src/cassette_player.cpp"
     "src/cassette_tick.cpp"
     "src/cassette_commands.cpp"

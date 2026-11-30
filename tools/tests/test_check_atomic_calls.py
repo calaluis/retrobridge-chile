@@ -193,6 +193,35 @@ MENU_SERVE = """
 """
 
 
+# Issue #126: the FSK cut log. record() publishes with a release store, take() reads with an acquire load.
+CUTLOG = """
+00000000 <rb::cassette::FskCutLog::record(rb::cassette::FskCutEvent const&)>:
+   0:	004136        	entry	a1, 32
+  23:	0020c0        	memw
+  26:	0289      	s32i.n	a8, a2, 0
+  2d:	f01d      	retw.n
+
+00000000 <rb::cassette::FskCutLog::take(rb::cassette::FskCutEvent&, unsigned long&)>:
+   0:	004136        	entry	a1, 32
+   3:	0288      	l32i.n	a8, a2, 0
+   6:	0020c0        	memw
+   d:	f01d      	retw.n
+"""
+
+
+class CutLog(unittest.TestCase):
+    def test_the_cut_log_passes_with_its_release_store_and_acquire_load(self):
+        self.assertEqual(cac.missing_accesses(CUTLOG, cac.PROFILES["cutlog"]), [])
+
+    def test_a_take_without_its_barrier_fails_the_cut_log_profile(self):
+        broken = CUTLOG.replace("   6:\t0020c0        \tmemw\n", "")
+        self.assertNotEqual(broken, CUTLOG)
+        self.assertEqual(len(cac.missing_accesses(broken, cac.PROFILES["cutlog"])), 1)
+
+    def test_another_object_fails_the_cut_log_profile(self):
+        self.assertEqual(len(cac.missing_accesses(PROGRESS, cac.PROFILES["cutlog"])), 2)
+
+
 class IssueCounters(unittest.TestCase):
     def test_the_uart_counters_pass_when_write_stores_with_a_barrier(self):
         self.assertEqual(cac.missing_accesses(UART_WRITE, cac.PROFILES["uart"]), [])

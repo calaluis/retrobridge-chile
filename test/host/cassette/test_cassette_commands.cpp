@@ -156,8 +156,9 @@ struct FakeBytes final : ByteOut {
 
 struct FakeWave final : WaveOut {
     uint32_t stops = 0;
+    bool busy = false;  // still playing what was pushed
     bool push(const FskPortion&) override { return true; }
-    bool idle() const override { return true; }
+    bool idle() const override { return !busy; }
     void stop() override { ++stops; }
 };
 
@@ -270,7 +271,7 @@ void expect_mount_fails_and_tape_stays(const Bytes& bad, const char* reply)
     TEST_ASSERT_EQUAL_UINT32(segment, rig.player.segment());
     TEST_ASSERT_EQUAL_INT(1, rig.files.openNow);  // the bad file was closed
     TEST_ASSERT_EQUAL_UINT32(0, rig.wave.stops);
-    TEST_ASSERT_EQUAL_STRING("b.cas: segment 2/2, data, motor on", rig.run("status"));
+    TEST_ASSERT_EQUAL_STRING("b.cas: segment 2/2, data, motor on, cuts 0", rig.run("status"));
     // The old tape still plays from where it was, with its own segments.
     rig.tick(100);
     TEST_ASSERT_TRUE(rig.player.atEnd());
@@ -333,9 +334,9 @@ void test_status_shows_segment_phase_and_motor()
 {
     Rig rig;
     rig.run("mount a.cas");
-    TEST_ASSERT_EQUAL_STRING("a.cas: segment 1/2, gap, motor on", rig.run("status"));
+    TEST_ASSERT_EQUAL_STRING("a.cas: segment 1/2, gap, motor on, cuts 0", rig.run("status"));
     rig.motor.motor = false;
-    TEST_ASSERT_EQUAL_STRING("a.cas: segment 1/2, gap, motor off", rig.run("status"));
+    TEST_ASSERT_EQUAL_STRING("a.cas: segment 1/2, gap, motor off, cuts 0", rig.run("status"));
 }
 
 // cassette-motor-fujinet (review of PR #122, H2): when another engine plays the tape, `cas status` says
@@ -365,7 +366,7 @@ void test_status_follows_the_engine_that_plays()
     TEST_ASSERT_EQUAL_STRING("a.cas: end, motor on", rig.run("status"));
     TEST_ASSERT_FALSE(rig.player.atEnd());  // the player was never moved
     rig.cas->showPosition(nullptr);
-    TEST_ASSERT_EQUAL_STRING("a.cas: segment 1/2, gap, motor on", rig.run("status"));
+    TEST_ASSERT_EQUAL_STRING("a.cas: segment 1/2, gap, motor on, cuts 0", rig.run("status"));
 }
 
 void test_status_at_the_end()
@@ -376,7 +377,7 @@ void test_status_at_the_end()
     rig.tick(100);
     rig.tick(100);
     TEST_ASSERT_TRUE(rig.player.atEnd());
-    TEST_ASSERT_EQUAL_STRING("b.cas: end, motor on", rig.run("status"));
+    TEST_ASSERT_EQUAL_STRING("b.cas: end, motor on, cuts 0", rig.run("status"));
 }
 
 void test_status_says_when_a_run_does_not_fit()
@@ -387,7 +388,26 @@ void test_status_says_when_a_run_does_not_fit()
     rig.run("mount fsk.cas");
     rig.tick(1);
     TEST_ASSERT_TRUE(rig.player.blocked());
-    TEST_ASSERT_EQUAL_STRING("fsk.cas: segment 1/1, gap, motor on, run too big", rig.run("status"));
+    TEST_ASSERT_EQUAL_STRING("fsk.cas: segment 1/1, gap, motor on, run too big, cuts 0", rig.run("status"));
+}
+
+// Issue #126: the FSK runs the player cut and replayed, by cause, after the position.
+void test_status_counts_the_fsk_cuts()
+{
+    Rig rig;
+    rig.run("mount fsk.cas");
+    rig.wave.busy = true;
+    rig.tick(1);
+    for (int i = 0; i < 100 && rig.player.phase() != PlayerPhase::FskDrain; ++i) {
+        (void)rig.loader.step();
+        rig.tick(1);
+    }
+    TEST_ASSERT_EQUAL(static_cast<int>(PlayerPhase::FskDrain), static_cast<int>(rig.player.phase()));
+    TEST_ASSERT_EQUAL_STRING("fsk.cas: segment 1/1, fsk, motor on, cuts 0", rig.run("status"));
+    rig.motor.motor = false;  // MOTOR drops with the signal still playing: the run is cut, played again
+    rig.tick(1);
+    TEST_ASSERT_EQUAL_STRING("fsk.cas: segment 1/1, gap, motor off, cuts 1 (dry 0, output 0, loader 0, motor 1, switch 0)",
+                             rig.run("status"));
 }
 
 void test_eject()
@@ -464,7 +484,7 @@ void test_tape_leaving_while_loading_closes_after_the_producer_stops()
     TEST_ASSERT_EQUAL_STRING("busy: the last tape is still closing", rig.run("eject"));
     TEST_ASSERT_TRUE(rig.cas->mounted());
     (void)rig.loader.step();  // the producer sees the stop
-    TEST_ASSERT_EQUAL_STRING("b.cas: segment 1/2, gap, motor on", rig.run("status"));
+    TEST_ASSERT_EQUAL_STRING("b.cas: segment 1/2, gap, motor on, cuts 0", rig.run("status"));
     TEST_ASSERT_EQUAL_size_t(1, rig.files.closed.size());
     TEST_ASSERT_EQUAL_PTR(old, rig.files.closed[0]);
     TEST_ASSERT_EQUAL_STRING("mounted a.cas: 1 data, 2 fsk", rig.run("mount a.cas"));
@@ -610,6 +630,7 @@ int main()
     RUN_TEST(test_status_shows_segment_phase_and_motor);
     RUN_TEST(test_status_at_the_end);
     RUN_TEST(test_status_says_when_a_run_does_not_fit);
+    RUN_TEST(test_status_counts_the_fsk_cuts);
     RUN_TEST(test_eject);
     RUN_TEST(test_rewind);
     RUN_TEST(test_unknown_or_empty_is_usage);

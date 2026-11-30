@@ -175,6 +175,27 @@ void CassetteCommands::mount(const char* args, WaveOut& wave, rb::core::Span<cha
     reply(out, "mounted %s: %u data, %u fsk", name_, data, fsk);
 }
 
+// Issue #126: the runs the player cut and played again, after the position. ", cuts 0" when none; the
+// causes only when there is one. Appended, so the reply still starts "<name>: " (CasTapeDeck).
+void appendCuts(const CassettePlayer& player, rb::core::Span<char> out) noexcept
+{
+    const std::size_t used = std::strlen(out.data());
+    if (used + 1 >= out.size()) {
+        return;
+    }
+    const rb::core::Span<char> rest(out.data() + used, out.size() - used);
+    if (player.fskCuts() == 0) {
+        reply(rest, ", cuts 0");
+        return;
+    }
+    reply(rest, ", cuts %u (dry %u, output %u, loader %u, motor %u, switch %u)",
+          static_cast<unsigned>(player.fskCuts()), static_cast<unsigned>(player.fskCuts(FskCutCause::Dry)),
+          static_cast<unsigned>(player.fskCuts(FskCutCause::Output)),
+          static_cast<unsigned>(player.fskCuts(FskCutCause::Loader)),
+          static_cast<unsigned>(player.fskCuts(FskCutCause::Motor)),
+          static_cast<unsigned>(player.fskCuts(FskCutCause::Switch)));
+}
+
 void CassetteCommands::status(const MotorIn& motor, rb::core::Span<char> out) const noexcept
 {
     const char* motorText = motor.on() ? "on" : "off";
@@ -193,11 +214,13 @@ void CassetteCommands::status(const MotorIn& motor, rb::core::Span<char> out) co
     }
     if (player_.atEnd()) {
         reply(out, "%s: end, motor %s", name_, motorText);
+        appendCuts(player_, out);
         return;
     }
     reply(out, "%s: segment %u/%u, %s, motor %s%s", name_, static_cast<unsigned>(player_.segment() + 1),
           static_cast<unsigned>(count_), phaseName(player_.phase()), motorText,
           player_.blocked() ? ", run too big" : "");
+    appendCuts(player_, out);
 }
 
 void CassetteCommands::eject(WaveOut& wave, rb::core::Span<char> out) noexcept

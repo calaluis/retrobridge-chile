@@ -30,6 +30,7 @@
 #include <cstdint>
 
 #include "rb/cassette/cas_index.hpp"
+#include "rb/cassette/fsk_cut_log.hpp"
 #include "rb/cassette/fsk_loader.hpp"
 #include "rb/cassette/fsk_wave.hpp"
 #include "rb/cassette/tape_source.hpp"
@@ -116,6 +117,15 @@ public:
     PlayerPhase phase() const noexcept { return atEnd() ? PlayerPhase::End : phase_; }
     uint32_t fskRestarts() const noexcept { return fskRestarts_; }
     uint32_t fskUnderruns() const noexcept { return fskUnderruns_; }  // runs replayed: the signal ran dry
+    // Issue #126 (diagnosis only): every run cut and played again from its gap, one per replay, by cause;
+    // reset by load(). The log, when set, gets one event per cut; it is never read here.
+    void setCutLog(FskCutLog* log) noexcept { cutLog_ = log; }
+    uint32_t fskCuts() const noexcept { return cutsTotal_; }
+    uint32_t fskCuts(FskCutCause cause) const noexcept
+    {
+        const auto i = static_cast<std::size_t>(cause);
+        return i < kFskCutCauses ? cuts_[i] : 0;
+    }
     // A run that does not fit the loader's bank: the tape cannot go past it.
     bool blocked() const noexcept { return blocked_; }
 
@@ -126,6 +136,7 @@ private:
 
     void cutFsk(WaveOut& wave) noexcept;
     void restartRun(WaveOut& wave) noexcept;
+    void noteCut(FskCutCause cause) noexcept;  // before restartRun(): counts it and logs it, changes nothing
     bool startLoader(const CasSegment& segment) noexcept;
     bool playBytes(const CasSegment& segment, ByteOut& bytes) noexcept;  // true: segment done
     bool wasCut(const WaveOut& wave) const noexcept;  // the output cut this run since its signal started
@@ -154,6 +165,9 @@ private:
     FskPortion portion_{};
     uint32_t fskRestarts_ = 0;
     uint32_t fskUnderruns_ = 0;
+    FskCutLog* cutLog_ = nullptr;
+    uint32_t cuts_[kFskCutCauses] = {};
+    uint32_t cutsTotal_ = 0;
     bool blocked_ = false;
     uint8_t buffer_[kMaxSend] = {};
 };

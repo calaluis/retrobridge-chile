@@ -16,6 +16,10 @@ void CassettePlayer::load(TapeSource& source, rb::core::Span<const CasSegment> s
     sentBaud_ = 0;
     fskRestarts_ = 0;
     fskUnderruns_ = 0;
+    for (uint32_t& n : cuts_) {
+        n = 0;
+    }
+    cutsTotal_ = 0;
     segment_ = 0;
     enterSegment();
 }
@@ -94,9 +98,11 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
     } else if (dropped && (phase_ == PlayerPhase::FskPlay || phase_ == PlayerPhase::FskDrain)) {
         // The signal had started, or the output cut it: stop it now and play the run again from its
         // gap (PR #1804; review H1 of PR #121).
-        if (wasCut(wave)) {
+        const bool cut = wasCut(wave);
+        if (cut) {
             ++fskUnderruns_;
         }
+        noteCut(cut ? FskCutCause::Output : FskCutCause::Motor);
         restartRun(wave);
         return;
     }
@@ -163,8 +169,10 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
         }
         case PlayerPhase::FskPlay: {
             budgetUs_ = 0;
-            if ((pushedInRun_ && wave.realTime() && wave.idle()) || wasCut(wave)) {
+            const bool cut = wasCut(wave);
+            if ((pushedInRun_ && wave.realTime() && wave.idle()) || cut) {
                 ++fskUnderruns_;  // ran dry mid-run: played again from its gap, never resumed
+                noteCut(cut ? FskCutCause::Output : FskCutCause::Dry);
                 restartRun(wave);
                 return;
             }
@@ -175,6 +183,7 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
             if (progress == FskProgress::Failed) {
                 // The loader failed after the signal started: fail safe, as the owner's,
                 // the same run again from its gap.
+                noteCut(FskCutCause::Loader);
                 restartRun(wave);
                 return;
             }
@@ -185,6 +194,7 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
             budgetUs_ = 0;
             if (wasCut(wave)) {
                 ++fskUnderruns_;  // cut after the last push: its end never reached DATA IN (H1)
+                noteCut(FskCutCause::Output);
                 restartRun(wave);
                 return;
             }
@@ -215,6 +225,7 @@ void CassettePlayer::changeOutputs(WaveOut& previous, bool previousDrove) noexce
     if (!previousDrove) {
         // Nothing of the current segment reached DATA IN: one already begun is played again, whole.
         if (runStarted) {
+            noteCut(FskCutCause::Switch);
             restartRun(previous);
         } else if (phase_ == PlayerPhase::Bytes && sentInRecord_ > 0) {
             enterSegment();
@@ -228,9 +239,11 @@ void CassettePlayer::changeOutputs(WaveOut& previous, bool previousDrove) noexce
     } else if (phase_ == PlayerPhase::FskPlay || phase_ == PlayerPhase::FskDrain) {
         // The signal had started on the old output, or the old output cut it: stop it there, the
         // whole run again on the new one.
-        if (wasCut(previous)) {
+        const bool cut = wasCut(previous);
+        if (cut) {
             ++fskUnderruns_;
         }
+        noteCut(cut ? FskCutCause::Output : FskCutCause::Switch);
         restartRun(previous);
     }
 }
@@ -287,6 +300,30 @@ bool CassettePlayer::startLoader(const CasSegment& segment) noexcept
     loaderStarted_ = loader_.start(*source_, segment);
     blocked_ = !loaderStarted_;
     return loaderStarted_;
+}
+
+// Issue #126, diagnosis only: called right before restartRun(), while the cut run's place is still known.
+// Counts and copies; no allocation, no lock, and nothing it does changes what plays.
+void CassettePlayer::noteCut(FskCutCause cause) noexcept
+{
+    const auto i = static_cast<std::size_t>(cause);
+    if (i < kFskCutCauses) {
+        ++cuts_[i];
+    }
+    ++cutsTotal_;
+    if (cutLog_ == nullptr || atEnd()) {
+        return;
+    }
+    const CasSegment& segment = segments_[segment_];
+    FskCutEvent event;
+    event.number = cutsTotal_;
+    event.timeMs = static_cast<uint32_t>(lastNowUs_ / 1000u);
+    event.segment = segment_;
+    event.offset = segment.offset;
+    event.valuesPushed = valueAt_;
+    event.runValues = segment.length / 2u;
+    event.cause = cause;
+    cutLog_->record(event);
 }
 
 void CassettePlayer::restartRun(WaveOut& wave) noexcept

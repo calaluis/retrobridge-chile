@@ -13,6 +13,7 @@
 
 #include "rb/cassette/cas_index.hpp"
 #include "rb/cassette/cassette_player.hpp"
+#include "rb/cassette/fsk_cut_log.hpp"
 #include "rb/cassette/fsk_loader.hpp"
 #include "rb/cassette/player_outputs.hpp"
 #include "unity.h"
@@ -23,6 +24,9 @@ using rb::cassette::CasIndexResult;
 using rb::cassette::CasSegment;
 using rb::cassette::CassettePlayer;
 using rb::cassette::CasStatus;
+using rb::cassette::FskCutCause;
+using rb::cassette::FskCutEvent;
+using rb::cassette::FskCutLog;
 using rb::cassette::FskLoader;
 using rb::cassette::FskPortion;
 using rb::cassette::FskWave;
@@ -148,6 +152,8 @@ public:
     unsigned stops = 0;
     bool autoDrain = false;  // play everything at once
     bool live = false;       // plays at the signal's pace, like the RMT: idle() mid-run = ran dry
+    uint32_t cutCount = 0;   // WaveOut::cuts(): runs the output ended itself
+    uint32_t cuts() const override { return cutCount; }
 
     bool push(const FskPortion& portion) override
     {
@@ -199,6 +205,7 @@ struct Rig {
     FakeMotor motor;
     FakeBytes bytes;
     FakeWave wave;
+    FskCutLog cutLog;  // issue #126: what the player cut, read as another task would
     uint32_t count = 0;
     uint64_t now = 0;
     bool pump = true;  // run the loader's producer on every advance
@@ -211,6 +218,7 @@ struct Rig {
         TEST_ASSERT_EQUAL(static_cast<int>(CasStatus::Ok), static_cast<int>(index.status));
         count = index.count;
         loader.bind(Span<uint8_t>(g_bank, bank));
+        player.setCutLog(&cutLog);
         player.load(source, Span<const CasSegment>(g_table, count), wave);
         player.tick(now, motor, bytes, wave);
     }
@@ -235,6 +243,27 @@ struct Rig {
     {
         now += us;
         tickOnce();
+    }
+    // Every event the log holds, oldest first; none lost.
+    std::vector<FskCutEvent> cuts()
+    {
+        std::vector<FskCutEvent> out;
+        FskCutEvent e;
+        uint32_t lost = 0;
+        while (cutLog.take(e, lost)) {
+            out.push_back(e);
+        }
+        TEST_ASSERT_EQUAL_UINT32(0, lost);
+        return out;
+    }
+    void expectCounts(uint32_t dry, uint32_t output, uint32_t loader, uint32_t motor, uint32_t change)
+    {
+        TEST_ASSERT_EQUAL_UINT32(dry, player.fskCuts(FskCutCause::Dry));
+        TEST_ASSERT_EQUAL_UINT32(output, player.fskCuts(FskCutCause::Output));
+        TEST_ASSERT_EQUAL_UINT32(loader, player.fskCuts(FskCutCause::Loader));
+        TEST_ASSERT_EQUAL_UINT32(motor, player.fskCuts(FskCutCause::Motor));
+        TEST_ASSERT_EQUAL_UINT32(change, player.fskCuts(FskCutCause::Switch));
+        TEST_ASSERT_EQUAL_UINT32(dry + output + loader + motor + change, player.fskCuts());
     }
 };
 
@@ -1243,6 +1272,224 @@ void test_ended_is_false_again_after_rewind_or_eject()
     TEST_ASSERT_FALSE(rig.player.ended(rig.bytes, rig.wave));
 }
 
+// ---- issue #126: the cut log observes, one event per replay, with its cause ----
+
+// No false event: runs that play whole, a MOTOR drop after the run played, a live run pushed whole,
+// a MOTOR drop while waiting for the gate.
+void test_cut_log_stays_empty_when_no_run_is_cut()
+{
+    Rig rig(fuji() + chunk("fsk ", 10, values({3, 5, 400})) + chunk("data", 0, {7}) + chunk("fsk ", 0, values({3, 5})) +
+            chunk("data", 0, {8}));
+    rig.advance(10000);
+    rig.wave.pending = 0;
+    rig.advance(1);
+    rig.advance(kByte600);
+    TEST_ASSERT_EQUAL_UINT32(2, rig.player.segment());
+    rig.advance(1);
+    TEST_ASSERT_EQUAL(static_cast<int>(PlayerPhase::FskDrain), static_cast<int>(rig.player.phase()));
+    rig.wave.pending = 0;
+    rig.motor.motor = false;  // after the run played: nothing to cut
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(3, rig.player.segment());
+    TEST_ASSERT_EQUAL_UINT32(0, rig.player.fskRestarts());
+    rig.expectCounts(0, 0, 0, 0, 0);
+    TEST_ASSERT_EQUAL_size_t(0, rig.cuts().size());
+
+    Rig live(fuji() + chunk("fsk ", 0, repeat(9000, 300)) + chunk("data", 0, {7}));
+    live.wave.live = true;
+    live.advance(1);
+    live.wave.pending = 0;
+    live.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(1, live.player.segment());
+    live.expectCounts(0, 0, 0, 0, 0);
+    TEST_ASSERT_EQUAL_size_t(0, live.cuts().size());
+
+    Rig wait(fuji() + chunk("fsk ", 0, repeat(2000, 300)));
+    wait.pump = false;
+    wait.advance(1);
+    TEST_ASSERT_EQUAL(static_cast<int>(PlayerPhase::FskWait), static_cast<int>(wait.player.phase()));
+    wait.motor.motor = false;
+    wait.advance(1);
+    wait.expectCounts(0, 0, 0, 0, 0);
+    TEST_ASSERT_EQUAL_size_t(0, wait.cuts().size());
+}
+
+void test_motor_drop_mid_run_logs_one_motor_cut_without_allocating()
+{
+    Rig rig(fuji() + chunk("data", 0, {1}) + chunk("fsk ", 20, values({3, 5, 7})) + chunk("data", 0, {9}));
+    rig.advance(kByte600 + 20000);
+    rig.advance(1);  // the run's loader started in the gap: its gate opens now
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.segment());
+    TEST_ASSERT_EQUAL_size_t(3, rig.wave.pushed.size());
+    rig.motor.motor = false;
+    const unsigned long before = g_allocations;
+    rig.advance(1000);
+    TEST_ASSERT_EQUAL_UINT64(before, g_allocations);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.fskRestarts());  // the replay itself is unchanged
+    TEST_ASSERT_EQUAL_UINT32(0, rig.player.fskUnderruns());
+    rig.expectCounts(0, 0, 0, 1, 0);
+    const std::vector<FskCutEvent> cuts = rig.cuts();
+    TEST_ASSERT_EQUAL_size_t(1, cuts.size());
+    TEST_ASSERT_EQUAL(static_cast<int>(FskCutCause::Motor), static_cast<int>(cuts[0].cause));
+    TEST_ASSERT_EQUAL_UINT32(1, cuts[0].number);
+    TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(rig.now / 1000u), cuts[0].timeMs);
+    TEST_ASSERT_EQUAL_UINT32(1, cuts[0].segment);
+    TEST_ASSERT_EQUAL_UINT32(g_table[1].offset, cuts[0].offset);
+    TEST_ASSERT_EQUAL_UINT32(3, cuts[0].valuesPushed);
+    TEST_ASSERT_EQUAL_UINT32(3, cuts[0].runValues);
+}
+
+// D1: the player saw the live output idle mid-run. One cut, Dry, counted once along with fskUnderruns.
+void test_live_run_running_dry_logs_one_dry_cut()
+{
+    Rig rig(fuji() + chunk("fsk ", 10, repeat(9000, 300)) + chunk("data", 0, {7}));
+    rig.wave.live = true;
+    rig.pump = false;
+    rig.advance(10000);
+    for (int i = 0; i < 7; ++i) {
+        (void)rig.loader.step();
+    }
+    rig.advance(1);
+    rig.wave.pending = 0;
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.fskUnderruns());
+    rig.expectCounts(1, 0, 0, 0, 0);
+    const std::vector<FskCutEvent> cuts = rig.cuts();
+    TEST_ASSERT_EQUAL_size_t(1, cuts.size());
+    TEST_ASSERT_EQUAL(static_cast<int>(FskCutCause::Dry), static_cast<int>(cuts[0].cause));
+    TEST_ASSERT_EQUAL_UINT32(0, cuts[0].segment);
+    TEST_ASSERT_EQUAL_UINT32(1536, cuts[0].valuesPushed);
+    TEST_ASSERT_EQUAL_UINT32(9000, cuts[0].runValues);
+}
+
+// The output cut the run itself (WaveOut::cuts() moved): Output, not Dry, though it is idle too.
+void test_output_cut_mid_run_logs_output_not_dry()
+{
+    Rig rig(fuji() + chunk("fsk ", 0, repeat(9000, 300)) + chunk("data", 0, {7}));
+    rig.wave.live = true;
+    rig.pump = false;
+    for (int i = 0; i < 7; ++i) {
+        (void)rig.loader.step();
+    }
+    rig.advance(1);
+    TEST_ASSERT_EQUAL(static_cast<int>(PlayerPhase::FskPlay), static_cast<int>(rig.player.phase()));
+    rig.wave.cutCount = 1;  // the RMT ran dry with more queued late: it cut the run and let go of the pin
+    rig.wave.pending = 0;
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.fskUnderruns());
+    rig.expectCounts(0, 1, 0, 0, 0);
+    const std::vector<FskCutEvent> cuts = rig.cuts();
+    TEST_ASSERT_EQUAL_size_t(1, cuts.size());
+    TEST_ASSERT_EQUAL(static_cast<int>(FskCutCause::Output), static_cast<int>(cuts[0].cause));
+}
+
+// An output cut first seen along with a MOTOR drop is one cut, from the output, never also a MOTOR cut.
+void test_motor_drop_after_an_output_cut_is_one_output_cut()
+{
+    Rig rig(fuji() + chunk("fsk ", 0, values({3, 5, 7})) + chunk("data", 0, {9}));
+    rig.wave.live = true;
+    rig.advance(1);
+    TEST_ASSERT_EQUAL(static_cast<int>(PlayerPhase::FskDrain), static_cast<int>(rig.player.phase()));
+    rig.wave.cutCount = 1;
+    rig.motor.motor = false;
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.fskRestarts());
+    rig.expectCounts(0, 1, 0, 0, 0);
+    TEST_ASSERT_EQUAL_size_t(1, rig.cuts().size());
+}
+
+void test_loader_failure_mid_run_logs_a_loader_cut()
+{
+    Rig rig(fuji() + chunk("fsk ", 0, repeat(9000, 300)));
+    rig.pump = false;
+    for (int i = 0; i < 8; ++i) {
+        (void)rig.loader.step();
+    }
+    rig.advance(1);
+    rig.source.fail = true;
+    for (int i = 0; i < 4; ++i) {
+        (void)rig.loader.step();
+    }
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.fskRestarts());
+    rig.expectCounts(0, 0, 1, 0, 0);
+    const std::vector<FskCutEvent> cuts = rig.cuts();
+    TEST_ASSERT_EQUAL_size_t(1, cuts.size());
+    TEST_ASSERT_EQUAL(static_cast<int>(FskCutCause::Loader), static_cast<int>(cuts[0].cause));
+    TEST_ASSERT_EQUAL_UINT32(1792, cuts[0].valuesPushed);
+}
+
+void test_switch_mid_run_logs_a_switch_cut()
+{
+    Rig rig(fuji() + chunk("fsk ", 20, values({3, 5, 7})) + chunk("data", 0, {9}));
+    rig.advance(20000);
+    FakeBytes other;
+    FakeWave otherWave;
+    rig.switchTo(other, otherWave);
+    rig.expectCounts(0, 0, 0, 0, 1);
+    const std::vector<FskCutEvent> cuts = rig.cuts();
+    TEST_ASSERT_EQUAL_size_t(1, cuts.size());
+    TEST_ASSERT_EQUAL(static_cast<int>(FskCutCause::Switch), static_cast<int>(cuts[0].cause));
+    TEST_ASSERT_EQUAL_UINT32(20, cuts[0].timeMs);
+}
+
+// Numbers follow the cuts; a new load counts from zero again.
+void test_cuts_are_numbered_and_load_counts_again()
+{
+    Rig rig(fuji() + chunk("fsk ", 20, values({3, 5, 7})) + chunk("data", 0, {9}));
+    for (uint32_t n = 1; n <= 3; ++n) {
+        rig.motor.motor = true;
+        rig.advance(1);
+        rig.advance(20000);
+        rig.motor.motor = false;
+        rig.advance(1);
+    }
+    rig.expectCounts(0, 0, 0, 3, 0);
+    const std::vector<FskCutEvent> cuts = rig.cuts();
+    TEST_ASSERT_EQUAL_size_t(3, cuts.size());
+    for (uint32_t n = 0; n < 3; ++n) {
+        TEST_ASSERT_EQUAL_UINT32(n + 1, cuts[n].number);
+    }
+    rig.player.load(rig.source, Span<const CasSegment>(g_table, rig.count), rig.wave);
+    rig.expectCounts(0, 0, 0, 0, 0);
+    rig.motor.motor = true;
+    rig.advance(1);
+    rig.advance(20000);
+    rig.motor.motor = false;
+    rig.advance(1);
+    const std::vector<FskCutEvent> again = rig.cuts();
+    TEST_ASSERT_EQUAL_size_t(1, again.size());
+    TEST_ASSERT_EQUAL_UINT32(1, again[0].number);
+}
+
+// Without a log the player cuts and counts the same, and the log changes nothing that plays.
+void test_the_log_changes_nothing_that_plays()
+{
+    const Bytes tape = fuji() + chunk("fsk ", 20, values({3, 5, 7})) + chunk("data", 0, {9});
+    Rig with(tape);
+    Rig without(tape);
+    without.player.setCutLog(nullptr);
+    Rig* rigs[] = {&with, &without};
+    for (Rig* r : rigs) {
+        r->advance(20000);
+        r->motor.motor = false;
+        r->advance(1000);
+        r->motor.motor = true;
+        r->advance(1);
+        r->advance(20000);
+        r->wave.pending = 0;
+        r->advance(1);
+        r->advance(kByte600);
+    }
+    TEST_ASSERT_EQUAL_size_t(with.wave.pushed.size(), without.wave.pushed.size());
+    TEST_ASSERT_EQUAL_UINT32(with.wave.stops, without.wave.stops);
+    TEST_ASSERT_TRUE(with.bytes.sent == without.bytes.sent);
+    TEST_ASSERT_EQUAL_UINT32(with.player.fskRestarts(), without.player.fskRestarts());
+    TEST_ASSERT_EQUAL_UINT32(1, without.player.fskCuts(FskCutCause::Motor));
+    TEST_ASSERT_EQUAL_size_t(1, with.cuts().size());
+    TEST_ASSERT_EQUAL_size_t(0, without.cuts().size());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -1295,5 +1542,14 @@ int main()
     RUN_TEST(test_ended_only_after_the_last_part_and_its_bytes_out);
     RUN_TEST(test_ended_waits_for_the_last_run_to_play);
     RUN_TEST(test_ended_is_false_again_after_rewind_or_eject);
+    RUN_TEST(test_cut_log_stays_empty_when_no_run_is_cut);
+    RUN_TEST(test_motor_drop_mid_run_logs_one_motor_cut_without_allocating);
+    RUN_TEST(test_live_run_running_dry_logs_one_dry_cut);
+    RUN_TEST(test_output_cut_mid_run_logs_output_not_dry);
+    RUN_TEST(test_motor_drop_after_an_output_cut_is_one_output_cut);
+    RUN_TEST(test_loader_failure_mid_run_logs_a_loader_cut);
+    RUN_TEST(test_switch_mid_run_logs_a_switch_cut);
+    RUN_TEST(test_cuts_are_numbered_and_load_counts_again);
+    RUN_TEST(test_the_log_changes_nothing_that_plays);
     return UNITY_END();
 }

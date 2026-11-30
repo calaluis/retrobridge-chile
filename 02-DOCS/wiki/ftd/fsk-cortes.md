@@ -1,0 +1,48 @@
+---
+author: Calaluis
+branch: diag/fsk-cortes
+status: in-review
+---
+# Diagnóstico de cortes FSK en la cinta (#126)
+
+## Intent
+
+Ver en la consola y en `cas status` cada tirada FSK que el reproductor corta y repite desde su pausa, con su causa, para correlacionarla con el resultado del 65XE (CORRECCION, BOOT ERROR o carga correcta). Solo observa: no cambia la reproducción. Un corte registrado no demuestra por sí solo la causa del fallo.
+
+## Evidencia de partida
+
+- `menu-sio-cinta` no usa el motor FujiNet (`CONFIG_RB_CAS_ENGINE_FUJINET` apagado): carga `CassettePlayer` con `EspDataIn`.
+- `EspDataIn::underruns_`, `CassettePlayer::fskUnderruns_` y `fskRestarts_` se cuentan, pero no salen en la consola ni en `cas status`. Solo el tramo descartado (`dropRun`) deja un `ESP_LOGE`.
+- Carga única del 2026-11-30 (`3083e89`): corte en el bloque 081, sin tráfico SIO ni `dropRun` (comentario en #126).
+
+## Scope
+
+- `rb_cassette/fsk_cut_log`: registro fijo de 16 eventos, un escritor (bucle de la casetera) y un lector, sin cerrojo ni asignación: cargas y almacenamientos atómicos de 32 bits.
+- `CassettePlayer::noteCut()`, llamado justo antes de cada `restartRun()` que corta una tirada con señal: cuenta por causa (`dry`, `output`, `loader`, `motor`, `switch`) y registra tiempo (ms del reloj del reproductor), segmento, offset de la tirada y valores entregados. Un corte = un evento; un corte de la salida visto con la caída de MOTOR cuenta como `output`, no como `motor`. `load()` pone los contadores a cero.
+- `cas status`: `, cuts N` al final; con N > 0, el desglose por causa. La respuesta sigue empezando por `<nombre>: ` (lo único que lee `CasTapeDeck`).
+- `CassetteService`: tarea `cas_cuts` (prioridad 1, cada 100 ms) que imprime los eventos con `ESP_LOGW`, fuera del bucle que reproduce. Si no se puede crear, solo avisa.
+- `tools/ci/check_atomic_calls.py` y CI: perfil `cutlog` sobre `fsk_cut_log.cpp.obj`.
+- Sin cambios: UART2, tiempos, búferes, generación FSK, lógica de repetición, `EspDataIn`.
+- No registra el fallo de la puerta de carga antes de la señal (no corta nada que haya salido por DATA IN).
+
+## Checklist
+
+- [x] RED de comportamiento: con la API vacía fallan 4 pruebas del registro, 9 del reproductor y 11 de `cas status`.
+- [x] GREEN local: `test_fsk_cut_log` 6/6, `test_rb_cassette_player` 58 (3 ignoradas sin `RB_CAS_SAMPLES`), `test_cassette_commands` 29 (1 ignorada).
+- [x] Sin eventos falsos: tiradas enteras, MOTOR caído tras tocar la tirada, tirada en vivo entregada entera, MOTOR caído esperando la puerta.
+- [x] El registro no cambia lo que suena: mismo resultado con y sin registro (`test_the_log_changes_nothing_that_plays`).
+- [x] Mutante: atribuir siempre a `motor` la caída de MOTOR hace fallar `test_motor_drop_after_an_output_cut_is_one_output_cut`; restaurado, pasa.
+- [x] Host completo local: 113/113 (MinGW, sin sanitizers). `tools/tests` 354 OK. `check_layering`, `check_notices`, `check_fujinet_fsk` OK.
+- [ ] CI (ESP-IDF build, ASan/UBSan, perfil `cutlog` en Xtensa).
+- [ ] Revisión independiente.
+- [ ] Prueba física: no autorizada.
+
+## Riesgos
+
+- `cas_cuts` imprime por la consola UART0 a prioridad 1; no comparte recursos con UART2 ni con el RMT. Una ráfaga de más de 16 cortes en 100 ms pierde los más viejos en la consola (se avisa); `cas status` los cuenta todos.
+- `cas status` es más largo: un nombre muy largo puede recortar el final de la respuesta (160 B).
+- La tarea nueva ocupa 3 KB de RAM interna al arrancar.
+
+## Next
+
+CI y revisión independiente. Después, con autorización: una carga de `international_karate.cas` con la consola grabada y `cas status` al final.

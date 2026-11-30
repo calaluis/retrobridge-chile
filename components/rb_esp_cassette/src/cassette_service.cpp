@@ -18,6 +18,9 @@ constexpr TickType_t kIdlePeriod = pdMS_TO_TICKS(10);
 constexpr TickType_t kReplyTimeout = pdMS_TO_TICKS(2000);
 constexpr uint32_t kLoopStackBytes = 8192;      // mount: paths, stdio, VFS and FATFS
 constexpr uint32_t kProducerStackBytes = 6144;  // stdio, VFS and FATFS
+constexpr uint32_t kCutLogStackBytes = 3072;    // ESP_LOGW only
+constexpr UBaseType_t kCutLogPriority = 1;      // below the loop (5), the producer (4) and the commands
+constexpr TickType_t kCutLogPeriod = pdMS_TO_TICKS(100);
 #if CONFIG_RB_CAS_ENGINE_FUJINET
 EspDataIn* g_fujiFlush = nullptr;  // the UART the owner's engine waits for before it takes DATA IN
 // Bounded (review of PR #122, H3): FujiTapeLoop already flushed every record before a run, so this
@@ -157,6 +160,7 @@ bool CassetteService::start() noexcept
         commands_->showPosition(&fuji_);  // `cas status` says where the engine that plays is
     }
 #endif
+    player_.setCutLog(&cutLog_);  // before the loop runs: the player is its only writer
     if (xTaskCreate(&CassetteService::producerTask, "cas_load", kProducerStackBytes, this, 4, &producer_) != pdPASS) {
         producer_ = nullptr;
         commands_ = nullptr;
@@ -169,6 +173,11 @@ bool CassetteService::start() noexcept
         release();  // also stops the producer
         ESP_LOGE(kTag, "cassette tasks could not start");
         return false;
+    }
+    if (xTaskCreate(&CassetteService::cutLogTask, "cas_cuts", kCutLogStackBytes, this, kCutLogPriority, nullptr) !=
+        pdPASS) {
+        // Diagnosis only (issue #126): the tape plays the same; `cas status` still counts the cuts.
+        ESP_LOGW(kTag, "cas: FSK cut log not printed (no task); cas status still counts them");
     }
     ESP_LOGI(kTag, "cassette ready: MOTOR %s, DATA IN %s",
              motor_.enabled() ? "on GPIO input" : "not read (M3a not signed)",
@@ -209,6 +218,36 @@ bool CassetteService::request(const char* args, char* reply, std::size_t replySi
 void CassetteService::loopTask(void* self)
 {
     static_cast<CassetteService*>(self)->loop();
+}
+
+void CassetteService::cutLogTask(void* self)
+{
+    static_cast<CassetteService*>(self)->logCuts();
+}
+
+// Issue #126: prints what the player cut, at priority 1 and every 100 ms, never on the loop that plays.
+// The time is the player's clock (esp_timer, ms since boot), as the log's own timestamp; the segment is
+// counted from 1, as `cas status` shows it.
+void CassetteService::logCuts() noexcept
+{
+    uint32_t lost = 0;
+    uint32_t reported = 0;
+    rb::cassette::FskCutEvent cut;
+    for (;;) {
+        while (cutLog_.take(cut, lost)) {
+            ESP_LOGW(kTag, "cas: corte FSK %lu (%s) a %lu ms: segmento %lu, offset %lu, valor %lu de %lu",
+                     static_cast<unsigned long>(cut.number), rb::cassette::fskCutCauseName(cut.cause),
+                     static_cast<unsigned long>(cut.timeMs), static_cast<unsigned long>(cut.segment + 1),
+                     static_cast<unsigned long>(cut.offset), static_cast<unsigned long>(cut.valuesPushed),
+                     static_cast<unsigned long>(cut.runValues));
+        }
+        if (lost != reported) {
+            ESP_LOGW(kTag, "cas: %lu cortes FSK sin imprimir (registro lleno); cas status los cuenta",
+                     static_cast<unsigned long>(lost - reported));
+            reported = lost;
+        }
+        vTaskDelay(kCutLogPeriod);
+    }
 }
 
 void CassetteService::producerTask(void* self)

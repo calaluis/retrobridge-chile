@@ -36,7 +36,7 @@ Ver en la consola y en `cas status` cada tirada FSK que el reproductor corta y r
 - [x] CI de `854e58a` verde (run 46338951027): ESP-IDF build, host ASan/UBSan, capas; perfil `cutlog` OK sobre `fsk_cut_log.cpp.obj` en Xtensa.
 - [x] Concurrencia real (`test_fsk_cut_log_concurrency`): productor y consumidor simultáneos, 20 000 eventos por corrida, consumidor rápido y lento, plazo de 30 s. Comprueba campos, orden, sin duplicados y perdidos = números saltados. Local: 30 corridas sin fallos.
 - [x] RED por mutantes del registro (3 corridas cada uno, todos fallan): sin comprobación tras copiar, sin ranura de más, perdidos mal contados, salto sin contar, publicar antes de escribir. Restaurado: pasa.
-- [ ] CI con ThreadSanitizer (`RB_TSAN`, solo esta prueba).
+- [x] CI de `69577da` verde (run 46340376029), con el paso ThreadSanitizer (clang, `RB_TSAN`, `__tsan_init` comprobado): 3/3 sin avisos de TSan. GCC rechaza `atomic_thread_fence` con TSan; por eso clang.
 - [ ] Revisión independiente.
 - [ ] Prueba física: no autorizada.
 

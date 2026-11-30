@@ -913,6 +913,67 @@ Una sola pasada, secuencial, contra el reproductor, `CassetteTick` y la especifi
 - AC3 sigue en RED; no se decide nada sobre los criterios.
 - Sin UART2 o RMT reales, AC1–AC5, medida física, firmware, flash, PR ni fusión.
 
+### GPIO21: UART2 sale del pin antes del RMT (2026-11-30)
+
+Autorización del mantenedor: solo alinear con FujiNet `cf3382f` la secuencia de desvinculación de UART2 y creación del canal RMT en GPIO21. Sin cambios de AC1–AC5, sin A2.3/A2.4, sin firmware, flash, PR ni fusión.
+
+#### Diferencia
+
+| | Antes de crear el canal RMT |
+| --- | --- |
+| FujiNet (`cassette_fsk_take_pin()` del motor del responsable) | Vacía UART2, enruta el pin como GPIO simple (`SIG_GPIO_OUT_IDX`) y lo pone a nivel alto (marca). Después crea el canal RMT |
+| RetroBridge (`EspDataIn::takePin()`) | Creaba el canal con UART2 aún conectada al pin. De ahí el aviso de ESP-IDF `rmt: GPIO 21 is not usable` en cada tirada FSK |
+
+Ninguna medida física relaciona todavía esta diferencia con el BOOT ERROR. Es la única diferencia de código del traspaso que quedaba sin revisar.
+
+#### Cambio
+
+En `takePin()`, antes de `rmt_new_tx_channel`:
+
+- `gpio_set_level(pin_, 1)`;
+- después, `esp_rom_gpio_connect_out_signal(pin_, SIG_GPIO_OUT_IDX)`.
+
+**Diferencia deliberada con FujiNet:** el nivel se fija antes de cambiar el enrutado, no después. Así el pin no puede mostrar un nivel bajo transitorio. El estado final es el mismo que en FujiNet.
+
+Lo que no cambia:
+
+- `takePin()` sigue llamándose solo con `txEmpty()`, que equivale a vaciar UART2.
+- La devolución del pin a UART2 (`pinToUart()`) es la misma.
+- Si `rmt_new_tx_channel` falla, `pinToUart()` devuelve el pin a UART2, como antes.
+
+Cambios que acompañan al de código:
+
+- **Banco:** `esp_rom_gpio_connect_out_signal` y `gpio_set_level` pasan de `fake_idf_fsk.cpp` a `fake_idf.cpp`. El banco guarda el dueño, la señal y el nivel del pin en el instante en que se crea el canal.
+- **Puerta del paquete** (`tools/ci/firmware_package.py`): admite exactamente esas dos llamadas, una vez cada una, solo sobre `pin_` (con nivel 1 y con `SIG_GPIO_OUT_IDX`). Quedan fuera del conjunto anterior a C8. Hay una prueba nueva que rechaza su uso con otro pin.
+
+#### Pruebas
+
+- **RED a GREEN:** `test_the_pin_leaves_uart2_at_mark_before_the_rmt_takes_it`, en `test_esp_data_in`. Antes fallaba con «UART2 still had the pin». Ahora, al crear el canal, el pin es un GPIO simple a nivel 1.
+- **Expectativa cambiada:** `test_trace_reports_each_hand_over_call_with_its_result`. La traza incluye `gpio_set_level=0` antes de cada `rmt_new_tx_channel`.
+- **Resultados:**
+  - suite normal: 117/117;
+  - `test_esp_data_in`: 32/32;
+  - `test_esp_data_in_shared`: 32/32;
+  - `test_esp_data_in_player`: 7/7;
+  - `test_esp_data_in_recovery`: 5/5;
+  - `test_esp_data_in_pacing`: 6/6;
+  - `test_esp_sio_uart`: 27/27;
+  - `test_rb_cassette_player_paced`: 21/21;
+  - `test_cassette_tick`: 15/15;
+  - `test_cassette_tick_h6`: 9/9 (H6.1 y H6.2);
+  - `test_fuji_shared` y `test_esp_fsk_engine`: en verde;
+  - pruebas de `tools/tests`: 355/355.
+- **Conformidad:** sin cambios. Fallan 10 pruebas sin el modelo y 18 con `rmtRealTime`, todas AC3 y las mismas que antes; 11 SHA-256 verificados.
+
+#### Mutantes
+
+Todos detectados: sin desvincular, sin nivel, con nivel 0, sin enrutado GPIO, y en la puerta, sin la comprobación de cada una de las dos llamadas.
+
+#### Pendiente
+
+- El efecto en el 65XE solo se ve en la placa: desaparición del aviso `GPIO 21 is not usable` y carga repetida de `international_karate.cas`. Necesita autorización expresa de firmware y flash.
+- A2.3 y A2.4 siguen aplazados.
+
 ## Reproducir
 
 ```powershell

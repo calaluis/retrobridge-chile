@@ -140,6 +140,10 @@ struct State {
     unsigned rmtPointerResets = 0;       // rmt_ll_tx_reset_pointer(&RMT, 0)
     int gpioLevel = -1;                  // gpio_set_level() of the DATA IN pin
     unsigned outSignalConnects = 0;      // esp_rom_gpio_connect_out_signal()
+    // Issue #126: the pin's state when rmt_new_tx_channel() took it (FujiNet cf3382f: plain GPIO at mark).
+    Owner ownerAtRmtNew = Owner::None;
+    uint32_t outSelAtRmtNew = 0;
+    int gpioLevelAtRmtNew = -1;
     unsigned heapAllocs = 0;
     unsigned heapFrees = 0;
     bool failHeap = false;               // heap_caps_malloc/calloc return nullptr

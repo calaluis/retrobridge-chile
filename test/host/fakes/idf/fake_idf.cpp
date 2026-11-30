@@ -8,6 +8,7 @@
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_tx.h"
 #include "driver/uart.h"
+#include "esp_rom_gpio.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
@@ -568,6 +569,9 @@ esp_err_t rmt_new_tx_channel(const rmt_tx_channel_config_t* config, rmt_channel_
         return ESP_FAIL;
     }
     s.rmtChannel = true;
+    s.ownerAtRmtNew = s.owner;  // issue #126: who drove the pin when the RMT took it
+    s.outSelAtRmtNew = s.outSel;
+    s.gpioLevelAtRmtNew = s.gpioLevel;
     s.pin = config->gpio_num;
     s.owner = Owner::Rmt;
     s.outSel = fake_idf::kRmtOut0Idx;
@@ -825,4 +829,25 @@ void vTaskDelay(TickType_t ticks)
     if (s.onDelay != nullptr) {
         s.onDelay();
     }
+}
+
+// GPIO matrix and level (moved from fake_idf_fsk.cpp: EspDataIn uses them too, issue #126).
+void esp_rom_gpio_connect_out_signal(uint32_t gpio_num, uint32_t signal_idx, bool, bool)
+{
+    auto& s = fake_idf::state();
+    ++s.outSignalConnects;
+    s.pin = static_cast<int>(gpio_num);
+    s.outSel = signal_idx;
+    s.outEnabled = true;
+    if (signal_idx == fake_idf::kU2TxdOutIdx) {
+        s.owner = fake_idf::Owner::Uart;
+    } else if (signal_idx == 256) {
+        s.owner = fake_idf::Owner::Gpio;
+    }
+}
+
+esp_err_t gpio_set_level(gpio_num_t, uint32_t level)
+{
+    fake_idf::state().gpioLevel = static_cast<int>(level);
+    return ESP_OK;
 }

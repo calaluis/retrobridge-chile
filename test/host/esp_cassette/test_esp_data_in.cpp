@@ -352,10 +352,10 @@ static void test_trace_reports_each_hand_over_call_with_its_result(void)
     startRun();
     g_dataIn->stop();
     const std::vector<std::string> expected = {
-        "uart_driver_install=0", "uart_param_config=0", "uart_set_pin=0",
+        "uart_driver_install=0", "uart_param_config=0", "uart_set_pin=0", "gpio_set_level=0",
         "rmt_new_tx_channel=0", "rmt_new_simple_encoder=0", "rmt_tx_register_event_callbacks=0", "rmt_enable=0",
         "rmt_transmit=0", "rmt_disable=0", "rmt_del_channel=0", "rmt_del_encoder=0", "uart_set_pin=0",
-        "rmt_new_tx_channel=0", "rmt_new_simple_encoder=0", "rmt_tx_register_event_callbacks=0", "rmt_enable=0",
+        "gpio_set_level=0", "rmt_new_tx_channel=0", "rmt_new_simple_encoder=0", "rmt_tx_register_event_callbacks=0", "rmt_enable=0",
         "rmt_transmit=0", "rmt_disable=0", "rmt_del_channel=0", "rmt_del_encoder=0", "uart_set_pin=-1",
         "gpio_reset_pin=0"};
     TEST_ASSERT_EQUAL_UINT(expected.size(), g_trace.size());
@@ -639,11 +639,24 @@ static void test_the_model_refuses_a_second_rmt_disable(void)
     TEST_ASSERT_EQUAL_UINT(1, fake_idf::state().errorLogs);
 }
 
+// Issue #126: as FujiNet cf3382f, the pin leaves UART2 before the RMT channel is created on it: plain GPIO output
+// driven at mark (high). The UART is never connected to the pin while the RMT takes it.
+void test_the_pin_leaves_uart2_at_mark_before_the_rmt_takes_it()
+{
+    configured();
+    TEST_ASSERT_TRUE(fake_idf::state().owner == Owner::Uart);
+    startRun();
+    TEST_ASSERT_TRUE_MESSAGE(fake_idf::state().ownerAtRmtNew == Owner::Gpio, "UART2 still had the pin");
+    TEST_ASSERT_EQUAL_UINT32(256, fake_idf::state().outSelAtRmtNew);  // SIG_GPIO_OUT_IDX
+    TEST_ASSERT_EQUAL_INT(1, fake_idf::state().gpioLevelAtRmtNew);   // mark
+}
+
 int main()
 {
     UNITY_BEGIN();
     RUN_TEST(test_configure_gives_the_pin_to_the_uart);
     RUN_TEST(test_a_run_starts_and_ends_at_mark);
+    RUN_TEST(test_the_pin_leaves_uart2_at_mark_before_the_rmt_takes_it);
     RUN_TEST(test_stop_mid_run_gives_the_pin_back_to_the_uart);
     RUN_TEST(test_release_failure_after_a_run_is_reported_and_made_safe);
     RUN_TEST(test_release_failure_on_stop_is_reported_and_made_safe);

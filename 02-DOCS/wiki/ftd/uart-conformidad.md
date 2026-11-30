@@ -126,6 +126,111 @@ Lo que no permite concluir:
 - El tiempo real de las tiradas FSK (`play_all()` es instantáneo).
 - No se declara compatibilidad con FujiNet: con la cinta original, el reproductor no cumple AC1, AC2 ni AC3 en el simulador.
 
+## Punto de revisión: alternativa A (no aceptada como corrección)
+
+Decisión del responsable (2026-11-30): opción (b), solo como punto de revisión técnica. Los resultados GREEN parciales no son aceptación. No se autoriza estimar el vaciado de UART2 por baudios y bytes: se mantienen las garantías de vaciado real de la PR #130.
+
+### Cambios
+
+- Producción: `ByteOut::paced()` (por defecto `false`); `EspDataIn::paced()` = `true`; `CassettePlayer::playBytesPaced()`: en cada turno ofrece los bytes que quedan del registro (hasta `kMaxSend`), parte la oferta por la mitad en cada rechazo hasta 1 byte, y da el registro por terminado solo con `drained()`. `DiscardByteOut` y las demás salidas sin ritmo siguen con el reloj. Sin cambios en `sharedRoom()`, `txEmpty()`, `ringEmpty()`, UART2 ni RMT.
+- Pruebas nuevas: `test_rb_cassette_player_paced` (11): seguidos en 1–8192 B y 574–853 baud, jitter y parada de 100 ms, ofertas acotadas (≤ 22 llamadas por turno, ≤ 32 B tomados), turnos de 25 ms más lentos que un byte, rechazo de 3 ms, fin solo con `drained()`, MOTOR apagado, cambio de salida, rebobinado y descarga con bytes pendientes, petición de disco con bytes pendientes, salida sin ritmo con reloj (60 ± 1 B/s).
+- Banco de conformidad, correcciones de medida (ningún criterio cambia): `GateOut` transmite `paced()`; AC1 solo mide los pares que el registro tiene (un registro de 2 B no tiene par 1–2); tabla de segmentos de 1024, como `CassetteService::kSegments` (Barahir tiene más de 256). Regresión con las 11 originales (SHA-256 fijados, tabla de [Muestra original](#muestra-original)) y TC2–TC4 sobre el primer registro de 67 B o más.
+
+### Resultados (simulador)
+
+| Prueba | Resultado |
+| --- | --- |
+| `test_rb_cassette_player_paced` | 11/11 |
+| Mutantes de `playBytesPaced` | 4/4 muertos: fin antes de `drained()`, sin partir la oferta, un byte por turno, `paced()` ignorado |
+| PR #130: `test_esp_data_in_shared`, `test_esp_sio_uart` | pasan |
+| Suite normal (`ctest -LE conformance`) | 113/115: fallan `test_cassette_tick` (3 casos) y `test_esp_data_in_player` (3 casos). Ver [pruebas heredadas](#seis-pruebas-heredadas) |
+| Conformidad + regresión (26) | 15 pasan, 11 fallan: 10 por AC3, 1 (`reg_05`) por el recuento de TC7 |
+| AC1, AC2, AC4, AC5 | se cumplen en REAL, SIM y las 11 originales, en todas las corridas |
+| Sanitizers, compilación ESP-IDF | no ejecutados en este punto; los corre la CI del commit |
+
+`reg_05` (Drop It!): TC7 exige que el mutante (1 ms tras el byte 1) falle AC1 en los 25 registros; falla en 15. Los otros 10 tienen 2 bytes o menos: no tienen par 1–2 y el mutante no puede notarse. Es consecuencia de la corrección de medida de AC1; el recuento esperado debe contar solo los registros de 3 bytes o más. Pendiente, sin cambiar.
+
+### Los 11 fallos de AC3
+
+Exceso = inactividad UART − gap × 1000 µs. Límite superior de AC3 = gap + FSK intermedia + turno más largo + 2 ms.
+
+| Prueba | Transiciones fuera | Exceso | Por encima del límite |
+| --- | --- | --- | --- |
+| REAL TC1 / TC6 / REG karate TC1, turnos exactos | 105/105 | 9,1–11,0 ms | 4,6–6,7 ms |
+| REAL TC5, registros > 600 baud | 102/102 | 9,1–11,0 ms | 4,6–6,1 ms |
+| REAL TC2 (+ REG karate), jitter 0,5/1/3 ms, 15 corridas | 3/3 en cada una | 6,0–14,8 ms | 0,2–9,0 ms |
+| REAL TC3 (+ REG karate), paradas 5/20/100 ms | 3/3 | 9,0–11,0 ms | 4,7–6,7 ms |
+| REAL TC4 (+ REG karate), rechazo 3 ms | 3/3 | 10,0–11,0 ms | 5,7–6,7 ms |
+| REG Boulder Dash, TC2 jitter 1 ms semilla 4 | 1/7 | 4,6 ms | 0,07 ms |
+| REG Bounce Ball, TC2 jitter 3 ms | 1/7 | 6,5 ms | 0,95 ms |
+| REG Bank Bang!, TC2 jitter 3 ms | 1/7 | 5,7 ms | 0,20 ms |
+
+Antes de la corrección, el exceso era de 19,4–26,8 ms en todas las transiciones (ver arriba). Ninguna transición cae por debajo del límite inferior.
+
+Línea de tiempo medida (karate, segmentos 1 → 2 FSK → 3, turnos exactos de 2 ms; tiempos en ms del modelo):
+
+| t | Paso | Quién lo marca |
+| --- | --- | --- |
+| 21 686,0 | último bit de parada del registro | línea |
+| 21 688 | el turno ve `drained()`; entra en la tirada FSK (gap 0) y arranca su cargador | reproductor (sondeo) |
+| 21 690 | puerta del cargador abierta; empuja la tirada | reproductor (sondeo) |
+| 21 692 | `pump()` toma GPIO21: tirada corta (< `kStartPortions`) espera dos lecturas iguales del tamaño de la cola | `EspDataIn` (sondeo) |
+| 21 694 | el RMT termina; `pump()` devuelve el pin | `EspDataIn` (sondeo) |
+| 21 696 | el reproductor ve `idle()` y entra en el registro siguiente; el gap de 238 ms empieza aquí | reproductor (orden `tick` → `pump`) |
+| 21 934 | primer bit de inicio del registro | línea |
+
+Retrasos reales del reproductor frente a limitaciones del simulador:
+
+- Los cinco turnos son pasos de sondeo del firmware (reproductor y `pump()`). Existirían en la placa con el mismo periodo de `cas_loop`.
+- El simulador es optimista en dos puntos: `play_all()` reproduce la tirada FSK en tiempo cero, y el cargador lee la tirada al instante. En la placa, el RMT dura lo que dura la tirada y el cargador lee de SD o TNFS.
+- Sin FSK entre registros (Boulder Dash, Bounce Ball, Bank Bang!) quedan dos latencias de hasta un turno cada una: ver el vaciado y el sobrante del turno en que termina el gap. Con turnos de 2 ms caben en AC3; con jitter de 1–3 ms, la suma de dos turnos largos puede pasar el margen de un turno + 2 ms. También son del firmware.
+- Pendiente de comprobar en la placa: el periodo y el jitter reales de `cas_loop` (R5), el paso del anillo a la FIFO por umbral (R3) y la duración real de las tiradas FSK cortas.
+
+### ¿Se puede precargar la FSK mientras termina el registro?
+
+Sí, sin tocar GPIO21 antes del vaciado real:
+
+- `FskLoader::start()` solo llena un banco de memoria (`bank_`) desde la fuente. No crea el canal RMT ni toca el pin.
+- `EspDataIn::pump()` toma GPIO21 solo si hay porciones en la cola **y** `txEmpty()` es cierto (anillo, FIFO y registro de desplazamiento vacíos; PR #125/#130). Esa puerta no cambia.
+- El reproductor no empuja porciones hasta la fase `FskPlay`, que solo llega después de que el registro termina con `drained()`.
+
+Condiciones: arrancar la carga solo con todos los bytes del registro tomados; parar la carga (`cutFsk`) en rebobinado, descarga, cambio de salida o fallo; el registro no usa el cargador, así que no compiten.
+
+### Propuesta A2 (no implementada)
+
+Reducir turnos con transiciones de estado comprobables, sin estimar ni adelantar tiempos de vaciado:
+
+| Paso | Qué cambia | Comprobable por | Turnos que ahorra (sim.) | Alcance |
+| --- | --- | --- | --- | --- |
+| A2.1 | Precarga de la tirada FSK siguiente cuando el registro tiene todo tomado y espera `drained()` | estado del cargador; `channel_ == nullptr` y cola vacía hasta `drained()` | 1 (y la lectura de SD/TNFS en la placa) | `CassettePlayer` |
+| A2.2 | En el turno que ve `drained()`: siguiente segmento → `FskWait` (puerta ya abierta) → `FskPlay` en el mismo turno (la cadena `continue` ya existe) | fase `FskPlay` en el turno de `drained()`; `pump()` sigue exigiendo `txEmpty()` | incluido en A2.1 | `CassettePlayer` |
+| A2.3 | Marcar el final de una tirada corta para que `pump()` no espere dos lecturas iguales | contador de tiradas arrancadas sin espera | 1 | `EspDataIn`: fuera de la condición 3; necesita aprobación aparte |
+| A2.4 | Que el reproductor vea `idle()` en el mismo turno en que `pump()` devuelve el pin (orden o segunda llamada en `CassetteTick`) | fase y segmento tras `pump()` | 1 | `CassetteTick`; revisar contra las pruebas H1 del orden `tick` → `pump` |
+
+Previsión en el simulador, sin medirla todavía: A2.1 + A2.2 deja unos 4 turnos (≈ 8 ms, sigue RED); con A2.3 y A2.4, unos 2 turnos (≈ 4 ms frente a 4,3 ms de margen con turnos exactos). Con jitter, dos turnos largos siguen pudiendo pasar el margen de un turno + 2 ms. Lo mismo ocurre en los registros sin FSK. Ninguna transición comprobable quita las dos latencias del sondeo (ver el vaciado y el final del gap). Las salidas que quedan son un evento de fin de transmisión de UART2 (alternativa D, riesgo alto) o una decisión del responsable sobre AC3; aquí no se decide nada sobre los criterios.
+
+### Seis pruebas heredadas
+
+Ninguna se ha modificado. Propuesta de equivalencia para revisar antes de tocarlas:
+
+| Prueba | Garantía que comprobaba | Por qué falla la preparación | Cómo preservar la intención |
+| --- | --- | --- | --- |
+| `test_cassette_tick`: `test_the_published_end_waits_for_uart2_and_then_gives_the_line_back` | Con bytes de la cinta en UART2, MOTOR apagado no lleva la línea al disco: el árbitro sigue en Tape hasta vaciar, luego ReleaseRequested y ToDisk; todos los bytes salen | Supone «fin de cinta con el último byte en UART2» (`TEST_ASSERT_FALSE(drained())` tras `atEnd()`). Con la condición 5 el fin solo llega tras `drained()`: el estado ya no existe | Preparar el mismo estado a mitad de registro: todos los bytes tomados (`s.written == all`) y `!drained()`, entonces MOTOR apagado. Mismas aserciones de espera, ReleaseRequested, ToDisk y bytes. Añadir: en el primer turno con `atEnd()`, `drained()` es cierto |
+| `test_cassette_tick`: `test_a_release_with_bytes_left_in_uart2_does_not_publish_the_end` | Con un byte de la cinta en UART2, liberar (MOTOR apagado + COMMAND bajo) no publica el fin hasta que la línea vuelve | Igual (en `playToEndAndRelease`) | Liberar a mitad de registro con bytes en UART2. Se conservan: sin fin publicado mientras quedan bytes, ToDisk solo tras vaciar, `written == all`. Cambia la última aserción: el fin no se publica tras ToDisk, porque la cinta no llegó al final (el registro se repite entero en la siguiente toma). Esto debe revisarlo el responsable |
+| `test_cassette_tick`: `test_a_lost_line_with_bytes_left_in_uart2_never_publishes_the_end` | Lost con un byte en UART2 nunca publica el fin, ni cuando UART2 se vacía | Igual | Misma preparación a mitad de registro; aserciones sin cambios |
+| `test_esp_data_in_player`: `test_cut_after_the_last_push_replays_the_run` | H1: una tirada cortada tras el último empuje se repite desde su gap y cuenta un solo corte | Tras la tirada, el registro de 1 byte (gap 0) termina en el mismo turno: `fake_idf` sin modelo TX vacía al instante, así que `segment()` es 2, no 1 | Dar al registro de prueba un gap distinto de 0 (p. ej. 1000 ms en `aux`), para que el reproductor se quede en el segmento 1. Aserciones sin cambios. Volver a pasar las 9 pruebas del archivo |
+| `test_esp_data_in_player`: `test_normal_end_is_not_replayed` | Una tirada que terminó pasa al segmento siguiente una sola vez, sin cortes ni reinicios | Igual | Igual |
+| `test_esp_data_in_player`: `test_rewind_after_a_cut_then_a_normal_run` | Tras rebobinar después de un corte, la tirada siguiente no arrastra el corte anterior | Igual | Igual |
+
+Observación para la revisión: con la preparación a mitad de registro, los bytes ya enviados llegan al Atari y, tras la siguiente toma, `changeOutputs` repite el registro entero. Es el comportamiento actual para registros interrumpidos; queda ligado a la decisión sobre R2.
+
+### Pendiente
+
+- Decidir A2 (y, aparte, A2.3/A2.4 por su alcance).
+- Aprobar la equivalencia de las seis pruebas heredadas antes de modificarlas.
+- Recuento de TC7 en registros de 3 bytes o más (`reg_05`).
+- Sin firmware, flash, PR, fusión ni cierre de #126.
+
 ## Reproducir
 
 ```powershell

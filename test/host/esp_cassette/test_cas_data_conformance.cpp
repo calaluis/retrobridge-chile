@@ -72,7 +72,7 @@ constexpr int kRing = 2048;      // the disk's UART2 TX ring
 constexpr int kDataInPin = 21;   // FN32ROV-1.3: DATA IN
 constexpr int kDataOutPin = 33;  // FN32ROV-1.3: DATA OUT
 constexpr int64_t kTurnUs = 2000;  // cas_loop period (kLoopPeriod)
-constexpr std::size_t kMaxSegments = 256;
+constexpr std::size_t kMaxSegments = 1024;  // as CassetteService::kSegments
 
 // A test-only copy with both gates signed: nothing here approves H4 or M3a.
 rb::board::CassetteOutputAssignment granted()
@@ -176,6 +176,7 @@ public:
         return true;
     }
     bool drained() const override { return in_.drained(); }
+    bool paced() const override { return in_.paced(); }  // the wrapped line decides, as the player sees it
 
 private:
     EspDataIn& in_;
@@ -262,7 +263,7 @@ void runPlayer(Run& run, const Plan& plan)
     player.load(source, Span<const CasSegment>(run.table, run.count), *dataIn);
     std::mt19937 rng(plan.seed);
     bool stalled = false;
-    const int64_t cap = s.nowUs + 900LL * 1000000LL;  // the whole original tape is ~6.5 min
+    const int64_t cap = s.nowUs + 3600LL * 1000000LL;  // the longest original tape plays ~20 min
     while (!player.atEnd() && player.segment() <= plan.lastSegment && s.nowUs < cap) {
         if (player.segment() != gate.segment) {
             gate.segment = player.segment();
@@ -307,7 +308,7 @@ void runPlayer(Run& run, const Plan& plan)
             pinSegment = -1;
         }
     }
-    TEST_ASSERT_TRUE_MESSAGE(s.nowUs < cap, "the player did not reach the end in 900 s of model time");
+    TEST_ASSERT_TRUE_MESSAGE(s.nowUs < cap, "the player did not reach the end in 3600 s of model time");
     while (!fake_idf::tx_empty()) {
         fake_idf::tx_advance(1000);
     }
@@ -506,7 +507,7 @@ std::string judge(const char* label, const Run& run, uint32_t lastSegment, uint3
                     static_cast<long long>(m.hi), m.contentOk ? "ok" : "BAD");
         const std::string seg = std::to_string(r.segment + 1) + " ";
         ++c.records;
-        if (m.sync01 != 0 || m.sync12 != 0) {
+        if ((r.length > 1 && m.sync01 != 0) || (r.length > 2 && m.sync12 != 0)) {
             ac1 += seg;
             ++c.ac1;
         }
@@ -681,7 +682,7 @@ std::string caseTc1(const Bytes& file, uint32_t play, uint32_t judgeLast, const 
 }
 
 // TC2: turn jitter 0.5, 1 and 3 ms, seeds 1-5; the boot records.
-std::string caseTc2(const Bytes& file, const char* tag)
+std::string caseTc2(const Bytes& file, const char* tag, uint32_t boot = kBoot)
 {
     std::string all;
     for (const uint32_t jitter : {500u, 1000u, 3000u}) {
@@ -691,18 +692,18 @@ std::string caseTc2(const Bytes& file, const char* tag)
             Plan plan;
             plan.jitterUs = jitter;
             plan.seed = seed;
-            plan.lastSegment = kBoot;
+            plan.lastSegment = boot;
             runPlayer(run, plan);
             const std::string label =
                 std::string(tag) + " TC2 jitter " + std::to_string(jitter) + " us seed " + std::to_string(seed);
-            all += withLabel(label, judge(label.c_str(), run, kBoot));
+            all += withLabel(label, judge(label.c_str(), run, boot));
         }
     }
     return all;
 }
 
-// TC3: one stall of 5, 20 or 100 ms once segment 2 has had 1 or 66 bytes accepted.
-std::string caseTc3(const Bytes& file, const char* tag)
+// TC3: one stall of 5, 20 or 100 ms once the target record (segment 2) has had 1 or 66 bytes accepted.
+std::string caseTc3(const Bytes& file, const char* tag, int target = kSeg2, uint32_t boot = kBoot)
 {
     std::string all;
     for (const int64_t stall : {5000LL, 20000LL, 100000LL}) {
@@ -710,32 +711,33 @@ std::string caseTc3(const Bytes& file, const char* tag)
             Run run;
             run.file = file;
             Plan plan;
-            plan.stallSegment = kSeg2;
+            plan.stallSegment = target;
             plan.stallAtByte = at;
             plan.stallUs = stall;
-            plan.lastSegment = kBoot;
+            plan.lastSegment = boot;
             runPlayer(run, plan);
+            TEST_ASSERT_EQUAL_INT64_MESSAGE(stall, run.stallUs, "the stall never happened");
             const std::string label = std::string(tag) + " TC3 stall " + std::to_string(stall / 1000) +
                                       " ms at byte " + std::to_string(at);
-            all += withLabel(label, judge(label.c_str(), run, kBoot));
+            all += withLabel(label, judge(label.c_str(), run, boot));
         }
     }
     return all;
 }
 
-// TC4: send() refused for 3 ms once segment 2 has had byte 0 accepted.
-std::string caseTc4(const Bytes& file, const char* tag)
+// TC4: send() refused for 3 ms once the target record (segment 2) has had byte 0 accepted.
+std::string caseTc4(const Bytes& file, const char* tag, int target = kSeg2, uint32_t boot = kBoot)
 {
     Run run;
     run.file = file;
     Plan plan;
-    plan.refuseSegment = kSeg2;
+    plan.refuseSegment = target;
     plan.refuseAtByte = 1;
     plan.refuseUs = 3000;
-    plan.lastSegment = kBoot;
+    plan.lastSegment = boot;
     runPlayer(run, plan);
     TEST_ASSERT_TRUE_MESSAGE(run.refusals > 0, "the refusal window was never hit");
-    return judge((std::string(tag) + " TC4 refusal 3 ms at byte 1").c_str(), run, kBoot);
+    return judge((std::string(tag) + " TC4 refusal 3 ms at byte 1").c_str(), run, boot);
 }
 
 // TC5: the records above 600 baud: inner idles, the 256-byte boundaries reported apart.
@@ -861,6 +863,99 @@ void test_sim_tc4_refusal() { assertHolds(caseTc4(karateHead(), "SIM")); }
 void test_sim_tc5_750_baud() { assertHolds(caseTc5(karateHead(), kHead, "SIM")); }
 void test_sim_tc6_transitions() { assertHolds(caseTc6(karateHead(), kHead, "SIM")); }
 
+// --- Regression with eleven original tapes (design b47c199): RB_CAS_ORIGINALS = folders separated by ';'. ---
+// Each file is pinned by its SHA-256; requested and missing, or another SHA-256: the test fails. Unset: ignored.
+// The files are commercial: never in Git or in an artefact. The same rules for every file: no exception by name,
+// length or rate; the target of TC3/TC4 is the first record of 67 bytes or more, the boot window 8 segments on.
+struct Original {
+    const char* name;
+    const char* sha256;
+};
+
+const Original kOriginals[] = {
+    {"international_karate.cas", "58ee0da3c158a9ed70e3614e80b7a913c93d5554fb59c72eb95744339c86bf80"},
+    {"Boulder Dash (1984)(First Star Software)(US)[a].cas",
+     "6c0d9dcc09fef34789cf2fe946700b7f26efdd95f28a5bc4159c8d279c642287"},
+    {"Bounce Ball (1989)(Kasenberg, Jerzy)(PL).cas", "47040f8e0677dc9062d08949ef77396b1b305f032d98d8cfb72705c144df4030"},
+    {"Centurion - Defender of Rome (1995)(Sikor Soft)(PL).cas",
+     "f0c85658236c46b1842ce51d27a272202beff7e624bc2535195e5ef55f22720a"},
+    {"Alfa-Boot (1994)(StanBit)(PL)(Side A).cas", "53465a77ab7dad3063a5bd3b0ca79a60c13005a7ba3a1a5ceda4c40f3e6ab492"},
+    {"Drop It! (1993-09)(Sonix)(PL)(en).cas", "e582a90217abae0d3f3649fc6a226c8ae6589a82c7bc853b785415fa2fa02b6f"},
+    {"Feud - The Graphic Adventure (1987)(Bulldog Software)(GB)[h Radiokomputer].cas",
+     "2e8548c89fa323db158a3ccd6004d52a01247c90d595e3e6c05041a6e654a81f"},
+    {"Cywilizacja (1993)(Mirage)(PL).cas", "b6aba4176eaf4ee444b479ffebecc90811f2a3218a37763ab34a401f65d13432"},
+    {"Bank Bang! (1992-09)(Mirage)(PL).cas", "ff439f7473110cd5d5581319ae77859a2c0df420b6293a8e31bc53024f61c3b2"},
+    {"Barahir (1993-08)(L.K. Avalon)(PL).cas", "ef9c6caa3023076ab0c3eb87e7fea7897f53e3ec7cbd88fe0c0b6e42e07c174b"},
+    {"Fort Apocalypse (1982)(Synapse Software)(US).cas",
+     "8fa424f16b325f75e6810e136f42441c9c15db0c2671ff501b416d4d84db7eb2"},
+};
+
+void regression(std::size_t n)
+{
+    const Original& o = kOriginals[n];
+    const char* folders = std::getenv("RB_CAS_ORIGINALS");
+    if (folders == nullptr || *folders == '\0') {
+        TEST_IGNORE_MESSAGE("regression not requested: set RB_CAS_ORIGINALS to the folders of the originals");
+    }
+    Bytes file;
+    bool found = false;
+    std::string list = folders;
+    for (std::size_t at = 0; at <= list.size() && !found;) {
+        const std::size_t end = std::min(list.find(';', at), list.size());
+        std::ifstream in(list.substr(at, end - at) + "/" + o.name, std::ios::binary);
+        if (in) {
+            file.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            found = true;
+        }
+        at = end + 1;
+    }
+    if (!found) {
+        TEST_FAIL_MESSAGE((std::string("RB_CAS_ORIGINALS: not found: ") + o.name).c_str());
+    }
+    const std::string sha = rb::host::toHex(rb::host::sha256(Span<const uint8_t>(file.data(), file.size()))).data();
+    if (sha != o.sha256) {
+        TEST_FAIL_MESSAGE((std::string(o.name) + ": SHA-256 " + sha + ", expected " + o.sha256).c_str());
+    }
+    Run idx;
+    idx.file = file;
+    index(idx);
+    uint32_t records = 0;
+    int target = -1;
+    for (uint32_t k = 0; k < idx.count; ++k) {
+        const CasSegment& seg = idx.table[k];
+        if (seg.kind == SegmentKind::Data && seg.length > 0) {
+            ++records;
+            if (target < 0 && seg.length >= 67) {
+                target = static_cast<int>(k);
+            }
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(target >= 0, "no record of 67 bytes or more");
+    const uint32_t boot = static_cast<uint32_t>(target) + 7;
+    const std::string tag = std::string("REG ") + o.name;
+    std::printf("\n[%s] sha256 %s, %u segments, %u records, TC3/TC4 target segment %d\n", tag.c_str(), sha.c_str(),
+                static_cast<unsigned>(idx.count), static_cast<unsigned>(records), target + 1);
+    caseTc7(file, kWhole, records, tag.c_str());
+    std::string all;
+    all += withLabel(tag + " TC1/TC6", caseTc1(file, kWhole, kWhole, (tag + " TC1/TC6 exact turns, whole tape").c_str()));
+    all += caseTc2(file, tag.c_str(), boot);
+    all += caseTc3(file, tag.c_str(), target, boot);
+    all += withLabel(tag + " TC4", caseTc4(file, tag.c_str(), target, boot));
+    assertHolds(all);
+}
+
+void test_reg_00() { regression(0); }
+void test_reg_01() { regression(1); }
+void test_reg_02() { regression(2); }
+void test_reg_03() { regression(3); }
+void test_reg_04() { regression(4); }
+void test_reg_05() { regression(5); }
+void test_reg_06() { regression(6); }
+void test_reg_07() { regression(7); }
+void test_reg_08() { regression(8); }
+void test_reg_09() { regression(9); }
+void test_reg_10() { regression(10); }
+
 int main()
 {
     UNITY_BEGIN();
@@ -879,5 +974,16 @@ int main()
     RUN_TEST(test_sim_tc4_refusal);
     RUN_TEST(test_sim_tc5_750_baud);
     RUN_TEST(test_sim_tc6_transitions);
+    RUN_TEST(test_reg_00);
+    RUN_TEST(test_reg_01);
+    RUN_TEST(test_reg_02);
+    RUN_TEST(test_reg_03);
+    RUN_TEST(test_reg_04);
+    RUN_TEST(test_reg_05);
+    RUN_TEST(test_reg_06);
+    RUN_TEST(test_reg_07);
+    RUN_TEST(test_reg_08);
+    RUN_TEST(test_reg_09);
+    RUN_TEST(test_reg_10);
     return UNITY_END();
 }

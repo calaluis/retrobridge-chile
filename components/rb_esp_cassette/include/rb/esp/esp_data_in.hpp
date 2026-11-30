@@ -92,6 +92,8 @@ public:
     // UART2 has nothing left to send (ring, FIFO, shift register). True when not configured: nothing
     // was sent.
     bool drained() const override;
+    // Issue #126: UART2 sends each byte at the line's rate; send() takes only what fits (sharedRoom()).
+    bool paced() const override { return true; }
 
     // WaveOut
     bool push(const rb::cassette::FskPortion& portion) override;

@@ -48,6 +48,7 @@ void CassettePlayer::enterSegment() noexcept
     budgetUs_ = 0;
     scaled_ = 0;
     sentInRecord_ = 0;
+    buffered_ = 0;
     loaderStarted_ = false;
     valueAt_ = 0;
     pieceOpen_ = false;
@@ -257,6 +258,10 @@ bool CassettePlayer::playBytes(const CasSegment& segment, ByteOut& bytes) noexce
         }
         sentBaud_ = segment.baud;
     }
+    if (bytes.paced()) {
+        return playBytesPaced(segment, bytes);
+    }
+    buffered_ = 0;  // the clocked path reads the tape itself
     scaled_ += budgetUs_ * segment.baud;
     budgetUs_ = 0;
     while (sentInRecord_ < segment.length) {
@@ -279,6 +284,41 @@ bool CassettePlayer::playBytes(const CasSegment& segment, ByteOut& bytes) noexce
     budgetUs_ = scaled_ / segment.baud;  // leftover time carries into the next segment
     scaled_ = 0;
     return true;
+}
+
+// Issue #126 (design b47c199, alternative A): the output's hardware sets the pace, so the record goes out as fast
+// as send() takes it, as FujiNet writes a record whole and flushes it. Each tick offers the next bytes; a refused
+// offer is halved down to one byte, so the offers follow the output's effective room without assuming it (with
+// kMaxSend = 512, at most ten refusals a tick, then one success per size). A refusal takes nothing and owes no time.
+// The record ends only once drained(): its last byte has left the line, and the next gap counts from then.
+bool CassettePlayer::playBytesPaced(const CasSegment& segment, ByteOut& bytes) noexcept
+{
+    budgetUs_ = 0;  // the line keeps the record's time: none is carried into the next gap
+    scaled_ = 0;
+    uint32_t offer = kMaxSend;
+    while (sentInRecord_ < segment.length) {
+        if (buffered_ == 0) {
+            const uint32_t remaining = segment.length - sentInRecord_;
+            const uint32_t count = remaining < kMaxSend ? remaining : kMaxSend;
+            if (!source_->read(segment.offset + sentInRecord_, rb::core::Span<uint8_t>(buffer_, count))) {
+                return false;  // the tape does not move: try again on the next tick
+            }
+            buffered_ = count;
+        }
+        offer = offer < buffered_ ? offer : buffered_;
+        while (!bytes.send(rb::core::Span<const uint8_t>(buffer_, offer))) {
+            if (offer == 1) {
+                return false;  // nothing fits now: the rest on the next tick
+            }
+            offer = (offer + 1) / 2;
+        }
+        sentInRecord_ += offer;
+        buffered_ -= offer;
+        for (uint32_t i = 0; i < buffered_; ++i) {
+            buffer_[i] = buffer_[i + offer];
+        }
+    }
+    return bytes.drained();
 }
 
 // Starts the loader for `segment` once the previous producer is no longer inside step()

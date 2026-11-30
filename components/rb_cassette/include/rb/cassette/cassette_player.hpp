@@ -55,6 +55,10 @@ public:
     // Everything sent has left DATA IN (menu-cinta T9a.4): nothing in a ring, a FIFO or the shift
     // register. A ByteOut that cannot tell answers false.
     virtual bool drained() const = 0;
+    // Issue #126: the hardware sets the pace of what send() takes (a UART: each byte leaves at the line's rate).
+    // The player then offers a record's bytes as fast as they are taken and ends the record only once drained().
+    // False (the default): the player paces the bytes by its own clock, as a tape would (DiscardByteOut).
+    virtual bool paced() const { return false; }
 
 protected:
     ~ByteOut() = default;
@@ -140,6 +144,7 @@ private:
     void noteCut(FskCutCause cause) noexcept;  // before restartRun(): counts it and logs it, changes nothing
     bool startLoader(const CasSegment& segment) noexcept;
     bool playBytes(const CasSegment& segment, ByteOut& bytes) noexcept;  // true: segment done
+    bool playBytesPaced(const CasSegment& segment, ByteOut& bytes) noexcept;  // true: all taken and drained
     bool wasCut(const WaveOut& wave) const noexcept;  // the output cut this run since its signal started
     FskProgress playFsk(WaveOut& wave) noexcept;
 
@@ -171,6 +176,7 @@ private:
     uint32_t cutsTotal_ = 0;
     bool blocked_ = false;
     uint8_t buffer_[kMaxSend] = {};
+    uint32_t buffered_ = 0;  // paced: record bytes read into buffer_ (from sentInRecord_ on), not taken yet
 };
 
 }  // namespace rb::cassette

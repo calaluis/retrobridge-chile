@@ -405,6 +405,19 @@ if(RB_CONFORMANCE)
                                ${rb_root}/components/rb_menu/include)
     target_link_libraries(test_cas_data_conformance PRIVATE fake_idf rb_cassette rb_board)
     set_tests_properties(test_cas_data_conformance PROPERTIES LABELS conformance)
+    # H6 specification (issue #126): test_cassette_tick's H6 criteria, RED until H6.1 / H6.2 are approved.
+    rb_add_host_test(test_cassette_tick_h6 esp_cassette/test_cassette_tick.cpp ${rb_root}/main/cassette_ports.cpp
+                     ${rb_root}/main/sio_disk_line.cpp ${rb_root}/components/rb_esp_sio/src/esp_sio_uart.cpp
+                     ${rb_root}/components/rb_esp_cassette/src/esp_data_in.cpp
+                     fakes/idf/fake_gpio_route.cpp
+                     ${rb_root}/components/rb_menu/src/data_in_arbiter.cpp
+                     ${rb_root}/components/rb_menu/src/data_in_handover.cpp)
+    target_include_directories(test_cassette_tick_h6 PRIVATE ${rb_root}/components/rb_esp_cassette/include
+                               ${rb_root}/components/rb_esp_sio/include ${rb_root}/components/rb_menu/include
+                               ${rb_root}/main)
+    target_link_libraries(test_cassette_tick_h6 PRIVATE fake_idf rb_cassette rb_board)
+    target_compile_definitions(test_cassette_tick_h6 PRIVATE RB_H6_RED)
+    set_tests_properties(test_cassette_tick_h6 PROPERTIES LABELS conformance)
 endif()
 
 rb_add_host_test(test_esp_data_in_shared esp_cassette/test_esp_data_in_shared.cpp

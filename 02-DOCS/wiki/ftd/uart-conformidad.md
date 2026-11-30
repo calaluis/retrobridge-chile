@@ -395,6 +395,92 @@ Propuesta de referencia justificable por cf3382f (ADR-012; `sio.cpp` sin leer):
 - Sin firmware, flash, PR, fusión ni cierre de #126.
 
 
+### Revisión independiente de `d0af335` (2026-11-30)
+
+S1 aprobada a nivel de código. CI 46496919251 de `d0af335`: en verde (pruebas host con ASan/UBSan, compilación ESP-IDF y capas). Este punto de revisión solo añade diseño, especificación RED y caracterización. Producción sin cambios.
+
+#### Especificación RED de H6
+
+Estados del registro en la línea viva (salida con ritmo, modo compartido):
+
+| Estado | Definición | Cómo se observa |
+| --- | --- | --- |
+| S0 parcial | no todos los bytes aceptados por UART2 | `sentInRecord_ < length` |
+| S1 pendiente | todos aceptados, UART2 no vacía | `sentInRecord_ == length` y `!drained()` |
+| S2 vaciado | todos aceptados y UART2 vacía | `drained()` = `txEmpty()` (anillo, FIFO y registro de desplazamiento; PR #125/#130), visto en la línea viva |
+
+Regla de entrega: un registro se da por entregado **solo desde S2**, y solo si S2 se ve:
+
+- en la salida viva con ritmo (`paced()` cierto, nunca la de descarte), por el reproductor (H6.1); o
+- por una liberación confirmada, `giveBack() == Uart`, de la línea que llevó el registro (H6.2).
+
+Nunca desde S0, nunca desde la salida de descarte y nunca tras `Lost`. Un registro no entregado se repite entero en la siguiente toma (como hoy). Un registro entregado no se repite.
+
+Eventos y transición esperada:
+
+| Estado | MOTOR apagado | MOTOR encendido de nuevo | COMMAND bajo (liberación) | `Lost` | Nueva toma |
+| --- | --- | --- | --- | --- | --- |
+| S0 | no se aceptan bytes nuevos; UART2 vacía lo que tenía; sin entrega | sigue el registro | ToDisk solo con UART2 vacía; sin entrega ni fin | sin entrega ni fin | el registro se repite entero |
+| S1 | UART2 vacía lo que tenía → S2 | sigue: entrega al ver `drained()` | ToDisk solo con UART2 vacía; `Uart` confirma S2 → entrega (H6.2) | sin entrega ni fin | sin entrega: el registro se repite; con H6.2: continúa en el segmento siguiente |
+| S2 | entrega (H6.1); tiempo a cero; si era el último, fin real | el gap siguiente empieza a contar | ToDisk; ya entregado | ya entregado; sin fin si no era el último | continúa en el segmento siguiente |
+
+Criterios de aceptación (pruebas en `test_cassette_tick.cpp` bajo `RB_H6_RED`, ejecutable `test_cassette_tick_h6`, solo con `-DRB_CONFORMANCE=ON`, etiqueta `conformance`; la suite normal y la CI no cambian):
+
+| Id | Criterio | Hoy |
+| --- | --- | --- |
+| CA-H6-1 | Último registro en S2 con MOTOR apagado: en un turno se entrega y se publica el fin (UART2 vacía); MOTOR apagado con fin devuelve la línea (regla 3) sin COMMAND; cada byte una vez | RED: no se entrega |
+| CA-H6-2 | Registro no final en S2 con MOTOR apagado: se entrega y pasa al siguiente; nada del siguiente con MOTOR apagado; su primer bit de inicio llega como pronto gap × 999 µs después de encender MOTOR; cada byte una vez | RED: sigue en el segmento 0 |
+| CA-H6-3 | S2 con MOTOR apagado, COMMAND bajo, nueva toma: sin repetición del registro entregado; sin fin publicado (no era el último) | RED: el registro sale dos veces |
+| CA-H6-4 | Liberación en S1: sin DATA IN al disco ni entrega mientras UART2 tenga bytes (tampoco desde la salida de descarte); `Uart` entrega; nueva toma sin repetición | RED: el registro sale dos veces |
+| CA-H6-5 | Liberación en S1 del último registro: tras `Uart`, el fin se publica, nunca antes de vaciar UART2. **Necesita decisión del responsable**: cambia la expectativa de `test_a_release_with_bytes_left_in_uart2_does_not_publish_the_end`, aquí con la cinta realmente terminada | RED |
+| G-H6-1 | Registro parcial (S0): MOTOR apagado, UART2 vacía, COMMAND bajo: sin entrega ni fin; la nueva toma lo repite entero desde su primer byte | se cumple |
+| G-H6-2 | `Lost` en S1: nunca entrega, nunca fin, nunca ToDisk | se cumple |
+
+Las garantías que se conservan siguen cubiertas por la suite normal: PR #130 (`test_esp_data_in_shared`, `test_esp_sio_uart`), `CassetteTick` (publicación solo con `!returning_ && ended()`; 14 pruebas, incluidas las 3 de caracterización H6, que habría que actualizar al implementar) y `DataInHandover` (secuencia de petición y confirmación sin cambios). Límite de las guardas: hoy se cumplen de forma trivial, porque nada entrega con MOTOR apagado. Su valor es como regresión cuando se implemente H6.
+
+Diseño de la transición (no implementado):
+
+- H6.1, en `CassettePlayer::tick()`, antes de la salida por MOTOR apagado. Si la fase es `Bytes`, el registro tiene bytes (`length > 0`, nunca un registro solo de gap), `sentInRecord_ == length`, `bytes.paced()` y `bytes.drained()`, entonces se entrega: `budgetUs_ = 0`, `scaled_ = 0` y segmento siguiente (`phaseUs_ = 0`). Sin `send()`, `setBaud()`, lectura de la cinta ni avance de reloj. El gap siguiente solo cuenta con MOTOR encendido. Con la salida de descarte (`paced()` falso) nunca entrega.
+- H6.2, aviso de `CassetteTick` al reproductor. En `answer()`, solo en `GiveBack::Uart` de una liberación que salía de la línea viva (`returning_`), se llama a un nuevo `CassettePlayer::lineEmptied()`. Entrega solo si el registro está en S1 y su último byte lo tomó una salida con ritmo (un indicador que se pone al aceptar el último byte y se borra en la nueva toma, `changeOutputs` sin salida previa, rebobinado y descarga). Con `Busy` no se hace nada. Con `Lost` no se avisa nunca.
+- Orden dentro del turno sin cambios: `player.tick` → `pump` → `publish` → `answer`. El fin que habilita H6.2 se publica en el turno siguiente, con UART2 ya vacía.
+- FujiNet cf3382f: escribe el registro y vacía la línea sin mirar MOTOR. Solo en el gap siguiente comprueba MOTOR y, si cae, vuelve a empezar ese bloque. H6.1 da el mismo resultado: el registro completo cuenta como entregado y el gap siguiente espera a MOTOR.
+
+#### AC3: modelo de pruebas con la duración FSK real (propuesta, sin implementar)
+
+Problema: `play_all()` reproduce la tirada en tiempo cero, así que el reproductor no gasta W (la duración de la tirada) y el oráculo sí. Modelo propuesto, solo del banco de pruebas, sin cambiar umbrales:
+
+- `fake_idf`, opción `rmtRealTime` (apagada por defecto, para no tocar las pruebas existentes): `rmt_transmit()` anota la duración de los símbolos (1 tick = 1 µs). `tx_advance()` hace avanzar también el RMT. La recarga ping-pong y `on_trans_done` llegan en su tiempo de modelo, no al instante.
+- Registro de propietario de DATA IN con tiempos (UART o RMT): permite medir en cada transición la preparación del reproductor antes de la tirada, W en la línea y el desmontaje después.
+- El oráculo mantiene gap × 999 + W. AC3 conserva su ventana tal cual. Con el modelo, las tiradas largas (Bank Bang!, Barahir, Cywilizacja) dejan de pasar con segundos de margen, y su exceso medirá lo mismo que en karate.
+- Validación del modelo: pruebas de `fake_idf` con una tirada de duración conocida (fin exacto en inicio + W, recargas en su momento) y AC4 sin cambios.
+- Es un cambio del banco de pruebas, no de producción, y necesita aprobación aparte.
+
+#### Comparación con FujiNet: demostrado y no demostrado
+
+| Transición | Demostrado (simulador, 11 originales) | No demostrado |
+| --- | --- | --- |
+| `data → data` | Inactividad dentro de AC3 en 1197 de 1197 transiciones con turnos exactos y en 455 de 455 con paradas o rechazos; con jitter, 972 de 975 (3 fuera, como mucho 0,95 ms sobre el límite). Se compara con el oráculo derivado de cf3382f (escribir, vaciar, gap × 999 µs) | La latencia del bucle de servicio de FujiNet (`sio.cpp`, sin leer), los tiempos reales de UART2 y `cas_loop` en la placa, y el paso del anillo a la FIFO por umbral (R3, R5) |
+| `data → FSK → data` | AC4 (línea vacía mientras el RMT tiene el pin) y AC5 en todas las corridas; el coste de cinco turnos del reproductor (karate) | Cualquier comparación de tiempos con FujiNet: el simulador no gasta W y la referencia no incluye la preparación S de FujiNet. Los fallos en karate y los aciertos en tiradas largas no prueban nada sobre la placa |
+
+#### Resultados del checkpoint
+
+| Prueba | Resultado |
+| --- | --- |
+| CI 46496919251 (`d0af335`) | en verde: host con ASan/UBSan, ESP-IDF, capas |
+| Suite host (`ctest -LE conformance`, local) | 116/116 |
+| PR #130 y S1: `test_esp_data_in_shared`, `test_esp_sio_uart`, `test_esp_data_in_pacing` | pasan |
+| `test_cassette_tick` (suite normal) | 14/14 |
+| `test_cassette_tick_h6` (especificación, solo con `RB_CONFORMANCE`) | 7 pruebas: 5 RED por el motivo esperado (CA-H6-1 a CA-H6-5), 2 guardas en verde |
+| Conformidad + regresión con las 11 originales (11 SHA-256 verificados) | 16 pasan, 10 fallan solo por AC3: lo mismo que en `d0af335` |
+
+#### Pendiente tras esta revisión
+
+- Aprobar la especificación H6 (y decidir CA-H6-5) antes de implementarla.
+- Aprobar el modelo `rmtRealTime` de `fake_idf` antes de evaluar AC3 en `data → FSK → data`, y la medida de S en la placa.
+- H6, A2, S2 y cambios RMT sin implementar. La reparación no está terminada.
+- Sin firmware, flash, PR, fusión ni cierre de #126.
+
+
 ## Reproducir
 
 ```powershell

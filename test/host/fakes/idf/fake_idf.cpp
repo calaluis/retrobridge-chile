@@ -151,6 +151,9 @@ void tx_hardware(State& s)
     if (s.txShiftLeftUs == 0 && s.txFifo > 0) {
         --s.txFifo;
         s.txShiftLeftUs = byteUs(s);
+        if (s.txLineLog) {
+            s.txLine.push_back(State::LineByte{s.nowUs, s.txShiftLeftUs});
+        }
     }
 }
 

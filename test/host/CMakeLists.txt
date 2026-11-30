@@ -384,6 +384,18 @@ target_link_libraries(test_bench_c8_sequence PRIVATE fake_idf rb_cassette rb_boa
 
 # menu-cinta T9a.2: EspDataIn in shared mode (decision 3, R9, R11) and the Fault recovery end to end,
 # against fake_idf's TX model (ring, FIFO, shift register, time) and GPIO matrix.
+# Issue #126: UART conformance of the `data` records against the FujiNet behaviour (cf3382f, ADR-012). RED by
+# design until a fix is approved, so out of the normal suite: -DRB_CONFORMANCE=ON adds it, label `conformance`.
+option(RB_CONFORMANCE "Add the RED UART conformance tests of the cassette data records (issue #126)" OFF)
+if(RB_CONFORMANCE)
+    rb_add_host_test(test_cas_data_conformance esp_cassette/test_cas_data_conformance.cpp
+                     ${rb_root}/components/rb_esp_cassette/src/esp_data_in.cpp
+                     fakes/idf/fake_gpio_route.cpp)
+    target_include_directories(test_cas_data_conformance PRIVATE ${rb_root}/components/rb_esp_cassette/include)
+    target_link_libraries(test_cas_data_conformance PRIVATE fake_idf rb_cassette rb_board)
+    set_tests_properties(test_cas_data_conformance PROPERTIES LABELS conformance)
+endif()
+
 rb_add_host_test(test_esp_data_in_shared esp_cassette/test_esp_data_in_shared.cpp
                  ${rb_root}/components/rb_esp_cassette/src/esp_data_in.cpp
                  fakes/idf/fake_gpio_route.cpp)

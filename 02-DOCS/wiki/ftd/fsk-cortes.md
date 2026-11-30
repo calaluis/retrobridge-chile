@@ -44,8 +44,21 @@ Ver en la consola y en `cas status` cada tirada FSK que el reproductor corta y r
 - [x] Revisión de `25ce865`: H1 y H2 aprobados; H3 (los eventos y las pérdidas pasaban de una cinta a otra) y H4 (nota del banco).
 - [x] H3 RED: `test_mounting_a_tape_drops_the_last_tape_cuts` falla sin el descarte. GREEN: más `test_a_failed_mount_keeps_the_cuts` y `test_discard_drops_every_event_so_far`; `test_cassette_commands` 34 (1 ignorada), host 114/114, `tools/tests` 354 OK.
 - [x] Mutantes de H3 (todos fallan): `discard()` vacío, sin poner a cero las pérdidas, descartar antes de validar el montaje. Restaurado: pasa.
-- [ ] Revisión independiente del nuevo SHA.
-- [ ] Prueba física: no autorizada.
+- [x] Revisión de `23fa062`: H3 aprobado, H4 aceptado como riesgo documentado.
+- [x] Paquete `menu-sio-cinta` de `23fa062` (run 46346028061, `workflow_dispatch`): zip `b338105f…d862`, `retrobridge.bin` `aa3d1a55…bd3f`, `SHA256SUMS` 18/18, verificador OK.
+- [x] Ensayo físico autorizado (2026-11-30), una sola carga; resultado en «Ensayo físico».
+
+## Ensayo físico (2026-11-30, FN32ROV-1.3-Q24 + 65XE)
+
+- Respaldo previo `D9.bin` (firmware `3083e89`, SHA-256 `e1c2d011…0edd`): bootloader, tabla y aplicación iguales al paquete `3083e89`.
+- `write_flash` a 115200 en 0x1000, 0x8000 y 0x10000, sin `erase_flash`; `verify_flash` OK en las tres.
+- Arranque: `App version: 23fa062`, ELF `7dcbe7f5…`, panics 0. Tras el reinicio por RTS, un `flash read err` recuperado con un reinicio por watchdog, como en la PR #130.
+- Carga única de `international_karate.cas`, USB y SIO conectados. **Resultado en el 65XE: BOOT ERROR y después SELF TEST.** No se vio contador de bloques.
+- Consola (t desde el inicio de la grabación): toma de DATA IN a 122,7 s con MOTOR on; aviso `rmt: GPIO 21 is not usable` en cada tirada FSK (7, de 123 a 165 s); ráfaga SIO del Atari a 149,4 s (24 `transport`, 24 `ignored`); 65XE apagado a 165,4 s; MOTOR off y DATA IN de vuelta al disco.
+- Con el Atari apagado: `cas status` = `segment 14/213, data, motor off, cuts 0`; `cas cuts` ×20 = `cuts: none` (sin eventos ni pérdidas). `sio status`: `envio_fallido 0`, `sin_terminar 0`, `ack_fallido 0`, `checksum_malo 0`, `err_rx 0`, `err_tx 0`.
+- Correlación: **ningún corte FSK** en toda la carga; el reproductor no reinició ninguna tirada antes ni después del BOOT ERROR. El registro no fecha cada segmento, así que el BOOT ERROR solo se acota a un segmento ≤ 14.
+- Distinto de la carga anterior con `3083e89` (bloque 081, unos 120 s, sin tráfico SIO): esta falló antes, en el arranque, a unos 27 s de la toma, con ráfaga SIO como I4/I8. Un intento no es una tasa; no atribuye causa.
+- Evidencia fuera del repo, `retrobridge-chile-respaldos-126/` con `SHA256SUMS`: `D9.bin`, `D9.log`, `W2.log`, `V2.log`, `CAS2.log`, `rec_cmd.py`.
 
 ## Riesgos
 
@@ -56,4 +69,4 @@ Ver en la consola y en `cas status` cada tirada FSK que el reproductor corta y r
 
 ## Next
 
-CI y revisión independiente. Después, con autorización: una carga de `international_karate.cas` con la consola grabada y `cas status` al final.
+El diagnóstico no ve cortes FSK en el fallo. Siguen abiertas la forma de la señal FSK (tiempos y niveles) y la lectura o calibración del 65XE. Cualquier paso más, con nueva autorización.

@@ -712,6 +712,71 @@ static void test_no_memory_gives_no_cabe_with_the_cause(void)
     TEST_ASSERT_EQUAL_size_t(0, rig.server.openHandles());
 }
 
+// menu-cinta-red (CA3.1): a tape comes whole into a slot, as a disk does.
+static void test_a_tape_comes_whole_into_a_slot(void)
+{
+    Rig rig;
+    const Bytes bytes = image(40000);
+    rig.server.addFile("/Cintas/Juego.cas", bytes);
+    TnfsLoader loader(rig.links, rig.store, rig.clock, rig.memory, &rig.hooks);
+    TnfsFolder folder;
+    const LoaderStatus status = awaitResult(loader, loader.startTape(2, "/Cintas/Juego.cas", 17), folder);
+    TEST_ASSERT_TRUE(status.kind == Kind::Image);
+    TEST_ASSERT_TRUE(rig.store.inUse(status.slot));
+    TEST_ASSERT_EQUAL_UINT32(bytes.size(), status.bytes);
+    Bytes read(bytes.size());
+    TEST_ASSERT_TRUE(rig.store.source(status.slot).readAt(0, Span<uint8_t>(read.data(), read.size())).ok());
+    TEST_ASSERT_TRUE(read == bytes);
+}
+
+// menu-cinta-red (CA3.5): a tape up to 512 KB is brought; one byte more is refused before any
+// memory is asked for, and the server's handle is closed.
+static void test_a_tape_over_512_kb_is_refused_without_memory(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(524288u, TnfsLoader::kMaxTapeBytes);
+    {
+        Rig rig;
+        rig.server.addFile("/justa.cas", image(TnfsLoader::kMaxTapeBytes));
+        TnfsLoader loader(rig.links, rig.store, rig.clock, rig.memory, &rig.hooks);
+        TnfsFolder folder;
+        const LoaderStatus status = awaitResult(loader, loader.startTape(2, "/justa.cas", 10), folder);
+        TEST_ASSERT_TRUE(status.kind == Kind::Image);
+    }
+    Rig rig;
+    rig.server.addFile("/grande.cas", image(TnfsLoader::kMaxTapeBytes + 1));
+    TnfsLoader loader(rig.links, rig.store, rig.clock, rig.memory, &rig.hooks);
+    TnfsFolder folder;
+    const LoaderStatus status = awaitResult(loader, loader.startTape(2, "/grande.cas", 11), folder);
+    TEST_ASSERT_TRUE(status.kind == Kind::Error);
+    TEST_ASSERT_TRUE(status.error == LoaderError::DemasiadoGrande);
+    TEST_ASSERT_NOT_NULL(std::strstr(status.cause, "524289"));
+    TEST_ASSERT_EQUAL_UINT32(0, rig.memory.asked);
+    TEST_ASSERT_EQUAL_size_t(0, slotsInUse(rig.store));
+    TEST_ASSERT_EQUAL_size_t(0, rig.server.openHandles());
+}
+
+// menu-cinta-red: a disk keeps having no tape limit.
+static void test_a_disk_over_512_kb_is_still_brought(void)
+{
+    Rig rig;
+    rig.server.addFile("/grande.atr", image(TnfsLoader::kMaxTapeBytes + 16));
+    TnfsLoader loader(rig.links, rig.store, rig.clock, rig.memory, &rig.hooks);
+    TnfsFolder folder;
+    const LoaderStatus status = awaitResult(loader, fetch(loader, "/grande.atr"), folder);
+    TEST_ASSERT_TRUE(status.kind == Kind::Image);
+}
+
+// menu-cinta-red: source 1 has its tapes on the microSD; startTape is for TNFS sources only.
+static void test_a_tape_of_source_1_is_refused(void)
+{
+    Rig rig;
+    TnfsLoader loader(rig.links, rig.store, rig.clock, rig.memory, &rig.hooks);
+    TnfsFolder folder;
+    const LoaderStatus status = awaitResult(loader, loader.startTape(1, "/x.cas", 6), folder);
+    TEST_ASSERT_TRUE(status.kind == Kind::Error);
+    TEST_ASSERT_TRUE(status.error == LoaderError::NoSePudoAbrir);
+}
+
 static void test_no_free_slot_gives_no_cabe(void)
 {
     Rig rig;
@@ -1159,6 +1224,10 @@ int main(void)
     RUN_TEST(test_only_a_confirmed_enoent_gives_no_existe);
     RUN_TEST(test_no_memory_gives_no_cabe_with_the_cause);
     RUN_TEST(test_no_free_slot_gives_no_cabe);
+    RUN_TEST(test_a_tape_comes_whole_into_a_slot);
+    RUN_TEST(test_a_tape_over_512_kb_is_refused_without_memory);
+    RUN_TEST(test_a_disk_over_512_kb_is_still_brought);
+    RUN_TEST(test_a_tape_of_source_1_is_refused);
     RUN_TEST(test_a_path_too_long_gives_no_se_pudo_abrir);
     RUN_TEST(test_start_poll_and_cancel_answer_while_a_request_is_held);
     RUN_TEST(test_the_loader_stops_with_a_job_in_progress);

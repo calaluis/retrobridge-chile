@@ -133,6 +133,8 @@ const char* loaderText(LoaderError error) noexcept
         return " XEX NO VALIDO";
     case LoaderError::XexNoCompatible:
         return " XEX NO COMPATIBLE";
+    case LoaderError::DemasiadoGrande:
+        return " CINTA DEMASIADO GRANDE";  // menu-cinta-red (CA3.5)
     case LoaderError::NoResponde:
         break;
     }
@@ -154,6 +156,8 @@ const char* loaderName(LoaderError error) noexcept
         return "invalid";
     case LoaderError::XexNoCompatible:
         return "incompatible";
+    case LoaderError::DemasiadoGrande:
+        return "too big";
     case LoaderError::NoResponde:
         break;
     }
@@ -748,6 +752,15 @@ void MenuController::tapeDone(TapeState state)
     char detail[MenuCatalog::kMaxName + 64];
     switch (state) {
     case TapeState::Ready: {
+        dropTapeSlot(tapeSlot_);  // menu-cinta-red: the tape it replaces, if it came over TNFS
+        tapeSlot_ = tapeIncomingSlot_;
+        tapeIncomingSlot_ = kNoTapeSlot;
+        if (tapeSlot_ != kNoTapeSlot) {
+            // 65XE test of 72e3df1: back to the main screen, as a disk of the network (place()). There the
+            // C: line shows the tape and render() keeps the 6502 polling while the drive memory is saved.
+            view_ = View::Main;
+            chosen_ = kNoEntry;
+        }
         std::memcpy(tapeName_, tapeIncoming_, sizeof tapeName_);
         tapeLoaded_ = true;
         const bool gates = tape_->gatesOpen();
@@ -771,6 +784,7 @@ void MenuController::tapeDone(TapeState state)
         std::snprintf(detail, sizeof detail, "C: name=%s refused: invalid", tapeIncoming_);
         break;
     }
+    dropTapeSlot(tapeIncomingSlot_);  // not on C: (refused, or nobody knows): no longer wanted here
     tapeIncoming_[0] = '\0';
     event("menu_select", detail);
 }
@@ -784,6 +798,7 @@ void MenuController::ejectTape()
     if (tape_ != nullptr) {
         tape_->eject();
     }
+    dropTapeSlot(tapeSlot_);  // menu-cinta-red
     char detail[MenuCatalog::kMaxName + 32];
     std::snprintf(detail, sizeof detail, "C: name=%s unmounted", tapeName_);
     tapeName_[0] = '\0';
@@ -1539,15 +1554,29 @@ void MenuController::onFolderPick(uint8_t key, int digit)
     char chosenPath[TnfsFolder::kMaxPath + 1];
     (void)folder_.path(chosen_, chosenPath);
     if (hasCasExtension(chosenPath) && (key == kKeyC || digit != 0)) {
-        // Issue #132 (CA1): a TNFS folder lists its tapes, but C: plays only tapes of the
-        // microSD and a tape never goes on a disk drive: nothing is fetched or mounted.
+        // menu-cinta-red (Issue #132, CA3): C brings the tape whole and puts it on C:; a tape never
+        // goes on a disk drive (CA3.6).
+        const TnfsFolder::Entry& chosen = folder_.entry(chosen_);
         chosen_ = kNoEntry;
         view_ = View::Folder;
-        say(" CINTA POR RED: AUN NO SE PUEDE MONTAR");
         char detail[kTnfsMaxPath + 64];
-        std::snprintf(detail, sizeof detail, "source=%u path=%s refused: a network tape cannot be mounted yet",
-                      source_, chosenPath);
-        event("menu_select", detail);
+        if (digit != 0) {
+            say(" UNA CINTA VA EN C: (ELIGELA Y PULSA C)");
+            std::snprintf(detail, sizeof detail, "D%d source=%u path=%s refused: a tape goes on C:", digit, source_,
+                          chosenPath);
+            event("menu_select", detail);
+            return;
+        }
+        if (tape_ == nullptr) {
+            say(" CASETERA NO DISPONIBLE");
+            std::snprintf(detail, sizeof detail, "C: source=%u path=%s refused: no cassette", source_, chosenPath);
+            event("menu_select", detail);
+            return;
+        }
+        std::snprintf(jobName_, sizeof jobName_, "%s", chosen.display);
+        jobDrive_ = 0;
+        message_[0] = '\0';
+        startJob(Job::NetTape, source_, chosenPath, std::strlen(chosenPath));
         return;
     }
     if (key == kKeyC) {
@@ -1608,8 +1637,9 @@ void MenuController::startJob(Job job, unsigned source, const char* path, std::s
     }
     pauseRestore();  // T7: before the user's job replaces the restore's in the loader
     job_ = job;
-    jobNumber_ = job == Job::Fetch ? loader_->startFetch(source, path, length)
-                 : job == Job::Xex ? loader_->startXex(source, path, length)
+    jobNumber_ = job == Job::Fetch     ? loader_->startFetch(source, path, length)
+                 : job == Job::NetTape ? loader_->startTape(source, path, length)
+                 : job == Job::Xex     ? loader_->startXex(source, path, length)
                                    : loader_->startList(source, path, length);
 }
 
@@ -1617,6 +1647,7 @@ void MenuController::cancelJob() noexcept
 {
     if (job_ == Job::Tape) {
         tape_->cancel();  // the tape on C: stays
+        dropTapeSlot(tapeIncomingSlot_);  // menu-cinta-red: the deck puts the old tape back; the new one goes
         // Review 2 of PR #104: the deck puts the old tape back on its own and that may fail; the menu does not
         // see how it ends, so the tape on C: is no longer known to be loaded.
         tapeLoaded_ = false;
@@ -1679,7 +1710,14 @@ MenuReply MenuController::advance()
         listed(status.unanswered);
         break;
     case LoaderStatus::Kind::Image:
-        fetched(status);
+        if (job_ == Job::NetTape) {
+            netTapeFetched(status);
+            if (job_ == Job::Tape) {
+                return render(kMenuActionWait);  // the deck reads it now: the 6502 keeps polling
+            }
+        } else {
+            fetched(status);
+        }
         break;
     case LoaderStatus::Kind::Error:
         failed(status);
@@ -1768,6 +1806,42 @@ void MenuController::fetched(const LoaderStatus& status)
         image.xex = status.xex;
     }
     place(jobDrive_, image, status.xex ? &status : nullptr);
+}
+
+// menu-cinta-red (CA3.1): the tape is whole in its slot; the deck reads it by the slot's name, as a tape
+// of the microSD, and C: changes only when it says Ready (tapeDone).
+void MenuController::netTapeFetched(const LoaderStatus& status)
+{
+    job_ = Job::None;
+    char detail[kTnfsMaxPath + 96];
+    std::snprintf(detail, sizeof detail, "source=%u path=%s bytes=%lu slot=%u tape=1", jobSource_, jobPath_,
+                  static_cast<unsigned long>(status.bytes), static_cast<unsigned>(status.slot));
+    event("menu_fetch", detail);
+    std::size_t slot = status.slot;
+    char name[16];
+    std::snprintf(name, sizeof name, "%s%u", kTnfsLocationPrefix, static_cast<unsigned>(slot));
+    if (tape_ == nullptr || !tape_->mount(name)) {
+        dropTapeSlot(slot);
+        say(tape_ == nullptr ? " CASETERA NO DISPONIBLE" : " CASETERA OCUPADA, REPITE EN UN RATO");
+        std::snprintf(detail, sizeof detail, "C: name=%s refused: %s", jobName_,
+                      tape_ == nullptr ? "no cassette" : "cassette busy");
+        event("menu_select", detail);
+        return;
+    }
+    std::snprintf(tapeIncoming_, sizeof tapeIncoming_, "%s", jobName_);
+    tapeIncomingSlot_ = slot;
+    tapeRestore_ = TapeRestore::None;  // the deck answers for this load now
+    message_[0] = '\0';
+    job_ = Job::Tape;
+}
+
+// Gives a tape's slot back to the loader, which frees it once the cassette has closed it.
+void MenuController::dropTapeSlot(std::size_t& slot) noexcept
+{
+    if (slot != kNoTapeSlot && loader_ != nullptr) {
+        loader_->recycle(slot);
+    }
+    slot = kNoTapeSlot;
 }
 
 // ---------------------------------------------------------------------------
@@ -1923,7 +1997,8 @@ uint32_t MenuController::snapshot(DriveMemory& out) noexcept
                              shown.server, shown.path, shown.name);
         }
     }
-    (void)out.setTape(tapeName_);  // menu-cinta T3
+    // menu-cinta T3; menu-cinta-red (clarify 3): a tape of the network is not remembered, C: is kept empty.
+    (void)out.setTape(tapeSlot_ == kNoTapeSlot ? tapeName_ : "");
     emitted_ = version_;
     return version_;
 }
@@ -2055,6 +2130,7 @@ NetRestoreQueue::Reason netReasonOf(LoaderError error) noexcept
     case LoaderError::XexNoCompatible:
         return NetRestoreQueue::Reason::Invalida;
     case LoaderError::NoCabe:
+    case LoaderError::DemasiadoGrande:  // a restore never asks for a tape; kept as "does not fit"
         return NetRestoreQueue::Reason::NoCabe;
     case LoaderError::NoSePudoAbrir:
         break;

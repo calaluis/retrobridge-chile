@@ -76,7 +76,7 @@ void tearDown(void) {}
 static void test_nine_slots_then_no_free_slot(void)
 {
     MemoryImageStore store;
-    TEST_ASSERT_EQUAL_size_t(9, MemoryImageStore::kSlots);
+    TEST_ASSERT_EQUAL_size_t(10, MemoryImageStore::kSlots);  // menu-cinta-red: one more for the tape on C:
     bool seen[MemoryImageStore::kSlots] = {};
     for (std::size_t i = 0; i < MemoryImageStore::kSlots; ++i) {
         auto slot = store.adopt(buffer(Bytes(10, static_cast<uint8_t>(i))));

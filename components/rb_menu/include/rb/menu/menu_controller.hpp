@@ -194,7 +194,8 @@ private:
     enum class CreateStep : uint8_t { Name, Density, Drive };
     // TapeBoot: A with D1 empty and a tape on C: (T9a.5): the menu leaves D1, which is left empty.
     enum class InFlight : uint8_t { None, Menu, Boot, Mount, Unmount, TapeBoot };
-    enum class Job : uint8_t { None, Open, Enter, Up, Fetch, Xex, Tape };
+    // NetTape (menu-cinta-red): a .cas of a TNFS folder being brought; Tape follows once it is.
+    enum class Job : uint8_t { None, Open, Enter, Up, Fetch, Xex, Tape, NetTape };
     bool tapeOnC() const noexcept;
     bool bootTape();
 
@@ -263,6 +264,8 @@ private:
     void cancelJob() noexcept;
     void listed(unsigned unanswered);  // #132: entries whose STAT got no answer
     void fetched(const LoaderStatus& status);
+    void netTapeFetched(const LoaderStatus& status);
+    void dropTapeSlot(std::size_t& slot) noexcept;
     void failed(const LoaderStatus& status);
     void place(unsigned drive, const Shown& image, const LoaderStatus* xex = nullptr);
     void recycle(const Shown& shown) noexcept;
@@ -386,6 +389,14 @@ private:
     // deck puts the old tape back on its own and the menu does not see whether that worked (review 2).
     bool tapeLoaded_ = false;
     bool tapeBusyLogged_ = false;
+    // menu-cinta-red: a tape brought over TNFS lives in a slot of the MemoryImageStore and the deck
+    // mounts it as "*tnfs*<n>". tapeSlot_: the tape on C: (kNoTapeSlot when it is of the microSD or
+    // there is none); tapeIncomingSlot_: the one the deck is reading. A slot is given back to the
+    // loader when its tape is no longer wanted: replaced once the new one is Ready, refused, cancelled
+    // or taken out. The loader frees it only once the cassette has closed it.
+    static constexpr std::size_t kNoTapeSlot = static_cast<std::size_t>(-1);
+    std::size_t tapeSlot_ = kNoTapeSlot;
+    std::size_t tapeIncomingSlot_ = kNoTapeSlot;
     uint8_t percent_ = 0;
 
     // E (menu-editar-servidor): the source edited (2..8) and the field the 6502 sends.

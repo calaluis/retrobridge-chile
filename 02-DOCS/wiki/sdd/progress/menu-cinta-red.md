@@ -54,6 +54,32 @@ status: in-progress
 - Push autorizado de `9ff779f`: CI 47156988952 **en verde**: host ASan/UBSan, capas y avisos de terceros, ESP-IDF (esp32).
   Los paquetes de firmware se omiten en un push; se generan con una ejecución manual.
 
+## Paquete, flash y prueba en el 65XE (2026-12-03, autorizados por el responsable)
+
+- CI manual 47159093303 sobre `72e3df1`: todo en verde. Zip `4504f7c6…a289eea` igual al digest; `SHA256SUMS` 18/18;
+  `firmware_package.py verify` OK. La restricción a la Q24 es documental (nombre, LEEME, aceptación de riesgo):
+  el binario usa el perfil genérico `FUJINET_ATARI_V1X`.
+- Flash por COM3 (esptool 4.5.1), 65XE apagado y SIO desconectado: `write_flash` 3/3 y `verify_flash` 3/3; NVS sin tocar.
+  Copia y registros: `Respaldos\FujiNet-RB-menu-sio-cinta-72e3df1\`. Respaldo previo `…-71a2c5d\` intacto.
+- **CA3.9: FALLA.** Tras elegir un `.cas` de `Roms_CAS` y pulsar C, el menú queda en « GUARDANDO» y no vuelve;
+  solo sale con BREAK. No se llegó a cargar el juego. Sin registro del ESP32: causa no demostrada.
+- Registro COM3 (repetición, `Respaldos\…-72e3df1\serial-ca39.log`, solo lectura, sin reinicio): `menu_fetch … Bruce Lee
+  (1984)(Datasoft)(US).cas bytes=35996 slot=1 tape=1` y, 1,3 s después, `drive memory version 2 saved in 73 ms`.
+  La cinta llegó, la casetera dijo Ready y la NVS se guardó. Después, ninguna orden SIO: el 6502 dejó de sondear.
+- **Causa** (`menu_controller.cpp:1087`): mientras guarda, `render` cambia Show por Wait **solo con `view_ == View::Main`**.
+  Un disco de red vuelve a Main en `place()`; la cinta de red se queda en `View::Folder`. El 6502 recibe Show con
+  « GUARDANDO» y espera una tecla; la pantalla no se actualiza aunque el guardado terminó. Además, « CINTA EN C:,
+  ENCIENDE CON START» (32) + « GUARDANDO» (10) pasa de 40 columnas y el estado reemplaza el mensaje.
+- Hueco de prueba: las pruebas de red de `test_menu_cinta` no activan el modo persistente (sin `restoreWith`), salvo
+  la de NVS, que no mira la acción ni el mensaje.
+- Corrección (autorizada 2026-12-03): en `tapeDone(Ready)`, una cinta de red vuelve a `View::Main`, como un disco de red.
+  - ROJO: `test_a_tnfs_tape_on_c_waits_for_the_save_on_the_main_screen` (modo persistente) falló por aserción:
+    layout 1 (lista) en lugar de 0 (principal).
+  - VERDE: esa prueba y `ctest -j4` 119 de 119. Cuatro pruebas de red ajustadas: el mensaje va ahora en la pantalla
+    principal, y para elegir otra cinta hay que volver a entrar en la carpeta.
+  - Mutación: quitar el cambio de vista hace fallar 3 pruebas. Código restaurado.
+  - Pendiente: CI, paquete, flash y repetir CA3.9 en el 65XE (cada paso con autorización).
+
 ## Correspondencia criterio → prueba
 
 | CA | Prueba |
@@ -78,5 +104,5 @@ casetera, otra `TapeSource`: juega solo en las mismas condiciones que una de la 
 
 ## Pendiente
 
-- CA3.9 en el 65XE con la placa FN32ROV-1.3-Q24: requiere autorización de flash y prueba física.
+- CA3.9 en el 65XE: falló (« GUARDANDO» sin fin). Falta el registro del ESP32 para diagnosticar.
 - Revisión del responsable.

@@ -755,6 +755,12 @@ void MenuController::tapeDone(TapeState state)
         dropTapeSlot(tapeSlot_);  // menu-cinta-red: the tape it replaces, if it came over TNFS
         tapeSlot_ = tapeIncomingSlot_;
         tapeIncomingSlot_ = kNoTapeSlot;
+        if (tapeSlot_ != kNoTapeSlot) {
+            // 65XE test of 72e3df1: back to the main screen, as a disk of the network (place()). There the
+            // C: line shows the tape and render() keeps the 6502 polling while the drive memory is saved.
+            view_ = View::Main;
+            chosen_ = kNoEntry;
+        }
         std::memcpy(tapeName_, tapeIncoming_, sizeof tapeName_);
         tapeLoaded_ = true;
         const bool gates = tape_->gatesOpen();

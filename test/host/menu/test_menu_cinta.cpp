@@ -329,7 +329,9 @@ void test_c_puts_a_tnfs_tape_on_c()
     rig.controller->setTapeDeck(&deck);
     chooseNetTape(rig);
     const MenuReply mounted = rig.settle(KC);
-    assert_line(mounted, kListMessage, " CINTA EN C:, ENCIENDE CON START");
+    TEST_ASSERT_EQUAL_UINT8(rb::host::kMenuLayoutMain, mounted.layout());  // back to the main screen
+    assert_line(mounted, kMainMessage, " CINTA EN C:, ENCIENDE CON START");
+    assert_line(mounted, rb::host::kMainTape, tapeLine(kNetShown).c_str());
     TEST_ASSERT_TRUE(fetched(rig));
     TEST_ASSERT_EQUAL_INT(1, deck.accepted);
     TEST_ASSERT_EQUAL_INT(0, std::strncmp(deck.last, "*tnfs*", 6));
@@ -351,7 +353,7 @@ void test_a_tnfs_tape_without_the_gates_mounts_with_a_warning()
     rig.start();
     rig.controller->setTapeDeck(&deck);
     chooseNetTape(rig);
-    assert_line(rig.settle(KC), kListMessage, " CINTA EN C:, AUN NO PUEDE CARGARSE");
+    assert_line(rig.settle(KC), kMainMessage, " CINTA EN C:, AUN NO PUEDE CARGARSE");
     TEST_ASSERT_EQUAL_STRING(kNetShown, rig.controller->tapeName());
 }
 
@@ -365,12 +367,41 @@ void test_a_tnfs_tape_is_saved_as_an_empty_c()
     rig.controller->setTapeDeck(&deck);
     restoreWith(rig, tapeMemory("KARATE.CAS"));
     chooseNetTape(rig);
-    rig.settle(KC);
+    rig.press(KC);
+    for (int i = 0; i < 200 && std::strcmp(rig.controller->tapeName(), kNetShown) != 0; ++i) {
+        rig.press(kPoll);  // the main screen then waits for the save, which this test does not answer
+    }
     TEST_ASSERT_EQUAL_STRING(kNetShown, rig.controller->tapeName());
     TEST_ASSERT_TRUE(rig.controller->memoryChanged());
     rb::host::DriveMemory saved;
     rig.controller->snapshot(saved);
     TEST_ASSERT_EQUAL_STRING("", saved.tape());
+}
+
+// 65XE test of 72e3df1 (CA3.9): with the drive memory on, a tape of the network on C: goes back to the main
+// screen, as a disk of the network does, and the 6502 keeps polling until the save ends; it never stays on
+// " GUARDANDO" with nothing more asked.
+void test_a_tnfs_tape_on_c_waits_for_the_save_on_the_main_screen()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    rig.server.addFile(kNetTape, Bytes(256, 0x55));
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    restoreWith(rig, rb::host::DriveMemory{});
+    chooseNetTape(rig);
+    MenuReply reply = rig.press(KC);
+    for (int i = 0; i < 200 && rig.controller->tapeName() == nullptr; ++i) {
+        reply = rig.press(kPoll);  // brought, then read by the deck
+    }
+    TEST_ASSERT_EQUAL_STRING(kNetShown, rig.controller->tapeName());
+    TEST_ASSERT_EQUAL_UINT8(rb::host::kMenuLayoutMain, reply.layout());
+    TEST_ASSERT_EQUAL_UINT8(rb::host::kMenuActionWait, reply.action());  // the save is still running
+    rb::host::DriveMemory saved;
+    rig.controller->saveResult(rig.controller->snapshot(saved), true, 0);
+    reply = rig.press(kPoll);
+    TEST_ASSERT_EQUAL_UINT8(rb::host::kMenuActionShow, reply.action());
+    assert_line(reply, rb::host::kMainTape, tapeLine(kNetShown).c_str());
 }
 
 // CA3.6: a drive number refuses a tape of the network; nothing is brought or mounted.
@@ -506,7 +537,8 @@ void test_the_slot_of_a_tnfs_tape_is_freed_when_it_leaves_c()
     std::snprintf(first, sizeof first, "%s", deck.last);
     TEST_ASSERT_EQUAL_size_t(1, slotsInUse(rig.repository->memory()));
     deck.result = TapeState::Invalid;  // a refused new tape keeps the old one and its slot
-    rig.press(KB);  // OTRA.CAS
+    rig.walk({K2, KB});  // back to /Cintas from the main screen
+    rig.press(KB);       // OTRA.CAS
     rig.settle(KC);
     awaitSlots(rig.repository->memory(), 1);
     TEST_ASSERT_EQUAL_STRING(kNetShown, rig.controller->tapeName());
@@ -1156,6 +1188,7 @@ int main(void)
     RUN_TEST(test_c_puts_a_tnfs_tape_on_c);
     RUN_TEST(test_a_tnfs_tape_without_the_gates_mounts_with_a_warning);
     RUN_TEST(test_a_tnfs_tape_is_saved_as_an_empty_c);
+    RUN_TEST(test_a_tnfs_tape_on_c_waits_for_the_save_on_the_main_screen);
     RUN_TEST(test_a_drive_number_refuses_a_tnfs_tape);
     RUN_TEST(test_a_tnfs_tape_over_512_kb_is_refused);
     RUN_TEST(test_a_tnfs_tape_that_cannot_be_brought_leaves_c_as_it_was);

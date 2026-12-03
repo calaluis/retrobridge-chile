@@ -62,7 +62,10 @@ Decisión del responsable (2026-12-02): listar ya; montar en C: desde la red que
 - `menu_catalog.hpp`: comentario actualizado.
 - [x] RED `test_cas_files_are_listed_with_the_atr_files` (esperado 3, fue 1) y `test_a_tnfs_tape_is_listed_but_not_mounted` (por aserción).
 - [x] GREEN y regresión host: `ctest` 117 de 117.
-- [ ] CI (ASan/UBSan, ESP-IDF) y prueba en el 65XE de esta ampliación.
+- [x] CI manual 47018279057 sobre `71a2c5d` en verde (ASan/UBSan, ESP-IDF, paquetes).
+- [x] Instalación (2026-12-02, autorizada): zip `488f081b…c8dafb` igual al digest; `SHA256SUMS` 18/18 y `firmware_package.py verify` OK; COM3, 65XE apagado y SIO desconectado; `write_flash` 3/3 y `verify_flash` 3/3; NVS sin tocar. Copia en `Respaldos\FujiNet-RB-menu-sio-cinta-71a2c5d\`.
+- [x] Prueba en el 65XE con `71a2c5d` (2026-12-02, responsable): ROMS_CAS muestra la lista de `.cas` (CA1). Montar uno en C: no es posible, como se decidió; el aviso exacto y el total «MOSTRANDO 20 DE n» no se registraron.
+- [ ] CA3 (montar en C: un `.cas` traído por TNFS): pendiente, carril ASDD.
 
 ## Siguiente paso
 

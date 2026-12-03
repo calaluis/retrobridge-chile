@@ -44,6 +44,7 @@ struct LoaderStatus {
     Sha256Digest sha256{};                  // Image (of the bytes read)
     bool xex = false;                       // Image or Error of startXex
     uint32_t segments = 0;                  // xex: segments of the file
+    uint16_t unanswered = 0;                // Folder: entries left out, their STAT got no answer (#132)
     LoaderError error = LoaderError::NoResponde;  // Error
     char cause[kCauseSize] = {};            // Error: for the host log, never for the screen
 };

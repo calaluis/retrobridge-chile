@@ -261,7 +261,7 @@ private:
     MenuReply onBreak();
     MenuReply advance();
     void cancelJob() noexcept;
-    void listed();
+    void listed(unsigned unanswered);  // #132: entries whose STAT got no answer
     void fetched(const LoaderStatus& status);
     void failed(const LoaderStatus& status);
     void place(unsigned drive, const Shown& image, const LoaderStatus* xex = nullptr);

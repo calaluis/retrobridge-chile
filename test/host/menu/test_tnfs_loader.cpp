@@ -843,8 +843,8 @@ static void test_the_percentage_never_goes_down_after_a_reconnection(void)
     TEST_ASSERT_EQUAL_UINT8_ARRAY(expected.data(), status.sha256.data(), 32);
 }
 
-// A STAT the server refuses drops that entry; a STAT with no answer fails the listing.
-static void test_a_refused_stat_drops_the_entry_and_a_mute_one_fails(void)
+// A STAT the server refuses drops that entry, as before.
+static void test_a_refused_stat_drops_the_entry(void)
 {
     Rig rig;
     rig.server.addFile("/a.atr", image(10));
@@ -852,13 +852,60 @@ static void test_a_refused_stat_drops_the_entry_and_a_mute_one_fails(void)
     rig.server.reject(tnfs::cmd::kStat, FakeTnfsServer::kNoEntry);
     TnfsLoader loader(rig.links, rig.store, rig.clock, rig.memory, &rig.hooks);
     TnfsFolder folder;
-    LoaderStatus status = awaitResult(loader, list(loader, "/"), folder);
+    const LoaderStatus status = awaitResult(loader, list(loader, "/"), folder);
     TEST_ASSERT_TRUE(status.kind == Kind::Folder);
     TEST_ASSERT_EQUAL_size_t(1, folder.total());
+    TEST_ASSERT_EQUAL_UINT16(0, status.unanswered);
+}
+
+// Issue #132 (CA2): one STAT with no answer (3 attempts) leaves that entry out and the
+// listing goes on; the other entries, names with spaces, brackets and parentheses too,
+// stay, and the status counts the entry left out.
+static void test_one_mute_stat_keeps_the_other_entries(void)
+{
+    Rig rig;
+    rig.server.addFile("/a.atr", image(10));
+    rig.server.addFile("/b Sonic Death (-)(-)(-)[BASIC].atr", image(10));
+    rig.server.addFile("/c Ballblazer (1985)(Activision)(GB).atr", image(10));
+    for (int i = 0; i < 3; ++i) {
+        rig.server.silence(tnfs::cmd::kStat);  // every attempt of the first STAT
+    }
+    TnfsLoader loader(rig.links, rig.store, rig.clock, rig.memory, &rig.hooks);
+    TnfsFolder folder;
+    const LoaderStatus status = awaitResult(loader, list(loader, "/"), folder);
+    TEST_ASSERT_TRUE(status.kind == Kind::Folder);
+    TEST_ASSERT_EQUAL_size_t(2, folder.total());
+    TEST_ASSERT_EQUAL_UINT16(1, status.unanswered);
+}
+
+// Issue #132 (CA2): two STAT in a row with no answer is a server that does not answer.
+static void test_two_mute_stats_in_a_row_fail_the_listing(void)
+{
+    Rig rig;
+    rig.server.addFile("/a.atr", image(10));
+    rig.server.addFile("/b.atr", image(10));
+    rig.server.addFile("/c.atr", image(10));
+    for (int i = 0; i < 6; ++i) {
+        rig.server.silence(tnfs::cmd::kStat);
+    }
+    TnfsLoader loader(rig.links, rig.store, rig.clock, rig.memory, &rig.hooks);
+    TnfsFolder folder;
+    const LoaderStatus status = awaitResult(loader, list(loader, "/"), folder);
+    TEST_ASSERT_TRUE(status.kind == Kind::Error);
+    TEST_ASSERT_TRUE(status.error == LoaderError::NoResponde);
+}
+
+// Issue #132 (CA2): a folder never shows as empty because its STAT got no answer.
+static void test_a_mute_stat_never_gives_an_empty_folder(void)
+{
+    Rig rig;
+    rig.server.addFile("/a.atr", image(10));
     for (int i = 0; i < 3; ++i) {
         rig.server.silence(tnfs::cmd::kStat);
     }
-    status = awaitResult(loader, list(loader, "/"), folder);
+    TnfsLoader loader(rig.links, rig.store, rig.clock, rig.memory, &rig.hooks);
+    TnfsFolder folder;
+    const LoaderStatus status = awaitResult(loader, list(loader, "/"), folder);
     TEST_ASSERT_TRUE(status.kind == Kind::Error);
     TEST_ASSERT_TRUE(status.error == LoaderError::NoResponde);
 }
@@ -1116,7 +1163,10 @@ int main(void)
     RUN_TEST(test_start_poll_and_cancel_answer_while_a_request_is_held);
     RUN_TEST(test_the_loader_stops_with_a_job_in_progress);
     RUN_TEST(test_the_percentage_never_goes_down_after_a_reconnection);
-    RUN_TEST(test_a_refused_stat_drops_the_entry_and_a_mute_one_fails);
+    RUN_TEST(test_a_refused_stat_drops_the_entry);
+    RUN_TEST(test_one_mute_stat_keeps_the_other_entries);
+    RUN_TEST(test_two_mute_stats_in_a_row_fail_the_listing);
+    RUN_TEST(test_a_mute_stat_never_gives_an_empty_folder);
     RUN_TEST(test_a_listing_restarted_by_a_reconnection_counts_each_entry_once);
     RUN_TEST(test_recycled_slots_are_freed_on_the_loader_thread_and_a_held_one_waits);
     RUN_TEST(test_await_returns_at_the_end_of_a_job_or_after_its_time);

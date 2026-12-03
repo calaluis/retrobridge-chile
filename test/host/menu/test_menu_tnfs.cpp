@@ -34,6 +34,24 @@ void test_a_source_opens_its_root_with_folders_first()
     TEST_ASSERT_TRUE(rig.events.has("menu_open source=2"));
 }
 
+// Issue #132 (CA2): one entry whose STAT got no answer is left out, the others are shown,
+// and the host log says how many were left out.
+void test_a_mute_stat_leaves_one_entry_out_and_the_log_says_so()
+{
+    Rig rig;
+    rig.start();
+    for (int i = 0; i < 3; ++i) {
+        rig.server.silence(tnfs::cmd::kStat);  // every attempt of the first STAT (A.ATR)
+    }
+    const MenuReply root = rig.settle(K2);
+    TEST_ASSERT_EQUAL_UINT8(rb::host::kMenuLayoutList, root.layout());
+    assert_title(root, " FUENTE 2: /");
+    assert_marked(root, row(0), "A APORTES_JUAN_LARRAIN/");
+    assert_line(root, row(3), "D B.ATR");  // A.ATR, the first STAT, is left out
+    assert_line(root, row(4), "");
+    TEST_ASSERT_TRUE(rig.events.has("entries=4 shown=4 unanswered=1"));
+}
+
 void test_a_letter_enters_a_folder_and_esc_climbs_back_to_the_main_screen()
 {
     Rig rig;
@@ -617,6 +635,7 @@ int main()
 {
     UNITY_BEGIN();
     RUN_TEST(test_a_source_opens_its_root_with_folders_first);
+    RUN_TEST(test_a_mute_stat_leaves_one_entry_out_and_the_log_says_so);
     RUN_TEST(test_a_letter_enters_a_folder_and_esc_climbs_back_to_the_main_screen);
     RUN_TEST(test_more_than_twenty_entries_show_page_1_and_the_total);
     RUN_TEST(test_the_poll_code_never_chooses_and_3e_chooses_s);

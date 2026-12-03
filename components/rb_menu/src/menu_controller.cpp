@@ -1662,7 +1662,7 @@ MenuReply MenuController::advance()
         percent_ = status.percent;
         return render(kMenuActionWait);
     case LoaderStatus::Kind::Folder:
-        listed();
+        listed(status.unanswered);
         break;
     case LoaderStatus::Kind::Image:
         fetched(status);
@@ -1677,7 +1677,7 @@ MenuReply MenuController::advance()
     return render(kMenuActionShow);
 }
 
-void MenuController::listed()
+void MenuController::listed(unsigned unanswered)
 {
     const Job done = job_;
     job_ = Job::None;
@@ -1704,10 +1704,14 @@ void MenuController::listed()
     pathLength_ = jobPathLength_;
     view_ = View::Folder;
     message_[0] = '\0';
-    char detail[kTnfsMaxPath + 64];
-    std::snprintf(detail, sizeof detail, "source=%u tnfs path=%s entries=%u shown=%u", source_, path_,
-                  static_cast<unsigned>(folder_.total()),
-                  static_cast<unsigned>(std::min(folder_.count(), TnfsFolder::kPageRows)));
+    char detail[kTnfsMaxPath + 96];
+    const int used = std::snprintf(detail, sizeof detail, "source=%u tnfs path=%s entries=%u shown=%u", source_, path_,
+                                   static_cast<unsigned>(folder_.total()),
+                                   static_cast<unsigned>(std::min(folder_.count(), TnfsFolder::kPageRows)));
+    // Issue #132: entries left out because their STAT got no answer, when there are any.
+    if (unanswered != 0 && used > 0 && static_cast<std::size_t>(used) < sizeof detail) {
+        std::snprintf(detail + used, sizeof detail - static_cast<std::size_t>(used), " unanswered=%u", unanswered);
+    }
     event("menu_open", detail);
 }
 

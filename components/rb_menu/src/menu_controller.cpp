@@ -1536,8 +1536,22 @@ void MenuController::onFolderPick(uint8_t key, int digit)
         message_[0] = '\0';
         return;
     }
+    char chosenPath[TnfsFolder::kMaxPath + 1];
+    (void)folder_.path(chosen_, chosenPath);
+    if (hasCasExtension(chosenPath) && (key == kKeyC || digit != 0)) {
+        // Issue #132 (CA1): a TNFS folder lists its tapes, but C: plays only tapes of the
+        // microSD and a tape never goes on a disk drive: nothing is fetched or mounted.
+        chosen_ = kNoEntry;
+        view_ = View::Folder;
+        say(" CINTA POR RED: AUN NO SE PUEDE MONTAR");
+        char detail[kTnfsMaxPath + 64];
+        std::snprintf(detail, sizeof detail, "source=%u path=%s refused: a network tape cannot be mounted yet",
+                      source_, chosenPath);
+        event("menu_select", detail);
+        return;
+    }
     if (key == kKeyC) {
-        // menu-cinta (AC3): a TNFS folder lists disks only; none goes on C:.
+        // menu-cinta (AC3): a disk of a TNFS folder does not go on C:.
         chosen_ = kNoEntry;
         view_ = View::Folder;
         say(" UN DISCO NO VA EN C:");
@@ -1662,7 +1676,7 @@ MenuReply MenuController::advance()
         percent_ = status.percent;
         return render(kMenuActionWait);
     case LoaderStatus::Kind::Folder:
-        listed();
+        listed(status.unanswered);
         break;
     case LoaderStatus::Kind::Image:
         fetched(status);
@@ -1677,7 +1691,7 @@ MenuReply MenuController::advance()
     return render(kMenuActionShow);
 }
 
-void MenuController::listed()
+void MenuController::listed(unsigned unanswered)
 {
     const Job done = job_;
     job_ = Job::None;
@@ -1704,10 +1718,14 @@ void MenuController::listed()
     pathLength_ = jobPathLength_;
     view_ = View::Folder;
     message_[0] = '\0';
-    char detail[kTnfsMaxPath + 64];
-    std::snprintf(detail, sizeof detail, "source=%u tnfs path=%s entries=%u shown=%u", source_, path_,
-                  static_cast<unsigned>(folder_.total()),
-                  static_cast<unsigned>(std::min(folder_.count(), TnfsFolder::kPageRows)));
+    char detail[kTnfsMaxPath + 96];
+    const int used = std::snprintf(detail, sizeof detail, "source=%u tnfs path=%s entries=%u shown=%u", source_, path_,
+                                   static_cast<unsigned>(folder_.total()),
+                                   static_cast<unsigned>(std::min(folder_.count(), TnfsFolder::kPageRows)));
+    // Issue #132: entries left out because their STAT got no answer, when there are any.
+    if (unanswered != 0 && used > 0 && static_cast<std::size_t>(used) < sizeof detail) {
+        std::snprintf(detail + used, sizeof detail - static_cast<std::size_t>(used), " unanswered=%u", unanswered);
+    }
     event("menu_open", detail);
 }
 

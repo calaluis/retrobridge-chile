@@ -62,7 +62,8 @@ bool kept(const TnfsListing& entry) noexcept
     if (entry.name.empty() || entry.name[0] == '.') {
         return false;
     }
-    return entry.isDir || hasImageExtension(entry.name.c_str());
+    // Issue #132 (CA1): .cas tapes are listed too; C: cannot take one from TNFS yet.
+    return entry.isDir || hasImageExtension(entry.name.c_str()) || hasCasExtension(entry.name.c_str());
 }
 
 }  // namespace

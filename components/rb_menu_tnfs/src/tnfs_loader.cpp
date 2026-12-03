@@ -548,25 +548,40 @@ void TnfsLoader::list(const Job& job, TnfsClient& client, Outcome& out)
                  client.lastStatus());
         return;
     }
-    // Phase 2: STAT every entry kept, to know folders from files.
+    // Phase 2: STAT every entry kept, to know folders from files. Issue #132: one STAT with no
+    // answer leaves that entry out and the listing goes on; two in a row, or a folder left
+    // empty only by them, is a server that does not answer.
+    constexpr unsigned kMuteInARow = 2;
     Cancel cancel(*this, job.number);
     std::vector<TnfsListing> entries;
     entries.reserve(lister.names.size());
+    unsigned muteInARow = 0;
     for (std::size_t i = 0; i < lister.names.size(); ++i) {
         const std::string& name = lister.names[i];
         const std::string path = join(job.path, name);
         if (path.size() <= rb::net_tnfs::kMaxPath) {  // a longer one could never be opened
             const StatResult st = client.stat(path.c_str(), &cancel);
-            if (st.result == TnfsResult::Ok) {
-                entries.push_back(TnfsListing{name, st.isDirectory});
-            } else if (st.result == TnfsResult::Cancelled) {
+            if (st.result == TnfsResult::Cancelled) {
                 return;
-            } else if (st.result != TnfsResult::NotOpened) {  // NotOpened: the entry went away
+            }
+            if (st.result == TnfsResult::Ok || st.result == TnfsResult::NotOpened) {  // NotOpened: it went away
+                muteInARow = 0;
+                if (st.result == TnfsResult::Ok) {
+                    entries.push_back(TnfsListing{name, st.isDirectory});
+                }
+            } else if (++muteInARow >= kMuteInARow) {
                 setError(status, errorOf(st.result), "STAT %s: %s", path.c_str(), resultName(st.result));
                 return;
+            } else {
+                ++status.unanswered;
             }
         }
         progress(job.number, percentOf(i + 1, lister.names.size()));
+    }
+    if (entries.empty() && status.unanswered != 0) {
+        setError(status, LoaderError::NoResponde, "%s: %u STAT sin respuesta y ninguna entrada", job.path,
+                 static_cast<unsigned>(status.unanswered));
+        return;
     }
     if (!workFolder_.fill(job.path, std::move(entries))) {
         setError(status, LoaderError::NoSePudoAbrir, "sin memoria para el listado de %s", job.path);

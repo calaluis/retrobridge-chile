@@ -51,7 +51,8 @@ bool hasXexExtension(const char* fileName) noexcept;
 // The names the menu lists: ".atr" or ".xex" (menu-xex X003, M48).
 bool hasImageExtension(const char* fileName) noexcept;
 
-// menu-cinta: a .cas tape, any case. Not an image: TNFS folders list no tapes (out of scope).
+// menu-cinta: a .cas tape, any case. Not an image. TNFS folders list tapes (#132) but C: takes
+// only tapes of the microSD.
 bool hasCasExtension(const char* fileName) noexcept;
 
 // What a catalog entry is, from its extension (menu-cinta).

@@ -292,6 +292,29 @@ void test_c_with_a_tnfs_disk_says_a_disk_does_not_go_on_c()
     TEST_ASSERT_NULL(rig.controller->tapeName());
 }
 
+// Issue #132 (CA1): a .cas of a TNFS folder is listed; C: cannot take a tape from the network
+// yet, so neither C nor a drive number mounts or fetches anything, and the line says why.
+void test_a_tnfs_tape_is_listed_but_not_mounted()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    rig.server.addFile("/Cintas/Juego (1985)[a].cas", Bytes(256, 0x55));
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    rig.walk({K2, KB});  // /Cintas
+    rig.press(KA);  // JUEGO (1985)[A].CAS, listed and waiting for a drive
+    MenuReply refused = rig.settle(KC);
+    assert_line(refused, kListMessage, " CINTA POR RED: AUN NO SE PUEDE MONTAR");
+    rig.press(KA);
+    refused = rig.settle(K1);
+    assert_line(refused, kListMessage, " CINTA POR RED: AUN NO SE PUEDE MONTAR");
+    TEST_ASSERT_EQUAL_INT(0, deck.mounts);
+    TEST_ASSERT_NULL(rig.controller->tapeName());
+    for (const auto& entry : rig.server.log()) {
+        TEST_ASSERT_FALSE(entry.isOpen);  // nothing was fetched
+    }
+}
+
 // AC4: U then C takes the tape out; the line says C: SIN CINTA.
 void test_u_then_c_takes_the_tape_out()
 {
@@ -915,5 +938,6 @@ int main(void)
     RUN_TEST(test_a_after_a_replacement_cancelled_with_break_does_not_boot);
     RUN_TEST(test_a_after_a_cancel_whose_old_tape_does_not_come_back_does_not_boot);
     RUN_TEST(test_the_main_screen_has_the_tape_help_line);
+    RUN_TEST(test_a_tnfs_tape_is_listed_but_not_mounted);
     return UNITY_END();
 }

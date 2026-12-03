@@ -217,6 +217,18 @@ static void test_xex_files_are_listed_with_the_atr_files(void)
     }
 }
 
+// Issue #132 (CA1): a TNFS folder lists its .cas tapes too, names with spaces, brackets and
+// parentheses included; ".cass" is not a tape.
+static void test_cas_files_are_listed_with_the_atr_files(void)
+{
+    const TnfsFolder folder = TnfsFolder::build(
+        "/c", {file("Sonic Death (-)(-)(-)[BASIC].cas"), file("a.ATR"), file("Ballblazer.CAS"), file("x.cass")});
+    TEST_ASSERT_EQUAL_size_t(3, folder.total());
+    TEST_ASSERT_EQUAL_STRING("A.ATR", folder.entry(0).display);
+    TEST_ASSERT_EQUAL_STRING("BALLBLAZER.CAS", folder.entry(1).display);
+    TEST_ASSERT_EQUAL_STRING("/c/Sonic Death (-)(-)(-)[BASIC].cas", pathOf(folder, 2).c_str());
+}
+
 static void test_a_folder_is_kept_whatever_its_name(void)
 {
     const TnfsFolder folder = TnfsFolder::build("/a", {dir("0- Prueba"), dir("ATR"), file("notas.txt")});
@@ -318,6 +330,7 @@ int main(void)
     RUN_TEST(test_page_line_at_the_edges_of_a_page);
     RUN_TEST(test_folders_first_marked_with_a_slash_then_images_without_case);
     RUN_TEST(test_xex_files_are_listed_with_the_atr_files);
+    RUN_TEST(test_cas_files_are_listed_with_the_atr_files);
     RUN_TEST(test_a_folder_is_kept_whatever_its_name);
     RUN_TEST(test_no_entry_starting_with_a_dot);
     RUN_TEST(test_a_folder_without_folders_or_images_says_carpeta_vacia);

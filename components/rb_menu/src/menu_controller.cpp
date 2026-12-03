@@ -1536,8 +1536,22 @@ void MenuController::onFolderPick(uint8_t key, int digit)
         message_[0] = '\0';
         return;
     }
+    char chosenPath[TnfsFolder::kMaxPath + 1];
+    (void)folder_.path(chosen_, chosenPath);
+    if (hasCasExtension(chosenPath) && (key == kKeyC || digit != 0)) {
+        // Issue #132 (CA1): a TNFS folder lists its tapes, but C: plays only tapes of the
+        // microSD and a tape never goes on a disk drive: nothing is fetched or mounted.
+        chosen_ = kNoEntry;
+        view_ = View::Folder;
+        say(" CINTA POR RED: AUN NO SE PUEDE MONTAR");
+        char detail[kTnfsMaxPath + 64];
+        std::snprintf(detail, sizeof detail, "source=%u path=%s refused: a network tape cannot be mounted yet",
+                      source_, chosenPath);
+        event("menu_select", detail);
+        return;
+    }
     if (key == kKeyC) {
-        // menu-cinta (AC3): a TNFS folder lists disks only; none goes on C:.
+        // menu-cinta (AC3): a disk of a TNFS folder does not go on C:.
         chosen_ = kNoEntry;
         view_ = View::Folder;
         say(" UN DISCO NO VA EN C:");

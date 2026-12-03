@@ -3,7 +3,7 @@ author: Calaluis
 branch: fix/tnfs-stat-mudo
 status: in-review
 ---
-# Un STAT sin respuesta ya no vacía ni anula el listado TNFS (#132, CA2)
+# Listado TNFS: un STAT sin respuesta no lo anula y los .cas se muestran (#132, CA2 y CA1)
 
 ## Intent
 
@@ -36,10 +36,33 @@ Al abrir una carpeta TNFS, un STAT sin respuesta abortaba todo el listado con «
 - [x] GREEN de ambas, más `test_two_mute_stats_in_a_row_fail_the_listing` y `test_a_mute_stat_never_gives_an_empty_folder`.
 - [x] Mutación: quitar la guarda de carpeta vacía hace fallar `test_a_mute_stat_never_gives_an_empty_folder`.
 - [x] Regresión host: `ctest` 117 de 117 (MinGW ucrt64, Ninja, sin sanitizadores).
-- [ ] `ctest` con `-DRB_SANITIZE=ON` (lo corre la CI): no ejecutado aquí.
-- [ ] Compilación del firmware con ESP-IDF: no ejecutada. La línea `menu_open` usa formato fijo más añadido para no disparar `-Werror=format` en GCC.
+- [x] `ctest` con ASan/UBSan: CI 47015060073 en verde.
+- [x] Compilación del firmware con ESP-IDF: CI 47015060073 en verde. La línea `menu_open` usa formato fijo más añadido para no disparar `-Werror=format` en GCC.
 - [ ] CA2 en el 65XE con la placa FN32ROV-1.3-Q24: requiere autorización de flash.
 - [ ] CA4 (International Karate, otros formatos TNFS) en hardware: no ejecutado.
+
+## Instalación en la placa (2026-12-02, autorizada por el responsable)
+
+- CI: push 47015060073 (host ASan/UBSan y ESP-IDF en verde); manual 47015795698 sin PR, paquete `menu-sio-cinta` de `f8861b5`.
+- Zip `7a2fe9cc…1896f2`, igual al digest del artefacto; `sha256sum -c SHA256SUMS` y `firmware_package.py verify`: OK.
+- `esptool.py` 4.5.1 (PlatformIO, lanzado desde MSYS2), COM3, 65XE apagado y SIO desconectado. `write_flash` 3/3 «Hash of data verified»; `verify_flash` 3/3 «digest matched». NVS sin tocar.
+- Copia y registros: `D:\GitHub\Respaldos\FujiNet-RB-menu-sio-cinta-f8861b5\`.
+
+## Prueba en el 65XE con f8861b5 (2026-12-02, responsable)
+
+- Fuente 2 → `/Juegos_Calaluis/Roms_CAS` (457 `.cas`, 0 carpetas, según la web del servidor): el listado termina y muestra «CARPETA VACIA», sin «ERROR: SERVIDOR NO RESPONDE». Sin registro exportado: no se sabe si hubo STAT omitidos.
+- El responsable aclara que lo pedido era ver el contenido de la carpeta (CA1).
+
+## Ampliación: listar los .cas por TNFS (CA1, sin montaje)
+
+Decisión del responsable (2026-12-02): listar ya; montar en C: desde la red queda para ASDD (la casetera solo monta nombres de la microSD, `tape_deck.hpp`).
+
+- `tnfs_folder.cpp`, `kept()`: acepta `.cas` además de carpetas, `.atr` y `.xex`.
+- `menu_controller.cpp`, `onFolderPick()`: con un `.cas` de red, C o un número de unidad dicen « CINTA POR RED: AUN NO SE PUEDE MONTAR», no traen ni montan nada y registran `menu_select ... refused: a network tape cannot be mounted yet`.
+- `menu_catalog.hpp`: comentario actualizado.
+- [x] RED `test_cas_files_are_listed_with_the_atr_files` (esperado 3, fue 1) y `test_a_tnfs_tape_is_listed_but_not_mounted` (por aserción).
+- [x] GREEN y regresión host: `ctest` 117 de 117.
+- [ ] CI (ASan/UBSan, ESP-IDF) y prueba en el 65XE de esta ampliación.
 
 ## Siguiente paso
 

@@ -18,7 +18,7 @@ status: in-progress
 
 - [x] T1 `TnfsLoader::startTape`, tope de 512 KB (`kMaxTapeBytes`), `LoaderError::DemasiadoGrande`, fuente 1 rechazada.
 - [x] T2 `RoutedTapeFiles` (`rb_cassette`, solo cabecera).
-- [x] T3 `StoreTapeFiles` (`rb_menu`, solo cabecera) y `MemoryImageStore::kSlots` 9 → 10.
+- [x] T3 `StoreTapeFiles` (`main/store_tape_files.hpp`, solo cabecera) y `MemoryImageStore::kSlots` 9 → 10.
 - [x] T4 Menú: `Job::NetTape`, huecos `tapeSlot_` y `tapeIncomingSlot_`, textos, NVS con `C:` vacía para una cinta de red.
 - [x] T5 Cableado ESP32: `CassetteService::netTapes()`, `g_netTapes` en `main/menu_sio.cpp`. **Sin compilar con ESP-IDF**: lo hace el CI tras un push autorizado.
 - [x] T6 `ctest` completo y esta evidencia.
@@ -42,6 +42,15 @@ status: in-progress
 - **Sanitizadores ASan/UBSan: no ejecutados** (los corre el CI).
 - **Seguridad**: entrada no confiable = tamaño que anuncia el servidor TNFS; acotado por `kMaxTapeBytes` antes de reservar (`test_a_tape_over_512_kb_is_refused_without_memory`). Nombres `*tnfs*<n>`: un dígito, validado por `parseTnfsLocation`.
 - **Trazabilidad**: cada comportamiento nuevo tiene un CA (tabla siguiente).
+
+## CI
+
+- Push autorizado de `3153ab5`: CI 47155176353. **ESP-IDF build (esp32): verde.** Fallaron dos trabajos:
+  - Capas (ADR-002): `StoreTapeFiles` en `rb_menu` incluía `rb/cassette/...`, de una capa superior. Movido a
+    `main/store_tape_files.hpp` (precedente: `test_tape_gates` incluye `main/`). `tools/check_layering.py`: OK en local.
+  - Host ASan/UBSan (GCC de Linux, `-Werror=format-truncation`): `test_menu_cinta.cpp` copiaba `deck.last` (160 B)
+    a un búfer de 16 B. Búfer igualado. No lo detectó el GCC local.
+  - Tras la corrección: `ctest -j4` local 119 de 119. CI de la corrección: pendiente.
 
 ## Correspondencia criterio → prueba
 

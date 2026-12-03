@@ -5,6 +5,9 @@
 // open() opens the slot, so the loader cannot free it while the cassette reads it; close() closes it.
 // Three tapes at most (mounted, being mounted, leaving), in fixed adapters: no allocation (ADR-011).
 //
+// In main/ (ADR-002): it joins rb_menu (the store) and rb_cassette (TapeFiles), two layers that do not
+// include each other.
+//
 // open() and close() run on the cassette loop; read() on the loop and on the FSK loader's producer.
 // A slot's bytes never change while it is open, so reads need no lock.
 

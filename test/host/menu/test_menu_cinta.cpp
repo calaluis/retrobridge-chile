@@ -502,7 +502,7 @@ void test_the_slot_of_a_tnfs_tape_is_freed_when_it_leaves_c()
     rig.controller->setTapeDeck(&deck);
     chooseNetTape(rig);
     rig.settle(KC);
-    char first[16];
+    char first[sizeof deck.last];
     std::snprintf(first, sizeof first, "%s", deck.last);
     TEST_ASSERT_EQUAL_size_t(1, slotsInUse(rig.repository->memory()));
     deck.result = TapeState::Invalid;  // a refused new tape keeps the old one and its slot

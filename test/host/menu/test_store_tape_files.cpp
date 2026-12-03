@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "rb/menu/memory_image_store.hpp"
-#include "rb/menu/store_tape_files.hpp"
+#include "store_tape_files.hpp"
 #include "unity.h"
 
 using rb::cassette::TapeSource;

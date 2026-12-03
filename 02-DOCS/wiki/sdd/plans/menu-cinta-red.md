@@ -37,7 +37,7 @@ para la casetera, una `TapeSource` más.
   `*tnfs*0`..`*tnfs*9` siguen siendo de un dígito.
 - **`rb::cassette::RoutedTapeFiles(local, net, prefix)`** (nuevo, `rb_cassette`). `open` elige por prefijo; `close`
   devuelve cada fuente a quien la abrió.
-- **`rb::host::StoreTapeFiles(MemoryImageStore&)`** (nuevo, `rb_menu`). `open("*tnfs*<n>")` abre el hueco (lo marca
+- **`rb::host::StoreTapeFiles(MemoryImageStore&)`** (nuevo, `main/store_tape_files.hpp`: une `rb_menu` y `rb_cassette`, que ADR-002 no deja incluirse entre sí). `open("*tnfs*<n>")` abre el hueco (lo marca
   abierto: el cargador no lo libera) y lo envuelve en una de 3 `TapeSource` fijas, sin reservar. `close` cierra el hueco.
 - **`CassetteService::netTapes(TapeFiles&)`** (nuevo, antes de `start()`): la casetera abre con el enrutador.
 - **`MenuController`**: `Job::NetTape`; huecos `tapeSlot_` (cinta en `C:`) y `tapeIncomingSlot_` (la que llega).

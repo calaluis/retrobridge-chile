@@ -256,7 +256,7 @@ set_tests_properties(test_memory_image_store PROPERTIES FIXTURES_REQUIRED menu_i
 
 # menu-cinta-red: the cassette reads a tape brought over TNFS from its slot.
 rb_add_host_test(test_store_tape_files menu/test_store_tape_files.cpp)
-target_include_directories(test_store_tape_files PRIVATE ${rb_root}/components/rb_menu/include)
+target_include_directories(test_store_tape_files PRIVATE ${rb_root}/components/rb_menu/include ${rb_root}/main)
 target_link_libraries(test_store_tape_files PRIVATE rb_cassette Threads::Threads)
 
 # The listing of a TNFS folder: filter, order, 20 entries and display names (menu-tnfs T010).

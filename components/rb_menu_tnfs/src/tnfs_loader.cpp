@@ -131,6 +131,13 @@ public:
 
     bool begin(uint32_t size) override
     {
+        // menu-cinta-red (CA3.5): a tape over the limit is refused before any memory is asked for.
+        if (limit != 0 && size > limit) {
+            buffer = ImageBuffer{};
+            tooBig = true;
+            asked = size;
+            return false;
+        }
         // Called again, from offset 0, after a silent reconnection.
         if (!buffer.valid() || buffer.size() != size) {
             buffer = ImageBuffer{};
@@ -156,6 +163,8 @@ public:
     }
 
     ImageBuffer buffer;
+    uint32_t limit = 0;  // the largest size accepted; 0 = none
+    bool tooBig = false;
     bool noMemory = false;
     uint32_t asked = 0;
     uint32_t received = 0;  // every byte that arrived, a re-read after a reconnection too
@@ -216,6 +225,11 @@ uint32_t TnfsLoader::startList(unsigned source, const char* path, std::size_t le
 uint32_t TnfsLoader::startFetch(unsigned source, const char* path, std::size_t length) noexcept
 {
     return start(Kind::Fetch, source, path, length);
+}
+
+uint32_t TnfsLoader::startTape(unsigned source, const char* path, std::size_t length) noexcept
+{
+    return start(Kind::Tape, source, path, length);
 }
 
 uint32_t TnfsLoader::startXex(unsigned source, const char* path, std::size_t length) noexcept
@@ -473,6 +487,10 @@ void TnfsLoader::execute(const Job& job, Outcome& out)
         readLocal(job, out);
         return;
     }
+    if (job.kind == Kind::Tape && (source < 2 || source > kMaxSource)) {
+        setError(status, LoaderError::NoSePudoAbrir, "fuente %u: una cinta por red solo viene de TNFS", source);
+        return;
+    }
     if (source == kRestore && !useServer(job)) {
         setError(status, LoaderError::NoEncontrado, "restauracion sin enlace o sin servidor");
         return;
@@ -594,7 +612,13 @@ void TnfsLoader::fetch(const Job& job, TnfsClient& client, Outcome& out)
 {
     LoaderStatus& status = out.status;
     Sink sink(*this, job.number, memory_);
+    sink.limit = job.kind == Kind::Tape ? kMaxTapeBytes : 0;
     const TnfsResult read = client.readWholeReadOnly(job.path, sink);
+    if (sink.tooBig) {
+        setError(status, LoaderError::DemasiadoGrande, "cinta %s de %lu bytes (maximo %lu)", job.path,
+                 static_cast<unsigned long>(sink.asked), static_cast<unsigned long>(kMaxTapeBytes));
+        return;
+    }
     if (sink.noMemory) {
         setError(status, LoaderError::NoCabe, "sin memoria: la reserva de %lu bytes para %s fallo",
                  static_cast<unsigned long>(sink.asked), job.path);

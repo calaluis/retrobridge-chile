@@ -150,7 +150,8 @@ bool CassetteService::start() noexcept
                          : "not used (DATA IN not driven)");
 #endif
     commands_ = new (commandsStorage_) rb::cassette::CassetteCommands(
-        player_, loader_, files_, rb::core::Span<rb::cassette::CasSegment>(tableA_, kSegments),
+        player_, loader_, routed_ ? static_cast<rb::cassette::TapeFiles&>(*routed_) : files_,
+        rb::core::Span<rb::cassette::CasSegment>(tableA_, kSegments),
         rb::core::Span<rb::cassette::CasSegment>(tableB_, kSegments));
 #if CONFIG_RB_CAS_ENGINE_FUJINET
     if (fujiEngine_) {

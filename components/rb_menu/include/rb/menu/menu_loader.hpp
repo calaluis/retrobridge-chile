@@ -19,6 +19,9 @@ namespace rb::host {
 // Longest path a TNFS request carries (rb::net_tnfs::kMaxPath; tnfs_loader.cpp checks).
 constexpr std::size_t kTnfsMaxPath = 255;
 
+// menu-cinta-red (clarify 2): the largest tape brought over TNFS, 512 KB.
+constexpr uint32_t kMaxTapeBytes = 512u * 1024u;
+
 enum class LoaderError : uint8_t {
     NoResponde,     // no answer, a malformed answer, or the link failed
     NoEncontrado,   // the server name does not resolve, or the source has no server
@@ -29,6 +32,8 @@ enum class LoaderError : uint8_t {
     // menu-tnfs-persistente T3. Appended: the values above keep their numbers.
     NoExiste,       // only when the server answered STAT or OPEN of the path with ENOENT
     NoCabe,         // the image does not fit: no memory, no free slot, too large for a disk
+    // menu-cinta-red (CA3.5). Appended: a tape larger than the tape limit, refused before any memory.
+    DemasiadoGrande,
 };
 
 struct LoaderStatus {
@@ -64,6 +69,9 @@ public:
     // wrapped disk; `bytes`, `sha256` and `segments` describe the .xex itself. Reading and
     // wrapping allocate, so they run on the loader thread.
     virtual uint32_t startXex(unsigned source, const char* path, std::size_t length) noexcept = 0;
+    // menu-cinta-red: as startFetch, for a .cas of a TNFS source (2..8) no larger than kMaxTapeBytes.
+    // A larger one gives DemasiadoGrande before any memory is asked for; source 1 gives NoSePudoAbrir.
+    virtual uint32_t startTape(unsigned source, const char* path, std::size_t length) noexcept = 0;
     // menu-tnfs-persistente T4 (AC9): as startFetch / startXex, but at the server `server` (the
     // name remembered with the drive, 1..32 bytes) and not at a source: a restore asks the server
     // the image came from, whatever the sources name now. The session is the loader's own, apart

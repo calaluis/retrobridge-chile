@@ -55,6 +55,10 @@ struct StepLoader final : rb::host::MenuLoader {
     {
         return add(false, false, "", path, length);
     }
+    uint32_t startTape(unsigned, const char* path, std::size_t length) noexcept override
+    {
+        return add(false, false, "", path, length);
+    }
     uint32_t startFetchAt(const char* server, const char* path, std::size_t length) noexcept override
     {
         return add(true, false, server, path, length);

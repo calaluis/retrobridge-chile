@@ -111,6 +111,8 @@ public:
     uint32_t startList(unsigned source, const char* path, std::size_t length) noexcept override;
     uint32_t startFetch(unsigned source, const char* path, std::size_t length) noexcept override;
     uint32_t startXex(unsigned source, const char* path, std::size_t length) noexcept override;
+    uint32_t startTape(unsigned source, const char* path, std::size_t length) noexcept override;
+    static constexpr uint32_t kMaxTapeBytes = rb::host::kMaxTapeBytes;
     uint32_t startFetchAt(const char* server, const char* path, std::size_t length) noexcept override;
     uint32_t startXexAt(const char* server, const char* path, std::size_t length) noexcept override;
 
@@ -135,7 +137,7 @@ public:
     static constexpr std::size_t kMaxServer = 32;  // MenuSources::kMaxName
 
 private:
-    enum class Kind : uint8_t { List, Fetch, Xex };
+    enum class Kind : uint8_t { List, Fetch, Xex, Tape };  // Tape: a Fetch no larger than kMaxTapeBytes
     enum class State : uint8_t { None, Pending, Running, Done };
     struct Job {
         Kind kind = Kind::List;

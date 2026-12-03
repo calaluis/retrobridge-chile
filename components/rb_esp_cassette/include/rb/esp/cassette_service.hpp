@@ -35,6 +35,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -46,6 +47,7 @@
 #include "rb/cassette/cassette_tick.hpp"
 #include "rb/cassette/discard_outputs.hpp"
 #include "rb/cassette/fsk_loader.hpp"
+#include "rb/cassette/routed_tape_files.hpp"
 #include "rb/cassette/stdio_tape_files.hpp"
 #include "rb/esp/esp_data_in.hpp"
 #include "rb/fujinet/esp_fsk_engine.hpp"
@@ -99,6 +101,10 @@ public:
 #endif
     }
 
+    // Before start() (menu-cinta-red): tape names starting with `prefix` ("*tnfs*<n>", tapes brought
+    // over TNFS and held in memory) open through `net`; every other name opens on the microSD as before.
+    void netTapes(rb::cassette::TapeFiles& net, const char* prefix) noexcept { routed_.emplace(files_, net, prefix); }
+
     // Reserves the memory and starts both tasks. False if PSRAM or the tasks are missing.
     bool start() noexcept;
     bool started() const noexcept { return commands_ != nullptr; }
@@ -132,6 +138,7 @@ private:
     EspMotorIn& motor_;
     EspDataIn& dataIn_;
     rb::cassette::StdioTapeFiles files_;
+    std::optional<rb::cassette::RoutedTapeFiles> routed_;  // netTapes(): microSD and network tapes
     rb::cassette::FskLoader loader_;
     rb::cassette::CassettePlayer player_{loader_};
     rb::cassette::DiscardByteOut bytes_;

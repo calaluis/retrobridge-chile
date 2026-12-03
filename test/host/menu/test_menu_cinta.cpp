@@ -292,27 +292,242 @@ void test_c_with_a_tnfs_disk_says_a_disk_does_not_go_on_c()
     TEST_ASSERT_NULL(rig.controller->tapeName());
 }
 
-// Issue #132 (CA1): a .cas of a TNFS folder is listed; C: cannot take a tape from the network
-// yet, so neither C nor a drive number mounts or fetches anything, and the line says why.
-void test_a_tnfs_tape_is_listed_but_not_mounted()
+// --- menu-cinta-red (Issue #132, CA3): a tape of a TNFS folder goes on C: ---------------
+
+void restoreWith(Rig& rig, const rb::host::DriveMemory& memory);
+rb::host::DriveMemory tapeMemory(const char* tape);
+constexpr uint8_t KBREAK = rb::host::kMenuBreakKey;
+
+constexpr const char* kNetTape = "/Cintas/Juego (1985)[a].cas";
+constexpr const char* kNetShown = "JUEGO (1985)[A].CAS";
+
+// Opens /Cintas on source 2 and chooses its first entry, as the user does: 2, B, then A.
+void chooseNetTape(Rig& rig)
+{
+    rig.walk({K2, KB});  // /Cintas
+    rig.press(KA);       // the first entry, waiting for C or a drive
+}
+
+bool fetched(const Rig& rig)
+{
+    for (const auto& entry : rig.server.log()) {
+        if (entry.isOpen) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// CA3.1: C brings the tape whole and puts it on C: by the name of its slot; the line and the log
+// say it as for a tape of the microSD.
+void test_c_puts_a_tnfs_tape_on_c()
 {
     Rig rig;
     FakeTapeDeck deck;
-    rig.server.addFile("/Cintas/Juego (1985)[a].cas", Bytes(256, 0x55));
+    rig.server.addFile(kNetTape, Bytes(256, 0x55));
     rig.start();
     rig.controller->setTapeDeck(&deck);
-    rig.walk({K2, KB});  // /Cintas
-    rig.press(KA);  // JUEGO (1985)[A].CAS, listed and waiting for a drive
-    MenuReply refused = rig.settle(KC);
-    assert_line(refused, kListMessage, " CINTA POR RED: AUN NO SE PUEDE MONTAR");
-    rig.press(KA);
-    refused = rig.settle(K1);
-    assert_line(refused, kListMessage, " CINTA POR RED: AUN NO SE PUEDE MONTAR");
+    chooseNetTape(rig);
+    const MenuReply mounted = rig.settle(KC);
+    assert_line(mounted, kListMessage, " CINTA EN C:, ENCIENDE CON START");
+    TEST_ASSERT_TRUE(fetched(rig));
+    TEST_ASSERT_EQUAL_INT(1, deck.accepted);
+    TEST_ASSERT_EQUAL_INT(0, std::strncmp(deck.last, "*tnfs*", 6));
+    TEST_ASSERT_EQUAL_STRING(kNetShown, rig.controller->tapeName());
+    TEST_ASSERT_EQUAL_size_t(1, slotsInUse(rig.repository->memory()));
+    char event[96];
+    std::snprintf(event, sizeof event, "C: name=%s mounted gates=1", kNetShown);
+    TEST_ASSERT_TRUE(rig.events.has(event));
+    assert_line(rig.settle(KBREAK), rb::host::kMainTape, tapeLine(kNetShown).c_str());
+}
+
+// CA3.1 (gates closed): the tape goes on C: and the line says it cannot load yet, as a local one.
+void test_a_tnfs_tape_without_the_gates_mounts_with_a_warning()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    deck.gates = false;
+    rig.server.addFile(kNetTape, Bytes(256, 0x55));
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    chooseNetTape(rig);
+    assert_line(rig.settle(KC), kListMessage, " CINTA EN C:, AUN NO PUEDE CARGARSE");
+    TEST_ASSERT_EQUAL_STRING(kNetShown, rig.controller->tapeName());
+}
+
+// CA3.7: a tape of the network is not remembered: the card keeps C: empty (NVS format unchanged).
+void test_a_tnfs_tape_is_saved_as_an_empty_c()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    rig.server.addFile(kNetTape, Bytes(256, 0x55));
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    restoreWith(rig, tapeMemory("KARATE.CAS"));
+    chooseNetTape(rig);
+    rig.settle(KC);
+    TEST_ASSERT_EQUAL_STRING(kNetShown, rig.controller->tapeName());
+    TEST_ASSERT_TRUE(rig.controller->memoryChanged());
+    rb::host::DriveMemory saved;
+    rig.controller->snapshot(saved);
+    TEST_ASSERT_EQUAL_STRING("", saved.tape());
+}
+
+// CA3.6: a drive number refuses a tape of the network; nothing is brought or mounted.
+void test_a_drive_number_refuses_a_tnfs_tape()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    rig.server.addFile(kNetTape, Bytes(256, 0x55));
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    chooseNetTape(rig);
+    assert_line(rig.settle(K1), kListMessage, " UNA CINTA VA EN C: (ELIGELA Y PULSA C)");
+    TEST_ASSERT_FALSE(fetched(rig));
+    TEST_ASSERT_EQUAL_INT(0, deck.mounts);
+    TEST_ASSERT_NULL(rig.controller->driveName(1));
+    TEST_ASSERT_NULL(rig.controller->tapeName());
+}
+
+// CA3.5: a tape over 512 KB is refused before it is brought; C: stays.
+void test_a_tnfs_tape_over_512_kb_is_refused()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    rig.server.addFile(kNetTape, Bytes(524289, 0x55));
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    chooseNetTape(rig);
+    assert_line(rig.settle(KC), kListMessage, " CINTA DEMASIADO GRANDE");
     TEST_ASSERT_EQUAL_INT(0, deck.mounts);
     TEST_ASSERT_NULL(rig.controller->tapeName());
-    for (const auto& entry : rig.server.log()) {
-        TEST_ASSERT_FALSE(entry.isOpen);  // nothing was fetched
+    TEST_ASSERT_EQUAL_size_t(0, slotsInUse(rig.repository->memory()));
+}
+
+// CA3.3: a tape that cannot be brought says why with the TNFS texts; C: stays.
+void test_a_tnfs_tape_that_cannot_be_brought_leaves_c_as_it_was()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    rig.server.addFile(kNetTape, Bytes(256, 0x55));
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    chooseNetTape(rig);
+    rig.server.remove(kNetTape);  // gone between the listing and the C
+    assert_line(rig.settle(KC), kListMessage, " ERROR: NO SE PUDO ABRIR");
+    TEST_ASSERT_EQUAL_INT(0, deck.mounts);
+    TEST_ASSERT_NULL(rig.controller->tapeName());
+    TEST_ASSERT_EQUAL_size_t(0, slotsInUse(rig.repository->memory()));
+    for (unsigned n = 1; n <= 8; ++n) {
+        TEST_ASSERT_NULL(rig.controller->driveName(n));
     }
+}
+
+// CA3.4: a tape the cassette refuses (not a valid .cas) leaves C: as it was and frees its slot.
+void test_a_tnfs_tape_the_cassette_refuses_frees_its_slot()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    deck.result = TapeState::Invalid;
+    rig.server.addFile(kNetTape, Bytes(256, 0x55));
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    chooseNetTape(rig);
+    assert_line(rig.settle(KC), kListMessage, " CINTA NO VALIDA");
+    TEST_ASSERT_NULL(rig.controller->tapeName());
+    awaitSlots(rig.repository->memory(), 0);
+    deck.result = TapeState::NoMemory;
+    chooseNetTape(rig);
+    assert_line(rig.settle(KC), kListMessage, " SIN MEMORIA PARA LA CINTA");
+    awaitSlots(rig.repository->memory(), 0);
+}
+
+// A busy cassette: the tape is not mounted and its slot is freed.
+void test_a_busy_cassette_frees_the_tnfs_tape()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    deck.busy = true;
+    rig.server.addFile(kNetTape, Bytes(256, 0x55));
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    chooseNetTape(rig);
+    assert_line(rig.settle(KC), kListMessage, " CASETERA OCUPADA, REPITE EN UN RATO");
+    TEST_ASSERT_NULL(rig.controller->tapeName());
+    awaitSlots(rig.repository->memory(), 0);
+}
+
+// Without a cassette in the package, nothing is brought.
+void test_no_cassette_refuses_a_tnfs_tape()
+{
+    Rig rig;
+    rig.server.addFile(kNetTape, Bytes(256, 0x55));
+    rig.start();
+    chooseNetTape(rig);
+    assert_line(rig.settle(KC), kListMessage, " CASETERA NO DISPONIBLE");
+    TEST_ASSERT_FALSE(fetched(rig));
+}
+
+// CA3.2: Esc while the cassette reads the tape cancels it; C: stays and the new slot is freed.
+void test_esc_while_the_cassette_reads_a_tnfs_tape_frees_its_slot()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    deck.pendingFor = 100000;
+    rig.server.addFile(kNetTape, Bytes(256, 0x55));
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    chooseNetTape(rig);
+    MenuReply reply = rig.press(KC);
+    for (int i = 0; i < 200 && deck.accepted == 0; ++i) {
+        reply = rig.press(kPoll);  // until the tape is brought and given to the cassette
+    }
+    TEST_ASSERT_EQUAL_INT(1, deck.accepted);
+    TEST_ASSERT_EQUAL_UINT8(rb::host::kMenuActionWait, reply.action());
+    rig.press(KESC);
+    TEST_ASSERT_EQUAL_INT(1, deck.cancels);
+    TEST_ASSERT_NULL(rig.controller->tapeName());
+    awaitSlots(rig.repository->memory(), 0);
+}
+
+// A new tape frees the slot of the tape it replaces only once it is on C:; taking the tape out
+// or putting a tape of the microSD in its place frees it too.
+void test_the_slot_of_a_tnfs_tape_is_freed_when_it_leaves_c()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    rig.server.addFile(kNetTape, Bytes(256, 0x55));
+    rig.server.addFile("/Cintas/Otra.cas", Bytes(300, 0x66));
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    chooseNetTape(rig);
+    rig.settle(KC);
+    char first[16];
+    std::snprintf(first, sizeof first, "%s", deck.last);
+    TEST_ASSERT_EQUAL_size_t(1, slotsInUse(rig.repository->memory()));
+    deck.result = TapeState::Invalid;  // a refused new tape keeps the old one and its slot
+    rig.press(KB);  // OTRA.CAS
+    rig.settle(KC);
+    awaitSlots(rig.repository->memory(), 1);
+    TEST_ASSERT_EQUAL_STRING(kNetShown, rig.controller->tapeName());
+    deck.result = TapeState::Ready;  // a new one on C: frees the old slot
+    rig.press(KB);
+    rig.settle(KC);
+    TEST_ASSERT_EQUAL_STRING("OTRA.CAS", rig.controller->tapeName());
+    TEST_ASSERT_TRUE(std::strcmp(first, deck.last) != 0);
+    awaitSlots(rig.repository->memory(), 1);
+    rig.settle(KBREAK);  // back to the main screen
+    rig.press(KU);
+    rig.settle(KC);  // out of C:
+    TEST_ASSERT_NULL(rig.controller->tapeName());
+    awaitSlots(rig.repository->memory(), 0);
+    chooseNetTape(rig);  // and a tape of the microSD in place of a network one
+    rig.settle(KC);
+    TEST_ASSERT_EQUAL_size_t(1, slotsInUse(rig.repository->memory()));
+    rig.settle(KBREAK);
+    mountTape(rig, KC);
+    TEST_ASSERT_EQUAL_STRING("KARATE.CAS", rig.controller->tapeName());
+    awaitSlots(rig.repository->memory(), 0);
 }
 
 // AC4: U then C takes the tape out; the line says C: SIN CINTA.
@@ -938,6 +1153,16 @@ int main(void)
     RUN_TEST(test_a_after_a_replacement_cancelled_with_break_does_not_boot);
     RUN_TEST(test_a_after_a_cancel_whose_old_tape_does_not_come_back_does_not_boot);
     RUN_TEST(test_the_main_screen_has_the_tape_help_line);
-    RUN_TEST(test_a_tnfs_tape_is_listed_but_not_mounted);
+    RUN_TEST(test_c_puts_a_tnfs_tape_on_c);
+    RUN_TEST(test_a_tnfs_tape_without_the_gates_mounts_with_a_warning);
+    RUN_TEST(test_a_tnfs_tape_is_saved_as_an_empty_c);
+    RUN_TEST(test_a_drive_number_refuses_a_tnfs_tape);
+    RUN_TEST(test_a_tnfs_tape_over_512_kb_is_refused);
+    RUN_TEST(test_a_tnfs_tape_that_cannot_be_brought_leaves_c_as_it_was);
+    RUN_TEST(test_a_tnfs_tape_the_cassette_refuses_frees_its_slot);
+    RUN_TEST(test_a_busy_cassette_frees_the_tnfs_tape);
+    RUN_TEST(test_no_cassette_refuses_a_tnfs_tape);
+    RUN_TEST(test_esc_while_the_cassette_reads_a_tnfs_tape_frees_its_slot);
+    RUN_TEST(test_the_slot_of_a_tnfs_tape_is_freed_when_it_leaves_c);
     return UNITY_END();
 }

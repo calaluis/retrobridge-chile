@@ -254,6 +254,11 @@ target_compile_definitions(test_memory_image_store PRIVATE RB_TEST_MENU_DIR="${r
 target_link_libraries(test_memory_image_store PRIVATE Threads::Threads)
 set_tests_properties(test_memory_image_store PROPERTIES FIXTURES_REQUIRED menu_images)
 
+# menu-cinta-red: the cassette reads a tape brought over TNFS from its slot.
+rb_add_host_test(test_store_tape_files menu/test_store_tape_files.cpp)
+target_include_directories(test_store_tape_files PRIVATE ${rb_root}/components/rb_menu/include)
+target_link_libraries(test_store_tape_files PRIVATE rb_cassette Threads::Threads)
+
 # The listing of a TNFS folder: filter, order, 20 entries and display names (menu-tnfs T010).
 # The local list: up to 999 .atr names (menu-navegacion N002).
 rb_add_host_test(test_menu_catalog menu/test_menu_catalog.cpp ${rb_root}/components/rb_menu/src/menu_catalog.cpp)
@@ -324,6 +329,10 @@ target_link_libraries(test_cassette_commands PRIVATE rb_cassette)
 rb_add_host_test(test_stdio_tape_files cassette/test_stdio_tape_files.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(test_stdio_tape_files PRIVATE rb_cassette Threads::Threads)
+
+# menu-cinta-red: the cassette opens network tapes by a reserved name, every other name on the microSD.
+rb_add_host_test(test_routed_tape_files cassette/test_routed_tape_files.cpp)
+target_link_libraries(test_routed_tape_files PRIVATE rb_cassette)
 rb_add_host_test(test_fsk_symbol_feed cassette/test_fsk_symbol_feed.cpp)
 target_link_libraries(test_fsk_symbol_feed PRIVATE rb_cassette Threads::Threads)
 

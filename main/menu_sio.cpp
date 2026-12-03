@@ -42,6 +42,7 @@
 #include "rb/menu/network_gate.hpp"
 #include "rb/menu/sio_power_watch.hpp"
 #include "rb/menu/startup_flags.hpp"
+#include "rb/menu/store_tape_files.hpp"
 #include "rb/menu/storage_reason.hpp"
 #include "rb/sio/sio_line_transport.hpp"
 #include "rb/sio/sio_session.hpp"
@@ -141,6 +142,8 @@ public:
 
 WifiGate g_wifiGate;
 rb::host::HostImageRepository g_repository{rb::esp::SdCardStorage::kMountPoint, g_menuImage};
+// menu-cinta-red: the cassette reads a tape brought over TNFS from its slot of g_repository's memory.
+rb::host::StoreTapeFiles g_netTapes{g_repository.memory()};
 rb::esp::EspSioUart* g_line = nullptr;
 rb::sio::SioLineTransport* g_transport = nullptr;
 rb::host::MenuCatalog* g_catalog = nullptr;  // ~129 KB: PSRAM; read and written only by the SIO task after start()
@@ -1027,6 +1030,7 @@ static void startCassette(bool sdMounted, rb::esp::CassetteService& cassette, rb
             ESP_LOGW(kTag, "cas: DATA IN no compartido; la cinta no sale por SIO");
         }
     }
+    cassette.netTapes(g_netTapes, rb::host::kTnfsLocationPrefix);  // menu-cinta-red: before start()
     const bool started = cassette.start();
     ESP_LOGI(kTag, "PSRAM libre despues de la casetera: %u B (bloque mayor %u B); RAM interna libre %u B",
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),

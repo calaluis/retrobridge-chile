@@ -1,14 +1,15 @@
 #pragma once
 
-// MemoryImageStore of retrobridge_host (menu-tnfs T009, M41-2): nine slots
-// (one per drive D1..D8 and one more being validated) that hold whole images
-// brought over TNFS. Each slot exposes an ImageByteSource over its bytes, so a
+// MemoryImageStore of retrobridge_host (menu-tnfs T009, M41-2): ten slots
+// (one per drive D1..D8, one more being validated, and the tape on C:,
+// menu-cinta-red) that hold whole images brought over TNFS. Each slot exposes an ImageByteSource over its bytes, so a
 // drive serves them like any other image; HostImageRepository opens slot n
 // under the reserved location "*tnfs*<n>".
 //
 // Ownership follows the H1 rules of ImageRepository: a slot is never freed
 // while its source is open or attached to a drive. adopt() and release() run on
-// the loader thread; open(), close() and the reads run on the SIO thread. The
+// the loader thread; open(), close() and the reads run on the SIO thread (and, for
+// a tape, on the cassette's tasks through StoreTapeFiles). The
 // mutex guards the slot states; a slot's bytes never change while it is in use,
 // and the memory of a released slot is freed outside the lock. The SIO-thread
 // calls do not allocate (ADR-011).
@@ -83,13 +84,15 @@ private:
 
 class MemoryImageStore {
 public:
-    static constexpr std::size_t kSlots = 8 + 1;
+    // D1..D8, one being validated, and one for the tape on C: (menu-cinta-red): a new tape comes into
+    // the validating slot while the old one keeps its own until the new one is on C:.
+    static constexpr std::size_t kSlots = 8 + 1 + 1;
 
     MemoryImageStore() = default;
     MemoryImageStore(const MemoryImageStore&) = delete;
     MemoryImageStore& operator=(const MemoryImageStore&) = delete;
 
-    // Takes the bytes of a whole image into a free slot. NoFreeSlot when the nine
+    // Takes the bytes of a whole image into a free slot. NoFreeSlot when all ten
     // are in use; InvalidArgument for a buffer that was never allocated.
     rb::core::Result<std::size_t> adopt(ImageBuffer&& bytes)
     {

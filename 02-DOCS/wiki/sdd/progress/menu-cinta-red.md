@@ -50,7 +50,9 @@ status: in-progress
     `main/store_tape_files.hpp` (precedente: `test_tape_gates` incluye `main/`). `tools/check_layering.py`: OK en local.
   - Host ASan/UBSan (GCC de Linux, `-Werror=format-truncation`): `test_menu_cinta.cpp` copiaba `deck.last` (160 B)
     a un búfer de 16 B. Búfer igualado. No lo detectó el GCC local.
-  - Tras la corrección: `ctest -j4` local 119 de 119. CI de la corrección: pendiente.
+  - Tras la corrección: `ctest -j4` local 119 de 119.
+- Push autorizado de `9ff779f`: CI 47156988952 **en verde**: host ASan/UBSan, capas y avisos de terceros, ESP-IDF (esp32).
+  Los paquetes de firmware se omiten en un push; se generan con una ejecución manual.
 
 ## Correspondencia criterio → prueba
 
@@ -76,6 +78,5 @@ casetera, otra `TapeSource`: juega solo en las mismas condiciones que una de la 
 
 ## Pendiente
 
-- Compilación ESP-IDF y ASan/UBSan en el CI: requiere push autorizado.
 - CA3.9 en el 65XE con la placa FN32ROV-1.3-Q24: requiere autorización de flash y prueba física.
 - Revisión del responsable.

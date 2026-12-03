@@ -65,7 +65,7 @@ Decisión del responsable (2026-12-02): listar ya; montar en C: desde la red que
 - [x] CI manual 47018279057 sobre `71a2c5d` en verde (ASan/UBSan, ESP-IDF, paquetes).
 - [x] Instalación (2026-12-02, autorizada): zip `488f081b…c8dafb` igual al digest; `SHA256SUMS` 18/18 y `firmware_package.py verify` OK; COM3, 65XE apagado y SIO desconectado; `write_flash` 3/3 y `verify_flash` 3/3; NVS sin tocar. Copia en `Respaldos\FujiNet-RB-menu-sio-cinta-71a2c5d\`.
 - [x] Prueba en el 65XE con `71a2c5d` (2026-12-02, responsable): ROMS_CAS muestra la lista de `.cas` (CA1). Montar uno en C: no es posible, como se decidió; el aviso exacto y el total «MOSTRANDO 20 DE n» no se registraron.
-- [ ] CA3 (montar en C: un `.cas` traído por TNFS): carril ASDD `menu-cinta-red` (spec, plan y progreso en `02-DOCS/wiki/sdd/`), rama `feat/cinta-por-red`; host en verde, 65XE pendiente.
+- [x] CA3 (montar en C: un `.cas` traído por TNFS): carril ASDD `menu-cinta-red` (spec, plan y progreso en `02-DOCS/wiki/sdd/`), rama `feat/cinta-por-red`; host en verde; 65XE con `1dc7978`: carga y corre (2026-12-03).
 
 ## Siguiente paso
 

@@ -78,7 +78,15 @@ status: in-progress
   - VERDE: esa prueba y `ctest -j4` 119 de 119. Cuatro pruebas de red ajustadas: el mensaje va ahora en la pantalla
     principal, y para elegir otra cinta hay que volver a entrar en la carpeta.
   - Mutación: quitar el cambio de vista hace fallar 3 pruebas. Código restaurado.
-  - Pendiente: CI, paquete, flash y repetir CA3.9 en el 65XE (cada paso con autorización).
+  - CI 47169504733 en verde sobre `1dc7978`.
+- **CA3.9 con `1dc7978`: PASA** (2026-12-03). Paquete `menu-sio-cinta` (CI manual 47170875875), zip
+  sha256 `7383572a15d1b60b9cdbbe02fa0ce26f0f081bed5928f704a8eb6202280b6e84` igual al digest, SHA256SUMS 18 de 18,
+  `firmware_package.py verify` OK. Flash por COM3 en FN32ROV-1.3-Q24: escritura 3/3, verificación 3/3, NVS intacta.
+  Respaldo `71a2c5d` conservado. El responsable: «Cargó y corre».
+  - Registro COM3 (`Respaldos/FujiNet-RB-menu-sio-cinta-1dc7978/serial-ca39.log`, sin datos de red):
+    `menu_fetch source=2 path=/Juegos_Calaluis/Roms_CAS/Bruce Lee (1984)(Datasoft)(US).cas bytes=35996 slot=0 tape=1`;
+    `drive memory version 1 saved in 73 ms`; `menu_mount D1=empty (tape boot)`;
+    `DATA IN diag: toma confirmada tras 23 ms`, `MOTOR on`.
 
 ## Correspondencia criterio → prueba
 
@@ -92,7 +100,7 @@ status: in-progress
 | CA3.6 | `test_a_drive_number_refuses_a_tnfs_tape` |
 | CA3.7 | `test_a_tnfs_tape_is_saved_as_an_empty_c` |
 | CA3.8 | resto de `test_menu_cinta` y `test_cas_tape_deck` sin cambios, en verde |
-| CA3.9 | pendiente: 65XE, requiere autorización de flash |
+| CA3.9 | 65XE con `1dc7978`: pasa (Bruce Lee por TNFS, carga y corre) |
 
 Además: `test_the_slot_of_a_tnfs_tape_is_freed_when_it_leaves_c` (cambio, rechazo, expulsión y cinta local encima),
 `test_no_cassette_refuses_a_tnfs_tape`, `test_a_disk_over_512_kb_is_still_brought`, `test_a_tape_of_source_1_is_refused`.
@@ -104,5 +112,4 @@ casetera, otra `TapeSource`: juega solo en las mismas condiciones que una de la 
 
 ## Pendiente
 
-- CA3.9 en el 65XE: falló (« GUARDANDO» sin fin). Falta el registro del ESP32 para diagnosticar.
 - Revisión del responsable.

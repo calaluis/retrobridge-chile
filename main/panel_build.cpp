@@ -24,6 +24,7 @@ void buildPanel(rb::diag::PanelState& state, const rb::host::MenuController& men
     copyName(state.package, sizeof state.package, in.package);
     copyName(state.version, sizeof state.version, in.version);
     state.sdPresent = in.sdPresent;
+    state.sdMb = in.sdPresent ? in.sdMb : 0;
     for (unsigned n = 1; n <= rb::diag::PanelState::kDrives; ++n) {
         rb::diag::PanelState::Drive& d = state.drives[n - 1];
         const char* name = menu.driveName(n);

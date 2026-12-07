@@ -154,11 +154,32 @@ void test_the_worst_case_fits_4096_bytes(void)
     }
     std::memset(s.tape.name, '"', sizeof s.tape.name - 1);
     s.tape.name[sizeof s.tape.name - 1] = '\0';
+    s.sdMb = 4294967295u;
+    s.hasRssi = true;
+    s.rssi = -128;
     char out[4096];
     const std::size_t n = formatState(s, r, out, sizeof out);
     TEST_ASSERT_GREATER_THAN(0u, n);
     TEST_ASSERT_LESS_THAN(sizeof out, n);
     TEST_ASSERT_TRUE(looksLikeJson(std::string(out, n)));
+}
+
+// E1 revision 4: the card's capacity and the signal; neither when unknown.
+void test_capacity_and_signal_appear_only_when_known(void)
+{
+    Redactor r;
+    PanelState s = sample(false);
+    std::string j = format(s, r);
+    TEST_ASSERT_NULL(std::strstr(j.c_str(), "sd_mb"));
+    TEST_ASSERT_NULL(std::strstr(j.c_str(), "rssi"));
+    s.sdMb = 30436;
+    s.hasRssi = true;
+    s.rssi = -67;
+    j = format(s, r);
+    TEST_ASSERT_TRUE_MESSAGE(looksLikeJson(j), j.c_str());
+    TEST_ASSERT_NOT_NULL(std::strstr(j.c_str(), "\"rssi\":-67,\"sd\":true,\"sd_mb\":30436,"));
+    s.rssi = 0;
+    TEST_ASSERT_NOT_NULL(std::strstr(format(s, r).c_str(), "\"rssi\":0,"));
 }
 
 // A buffer too small gives 0, never a cut JSON.
@@ -270,6 +291,7 @@ int main(void)
     RUN_TEST(test_quotes_backslashes_and_odd_bytes_stay_inside_their_string);
     RUN_TEST(test_network_looking_names_are_redacted);
     RUN_TEST(test_the_worst_case_fits_4096_bytes);
+    RUN_TEST(test_capacity_and_signal_appear_only_when_known);
     RUN_TEST(test_a_small_buffer_gives_nothing);
     RUN_TEST(test_a_bad_source_count_is_clamped);
     RUN_TEST(test_every_field_shows_its_own_value);

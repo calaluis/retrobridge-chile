@@ -192,6 +192,7 @@ const rb::esp::CassetteService* g_cassetteDiag = nullptr;  // diagnostics only (
 EspTapeDeck* g_tape = nullptr;                     // finish() creates it; then the SIO task only
 bool g_tapeApplied = false;                        // SIO task only
 std::atomic<bool> g_sdMounted{false};              // finish() sets it; the web panel reads it (E1)
+std::atomic<uint32_t> g_sdMb{0};                   // finish() sets it; the web panel reads it (E1 rev. 4)
 rb::host::StartupFlags g_startup;                  // finish(): publishTape(), then publishPlan()
 rb::esp::EspMotorIn* g_motor = nullptr;            // finish(), before publishTape(); reads off without M3a
 // "The tape played to its end" (menu-cinta T9a.7, requirement 2): the cassette task publishes it every tick
@@ -548,6 +549,7 @@ __attribute__((noinline)) void publishPanelState()
     in.package = kTapeOutput ? "menu-sio-cinta" : "menu-sio";
     in.version = esp_app_get_description()->version;
     in.sdPresent = g_sdMounted.load(std::memory_order_relaxed);
+    in.sdMb = g_sdMb.load(std::memory_order_relaxed);
     in.sources = g_sourcesApplied ? &g_sources : nullptr;
     in.tapeOutput = kTapeOutput;  // CA5: menu-sio has no C: on the panel
     in.tapeOnMenu = g_tapeApplied;
@@ -1117,10 +1119,11 @@ static void startCassette(bool sdMounted, rb::esp::CassetteService& cassette, rb
     g_startup.publishTape();  // before the plan: the SIO task applies it before the restore
 }
 
-void finish(bool sdMounted, const rb::hwdiag::BootRecord& boot, rb::esp::CassetteService& cassette,
+void finish(bool sdMounted, uint32_t sdMb, const rb::hwdiag::BootRecord& boot, rb::esp::CassetteService& cassette,
             rb::esp::EspMotorIn& motor)
 {
     g_boot = boot;
+    g_sdMb.store(sdMb, std::memory_order_relaxed);
     g_sdMounted.store(sdMounted, std::memory_order_relaxed);
     if (g_station == nullptr) {
         return;  // start() failed: nothing is served

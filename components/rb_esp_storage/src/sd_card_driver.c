@@ -94,6 +94,15 @@ esp_err_t rb_sd_mount_sdmmc(const char* base_path, int width, int max_files, rb_
     return ESP_OK;
 }
 
+uint32_t rb_sd_capacity_mb(const rb_sd_card_t* card)
+{
+    if (card == NULL || card->card == NULL) {
+        return 0;
+    }
+    const uint64_t bytes = (uint64_t)card->card->csd.capacity * (uint64_t)card->card->csd.sector_size;
+    return (uint32_t)(bytes / (1024u * 1024u));
+}
+
 esp_err_t rb_sd_unmount(const char* base_path, rb_sd_card_t* card)
 {
     const esp_err_t err = esp_vfs_fat_sdcard_unmount(base_path, card->card);

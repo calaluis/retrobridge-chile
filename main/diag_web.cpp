@@ -4,11 +4,15 @@
 
 #if CONFIG_RB_DIAG_WEB
 
+#include <dirent.h>
+
 #include <cstdarg>
 #include <cstdio>
 #include <atomic>
 #include <cstring>
 #include <initializer_list>
+#include <memory>
+#include <new>
 
 #include "esp_cpu.h"
 #include "esp_http_server.h"
@@ -16,10 +20,12 @@
 #include "esp_rom_sys.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "rb/diag/diag_api.hpp"
+#include "rb/diag/dir_listing.hpp"
 #include "rb/diag/line_capture.hpp"
 #include "rb/diag/lock_stats.hpp"
 #include "rb/diag/log_ring.hpp"
@@ -83,6 +89,50 @@ rb::diag::PanelState g_panelRead; // the HTTP task only: the last copy read from
 std::atomic<bool> g_serving{false};  // set once the server listens; read by the SIO task
 
 void yieldToOthers() { taskYIELD(); }
+
+// The explorer (E1 revision 4, plan 2.3): reads folders of the microSD from the HTTP task, only after the token
+// check (DiagApi calls it). FATFS serializes with its own lock; a folder is read once per page, in one pass,
+// and closed. Names only: no file is opened. TNFS sources (2..) come in T3d.
+class PanelDirs final : public rb::diag::DirSource {
+public:
+    rb::diag::DirResult list(unsigned src, const char* path, rb::diag::DirPage& page) noexcept override
+    {
+        if (src != 1 || !sdPresent) {
+            return rb::diag::DirResult::NoSource;
+        }
+        char full[sizeof "/sd" + rb::diag::DirQuery::kMaxPath];
+        std::snprintf(full, sizeof full, "/sd%s", std::strcmp(path, "/") == 0 ? "" : path);
+        DIR* dir = opendir(full);
+        if (dir == nullptr) {
+            return rb::diag::DirResult::NotFound;
+        }
+        while (const dirent* entry = readdir(dir)) {
+            page.offer(entry->d_name, std::strlen(entry->d_name), entry->d_type == DT_DIR);
+        }
+        closedir(dir);
+        return rb::diag::DirResult::Ok;
+    }
+    bool sdPresent = false;  // from the panel state of this request
+};
+PanelDirs g_dirs;  // the HTTP task only
+
+// One /api/dir request, on the heap (~5 KB, plan 3): the query as the client sent it and the page.
+struct DirRequest {
+    char query[512];  // CONFIG_HTTPD_MAX_URI_LEN: a longer URI never reaches the handler
+    rb::diag::DirWork work;
+};
+
+// The signal of the access point, for /api/state. Only the RSSI leaves this function: the record (SSID, BSSID)
+// is wiped before it returns.
+void addSignal(rb::diag::PanelState& state)
+{
+    wifi_ap_record_t ap{};
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        state.hasRssi = true;
+        state.rssi = ap.rssi;
+    }
+    std::memset(&ap, 0, sizeof ap);
+}
 
 // The ring copy, apart from the console call, so its buffers are off the stack before the console runs.
 __attribute__((noinline)) void captureLine(const char* format, va_list args)
@@ -184,6 +234,7 @@ const char* statusLine(int code)
     case 403: return "403 Forbidden";
     case 404: return "404 Not Found";
     case 429: return "429 Too Many Requests";
+    case 504: return "504 Gateway Timeout";
     default: return "503 Service Unavailable";
     }
 }
@@ -209,6 +260,23 @@ esp_err_t serve(httpd_req_t* req)
     if (std::strcmp(path, "/api/state") == 0) {  // read only when asked: at most kReadAttempts tries
         request.panel = g_panel.read(g_panelRead, yieldToOthers) ? &g_panelRead : nullptr;
         request.redactor = &g_redactor;
+        if (request.panel != nullptr) {
+            addSignal(g_panelRead);
+        }
+    }
+    std::unique_ptr<DirRequest> dir;
+    if (std::strcmp(path, "/api/dir") == 0) {  // the folder is read inside handle(), after the token check
+        dir.reset(new (std::nothrow) DirRequest);
+        if (dir != nullptr) {
+            const bool known = g_panel.read(g_panelRead, yieldToOthers);
+            g_dirs.sdPresent = known && g_panelRead.sdPresent;
+            request.tapes = known && g_panelRead.hasTape;
+            request.query = httpd_req_get_url_query_str(req, dir->query, sizeof dir->query) == ESP_OK ? dir->query
+                                                                                                     : nullptr;
+            request.dirWork = &dir->work;
+            request.dirSource = &g_dirs;
+            request.redactor = &g_redactor;
+        }
     }
     const rb::diag::StatusInfo status = currentStatus();
     const rb::diag::DiagApi::Response response = g_api.handle(request, status, g_out, sizeof g_out);
@@ -281,7 +349,7 @@ void startServer() noexcept
     config.task_priority = tskIDLE_PRIORITY + 1;   // below rb_net, far below rb_sio_menu
     config.stack_size = 6144;
     config.max_open_sockets = 3;
-    config.max_uri_handlers = 5;
+    config.max_uri_handlers = 6;
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 5;
     config.send_wait_timeout = 5;
@@ -290,7 +358,7 @@ void startServer() noexcept
         ESP_LOGE(kTag, "diag web off: the HTTP server did not start");
         return;
     }
-    for (const char* path : {"/", "/logs", "/api/logs", "/api/status", "/api/state"}) {  // GET only: any other method gets 405
+    for (const char* path : {"/", "/logs", "/api/logs", "/api/status", "/api/state", "/api/dir"}) {  // GET only: any other method gets 405
         httpd_uri_t uri{};
         uri.uri = path;
         uri.method = HTTP_GET;

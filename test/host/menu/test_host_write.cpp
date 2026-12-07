@@ -409,6 +409,7 @@ static void assert_panel_matches_the_menu(WriteRig& rig)
     in.package = "menu-sio";
     in.version = "9.9.9";
     in.sdPresent = true;
+    in.sdMb = 30436;
     in.sources = &rig.sources;
     in.tapeAt = rb::host::TapeProgress::Position{2, 5};
     rb::diag::PanelState state;
@@ -425,6 +426,8 @@ static void assert_panel_matches_the_menu(WriteRig& rig)
     TEST_ASSERT_EQUAL_STRING("menu-sio", state.package);
     TEST_ASSERT_EQUAL_STRING("9.9.9", state.version);
     TEST_ASSERT_TRUE(state.sdPresent);
+    TEST_ASSERT_EQUAL_UINT32(30436, state.sdMb);
+    TEST_ASSERT_FALSE(state.hasRssi);  // the HTTP task fills it, never the SIO task
     TEST_ASSERT_EQUAL_UINT8(8, state.sourceCount);
     TEST_ASSERT_EQUAL_STRING("SD", state.sources[0]);
     for (unsigned i = 0; i < 7; ++i) {

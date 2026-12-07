@@ -34,11 +34,15 @@ struct PanelState {
     char version[16];  // the commit
     char wifi[16];     // a state word, as /api/status gives it
     bool sdPresent;
+    uint32_t sdMb;  // the card's capacity in MiB; 0: unknown (not written)
     Drive drives[kDrives];
     uint8_t sourceCount;  // read up to kSources
     char sources[kSources][kSourceName];
     bool hasTape;  // the package has a tape deck: only then is `tape` written
     Tape tape;
+    // Filled by the HTTP task when it answers (never by the SIO task): the signal of the access point.
+    bool hasRssi;
+    int8_t rssi;  // dBm
 };
 
 // Writes the JSON to `out` and returns its length (terminated). Returns 0 when it does not fit, never a

@@ -127,7 +127,7 @@ extern "C" void app_main(void)
     }
     (void)g_motor.configure(kBoard);
     if (menuStarted) {
-        rb::menusio::finish(mounted.ok(), boot, g_cassette, g_motor);  // catalog, cassette, commands, boot record
+        rb::menusio::finish(mounted.ok(), g_storage.capacityMb(), boot, g_cassette, g_motor);  // catalog, cassette, commands, boot record
     }
     return;
 #endif

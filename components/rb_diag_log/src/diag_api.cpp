@@ -221,7 +221,8 @@ DiagApi::Response DiagApi::handle(const Request& request, const StatusInfo& stat
     const bool logs = std::strcmp(path, "/api/logs") == 0;
     const bool state = std::strcmp(path, "/api/status") == 0;
     const bool panel = std::strcmp(path, "/api/state") == 0;
-    if (!page && !logs && !state && !panel) {
+    const bool dir = std::strcmp(path, "/api/dir") == 0;
+    if (!page && !logs && !state && !panel && !dir) {
         return reply(404, kText, "no existe\n");
     }
     if (!request.peerKnown || !isLocalIpv4(request.peerIpv4)) {
@@ -262,6 +263,37 @@ DiagApi::Response DiagApi::handle(const Request& request, const StatusInfo& stat
                 out[0] = '\0';
             }
             return Response{503, kJson, out, 0};
+        }
+        ++requests_;
+        return Response{200, kJson, out, n};
+    }
+    if (dir) {  // no body but on 200: the page tells the cases apart by the code
+        const auto empty = [&](int code) {
+            if (cap != 0) {
+                out[0] = '\0';
+            }
+            return Response{code, kJson, out, 0};
+        };
+        if (request.dirWork == nullptr || request.dirSource == nullptr) {
+            return empty(503);
+        }
+        DirWork& work = *request.dirWork;
+        if (!parseDirQuery(request.query, work.query)) {
+            return empty(400);
+        }
+        work.page.reset(work.query, request.tapes, request.redactor);
+        switch (request.dirSource->list(work.query.src, work.query.path, work.page)) {
+        case DirResult::Ok:
+            break;
+        case DirResult::NoSource:
+        case DirResult::NotFound:
+            return empty(404);
+        case DirResult::NoResponse:
+            return empty(504);
+        }
+        const std::size_t n = formatDir(work.query, work.page, out, cap);
+        if (n == 0) {
+            return empty(503);
         }
         ++requests_;
         return Response{200, kJson, out, n};

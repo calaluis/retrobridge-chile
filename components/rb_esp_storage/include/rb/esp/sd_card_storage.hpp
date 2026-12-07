@@ -33,6 +33,8 @@ public:
     rb::core::Result<void> unmount();
 
     bool mounted() const noexcept { return card_ != nullptr; }
+    // The card's capacity in MiB (its CSD, read at mount); 0 when nothing is mounted. Same context as mount().
+    uint32_t capacityMb() const noexcept;
     int lastEspError() const noexcept { return lastEspError_; }
     uint8_t pinWarnings() const noexcept { return pinWarnings_; }
 

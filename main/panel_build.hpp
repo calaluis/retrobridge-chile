@@ -15,6 +15,7 @@ struct PanelInputs {
     const char* package;                       // "menu-sio" or "menu-sio-cinta"
     const char* version;                       // the firmware version
     bool sdPresent;
+    uint32_t sdMb;                             // capacity of the card in MiB (0: unknown)
     const rb::host::MenuSources* sources;      // null until the network task's list is applied
     bool tapeOutput;                           // the package has C: (CONFIG_RB_MENU_SIO_TAPE_OUTPUT)
     bool tapeOnMenu;                           // the deck reached the menu (C: can hold a tape)

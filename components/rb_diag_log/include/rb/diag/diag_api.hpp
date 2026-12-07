@@ -6,6 +6,7 @@
 //   /api/logs?since=N        the lines from seq N (text), token in the X-RB-Token header
 //   /api/status              counters and state (JSON), token in the X-RB-Token header
 //   /api/state               the panel state (JSON, panel-control-web E1), token in the X-RB-Token header
+//   /api/dir?src=&path=&after=  one page of a folder (JSON, E1 revision 4), token in the X-RB-Token header
 // The service is off unless /sd/retrobridge-diag.txt holds a token (16..64 bytes of A-Z a-z 0-9 . _ ~ -).
 // Only private IPv4 peers are served. After kMaxFailures wrong tokens, every API call is refused for
 // kLockoutUs.
@@ -13,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rb/diag/dir_listing.hpp"
 #include "rb/diag/log_ring.hpp"
 #include "rb/diag/panel_state.hpp"
 #include "rb/diag/redactor.hpp"
@@ -63,11 +65,15 @@ public:
         // Read only for /api/state, after the same checks as /api/status. Either null: 503, empty body
         // (no state read yet, or the seqlock gave up).
         const PanelState* panel = nullptr;
-        const Redactor* redactor = nullptr;
+        const Redactor* redactor = nullptr;  // /api/state, and /api/dir (names it would change are not listed)
+        // Used only for /api/dir, after the token check: the folder is read only then. Either null: 503.
+        DirSource* dirSource = nullptr;
+        DirWork* dirWork = nullptr;
+        bool tapes = false;  // the package has a tape: .cas is listed
     };
 
     struct Response {
-        int status;            // 200, 400, 401, 403, 404, 429 or 503
+        int status;            // 200, 400, 401, 403, 404, 429, 503 or 504
         const char* type;      // the Content-Type
         const char* body;      // `out`, or the static page for /logs
         std::size_t length;    // bytes of body

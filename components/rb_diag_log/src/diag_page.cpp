@@ -136,7 +136,7 @@ const LATER={unidades:"Montar y expulsar llegan en E2.",fuentes:"Agregar, editar
 microsd:"Subir y borrar archivos llegan en E4.",wifi:"Cambiar la red llega en E5."};
 const ERR={400:"Ruta no v\u00e1lida",404:"Carpeta no encontrada",414:"Ruta demasiado larga",
 503:"No disponible, reintentando",504:"El servidor no responde",507:"Carpeta con demasiadas subcarpetas para el panel"};
-let st=null,err="",timer=0,busy=false,ex=null;
+let st=null,err="",timer=0,busy=false,ex=null,seen=false;
 function route(){const p=location.hash.slice(1).split("/"),v=STAGE[p[0]]?p[0]:"panel";let src=0,path=[];
 if(v==="microsd"){src=1;path=p.slice(1)}else if(v==="fuentes"&&p.length>1){src=parseInt(p[1],10)||0;path=p.slice(2)}
 path=path.map(x=>{try{return decodeURIComponent(x)}catch(_){return ""}}).filter(x=>x);return{v,src,path}}
@@ -158,15 +158,16 @@ function signal(r){return r>=-55?["Excelente",4]:r>=-67?["Buena",3]:r>=-75?["Reg
 function bars(n){const b=el("span","bars");b.setAttribute("aria-hidden","true");for(let i=1;i<=4;i++)b.append(el("i",i<=n?"on":null));return b}
 function gb(mb){return (mb/1024).toFixed(1).replace(".",",")+" GB"}
 async function explore(src,path,more){const key=src+"|"+path.join("/");
-if(more){if(!ex||ex.key!==key||ex.loading||!ex.more)return;ex.loading=true;render()}
-else ex={key,entries:[],total:0,more:false,err:"",retry:false,at:0,loading:true};
+if(more){if(!ex||ex.key!==key||ex.loading||!ex.more)return;ex.loading=true;ex.err="";render()}
+else ex={key,entries:[],total:0,more:false,err:"",wait:0,at:0,loading:true};
 const e=ex,g=gen;let q="/api/dir?src="+src+"&path="+encodeURIComponent("/"+path.join("/"));
 if(more&&e.entries.length){const l=e.entries[e.entries.length-1];q+="&after="+encodeURIComponent((l.dir?"d:":"f:")+l.name)}
-try{const j=await (await get(q)).json();if(g!==gen||ex!==e)return;e.entries=e.entries.concat(j.entries);e.total=j.total;e.more=j.more;e.err=""}
-catch(x){if(g!==gen||ex!==e)return;const m=/^HTTP (\d+)$/.exec(x.message);e.err=m?(ERR[m[1]]||x.message):x.message;e.retry=!!m&&m[1]==="503"}
+try{const j=await (await get(q)).json();if(g!==gen||ex!==e)return;e.entries=e.entries.concat(j.entries);e.total=j.total;e.more=j.more;e.err="";e.wait=0}
+catch(x){if(g!==gen||ex!==e)return;const m=/^HTTP (\d+)$/.exec(x.message),c=m?m[1]:"";e.err=ERR[c]||x.message;
+e.wait=more||/^(400|404|414|507)$/.test(c)?0:c==="504"?10000:2000}
 e.loading=false;e.at=Date.now();render()}
 function explorer(root,r,label){const key=r.src+"|"+r.path.join("/");
-if(!ex||ex.key!==key||(ex.retry&&!ex.loading&&Date.now()-ex.at>=2000))explore(r.src,r.path,false);
+seen=true;if(!ex||ex.key!==key||(ex.wait&&!ex.loading&&Date.now()-ex.at>=ex.wait))explore(r.src,r.path,false);
 const base=r.src===1?["microsd",[]]:["fuentes",[String(r.src)]],e=ex;
 const crumbs=el("div","crumbs");const a0=el("a",null,label);a0.href=link(base[0],base[1]);crumbs.append(a0);
 r.path.forEach((p,i)=>{crumbs.append(" \u203a ");const a=el("a",null,p);a.href=link(base[0],base[1].concat(r.path.slice(0,i+1)));crumbs.append(a)});
@@ -177,13 +178,13 @@ if(x.dir){const a=el("a","go");a.href=link(base[0],base[1].concat(r.path,[x.name
 else{const k=kind(x.name);row.append(ic(k==="CAS"?"i-tape":"i-disc"),el("span","fn",x.name),el("span","tag",k))}c.append(row)}
 if(!e.entries.length&&!e.loading&&!e.err)c.append(el("p","note","Carpeta vac\u00eda"));if(c.firstChild)root.append(c);
 root.append(el("p","note",e.loading?"Cargando\u2026":e.err?e.err:e.entries.length+" de "+e.total));
-if(e.more&&!e.loading&&!e.err){const m=el("a","more","M\u00e1s");m.href="#";m.onclick=ev=>{ev.preventDefault();explore(r.src,r.path,true)};root.append(m)}}
-function render(){const r=route(),v=r.v,root=$("view");root.textContent="";
+if(e.more&&!e.loading){const m=el("a","more","M\u00e1s");m.href="#";m.onclick=ev=>{ev.preventDefault();explore(r.src,r.path,true)};root.append(m)}}
+function render(){const r=route(),v=r.v,root=$("view");root.textContent="";seen=false;
 for(const a of nav.querySelectorAll("a[data-v]")){const k=a.dataset.v,off=!st&&!!STAGE[k];
 a.classList.toggle("on",k===v);if(off){a.setAttribute("aria-disabled","true");a.title="Sin datos de la FujiNet"}else{a.removeAttribute("aria-disabled");a.removeAttribute("title")}}
 const titles={panel:"Panel de control",unidades:"Unidades",fuentes:"Fuentes",microsd:"microSD",wifi:"Wi-Fi"};
 root.append(el("h1",null,titles[v]));
-if(!st){root.append(el("p","note",err||"Cargando\u2026"));$("foot").textContent="RetroBridge";return}
+if(!st){ex=null;root.append(el("p","note",err||"Cargando\u2026"));$("foot").textContent="RetroBridge";return}
 const s=st;
 if(v==="panel"){const g=el("div","grid"),w=wifiWord(s);
 g.append(card("Wi-Fi","i-wifi",w[0],w[1]),card("microSD","i-folder",s.sd?"Disponible":"No disponible",s.sd?"ok":"err"));root.append(g);
@@ -202,7 +203,7 @@ if(v==="wifi"){const w=wifiWord(s),g=el("div","grid");g.append(card("Estado","i-
 const c=card("Se\u00f1al","i-wifi","rssi"in s?signal(s.rssi)[0]+" \u00b7 "+s.rssi+" dBm":"Sin dato","");
 if("rssi"in s)c.lastChild.prepend(bars(signal(s.rssi)[1])," ");g.append(c);root.append(g);
 root.append(el("p","note","El nombre de la red, la IP y la MAC no se muestran."))}}
-$("foot").textContent="RetroBridge \u00b7 "+s.package+" \u00b7 "+s.version}
+$("foot").textContent="RetroBridge \u00b7 "+s.package+" \u00b7 "+s.version;if(!seen)ex=null}
 async function poll(){clearTimeout(timer);if(!tok||busy)return;const g=gen;busy=true;let j=null,x=null;
 try{j=await (await get("/api/state")).json()}catch(e){x=e}finally{busy=false}
 if(g!==gen){if(tok)poll();return}if(!tok)return;

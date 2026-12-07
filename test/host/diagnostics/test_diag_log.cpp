@@ -938,6 +938,31 @@ void test_the_views_explore_folders_read_only(void)
         TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(page, words), words);
     }
     assertInOrder(page, {"\"\\u2191 Subir\"", "\"M\\u00e1s\""});
+    // Closed strings (review of T3e): each pins one behaviour, so a change to it fails here.
+    for (const char* pin : {
+             "if(v===\"microsd\"){src=1;path=p.slice(1)}else if(v===\"fuentes\"&&p.length>1){src=parseInt(p[1],10)||0;path=p.slice(2)}",
+             "else if(r.src<2||r.src>s.sources.length)root.append(el(\"p\",\"note\",\"Esa fuente no existe\"));",
+             "up.href=link(base[0],base[1].concat(r.path.slice(0,-1)))",
+             "if(more){if(!ex||ex.key!==key||ex.loading||!ex.more)return;ex.loading=true;ex.err=\"\";render()}",
+             "if(e.more&&!e.loading){",
+             "e.err=ERR[c]||x.message;",
+             "e.wait=more||/^(400|404|414|507)$/.test(c)?0:c===\"504\"?10000:2000}",
+             "(ex.wait&&!ex.loading&&Date.now()-ex.at>=ex.wait))explore(r.src,r.path,false);",
+             "root.textContent=\"\";seen=false;",
+             "s.version;if(!seen)ex=null}",
+             "if(!st){ex=null;",
+             "if(s.sd&&s.sd_mb)g.append(card(",
+             "function gb(mb){return (mb/1024).toFixed(1).replace(\".\",\",\")+\" GB\"}",
+             "b.append(el(\"i\",i<=n?\"on\":null))",
+         }) {
+        TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(page, pin), pin);
+    }
+    // Both answers of /api/dir drop a stale one (a folder left, or a logout meanwhile).
+    std::size_t guards = 0;
+    for (const char* at = page; (at = std::strstr(at, "if(g!==gen||ex!==e)return;")) != nullptr; ++at) {
+        ++guards;
+    }
+    TEST_ASSERT_EQUAL_size_t(2, guards);
     // Wi-Fi: words and bars from the RSSI; never the network name, IP or MAC.
     TEST_ASSERT_NOT_NULL(std::strstr(page, "r>=-55?[\"Excelente\",4]:r>=-67?[\"Buena\",3]:r>=-75?[\"Regular\",2]:[\"D\\u00e9bil\",1]"));
     for (const char* banned : {"ssid", "s.ip", "s.mac"}) {

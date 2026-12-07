@@ -168,7 +168,7 @@ e.loading=false;e.at=Date.now();render()}
 function explorer(root,r,label){const key=r.src+"|"+r.path.join("/");
 if(!ex||ex.key!==key||(ex.retry&&!ex.loading&&Date.now()-ex.at>=2000))explore(r.src,r.path,false);
 const base=r.src===1?["microsd",[]]:["fuentes",[String(r.src)]],e=ex;
-const crumbs=el("nav","crumbs");crumbs.setAttribute("aria-label","Ruta");const a0=el("a",null,label);a0.href=link(base[0],base[1]);crumbs.append(a0);
+const crumbs=el("div","crumbs");const a0=el("a",null,label);a0.href=link(base[0],base[1]);crumbs.append(a0);
 r.path.forEach((p,i)=>{crumbs.append(" \u203a ");const a=el("a",null,p);a.href=link(base[0],base[1].concat(r.path.slice(0,i+1)));crumbs.append(a)});
 root.append(crumbs);if(r.path.length){const up=el("a","up","\u2191 Subir");up.href=link(base[0],base[1].concat(r.path.slice(0,-1)));root.append(up)}
 const c=el("div","card rows");
@@ -194,7 +194,7 @@ else{root.append(el("p","note","Solo lectura. "+LATER[v]));
 if(v==="unidades"){const d=el("div","grid");for(const x of s.drives)d.append(drive(x,true));root.append(d);if("tape"in s){root.append(el("h2",null,"Cinta C:"));root.append(tapeCard(s.tape))}}
 if(v==="fuentes"){if(!r.src)root.append(sources(s,true));
 else if(r.src<2||r.src>s.sources.length)root.append(el("p","note","Esa fuente no existe"));
-else{root.append(el("h2",null,s.sources[r.src-1]));explorer(root,r,s.sources[r.src-1])}}
+else explorer(root,r,s.sources[r.src-1])}
 if(v==="microsd"){const g=el("div","grid");g.append(card("Estado","i-folder",s.sd?"Disponible":"No disponible",s.sd?"ok":"err"));
 if(s.sd&&s.sd_mb)g.append(card("Capacidad","i-folder",gb(s.sd_mb),""));root.append(g);
 if(s.sd){root.append(el("h2",null,"Archivos"));explorer(root,r,"SD")}}

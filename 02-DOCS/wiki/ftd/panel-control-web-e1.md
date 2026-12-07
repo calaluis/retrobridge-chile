@@ -78,7 +78,9 @@ Implementación final `3e42a46` (CI 47942036552), frente a E0 (`2e7ba14` y `133e
 - H1: hecho (`da9ba10`), 2 672 B en la placa.
 - H2: la memoria se recupera tras las 50 exploraciones; falta el resumen de la consola del responsable.
 - H3: esta sección.
-- H4: falta la ubicación del archivo exportado para revisarlo sin IP, MAC, SSID ni clave.
+- H4: en Descargas no hay exportación de E1. La última (`retrobridge-registros-2026-11-30T23-56-02-081Z.txt`,
+  anterior a E1) da 0 IPv4 y 0 MAC por patrón, con `<oculto>` y `x.x.x.x`; no acredita E1. Pendiente: el
+  responsable exporta de nuevo desde `/logs` de `3e42a46` y se repite el conteo (solo cuentas, sin mostrar líneas).
 - H5: **pendiente expreso** por decisión del responsable (2026-12-07): sin recorrido en teléfono en E1.
 
 ### Pendiente fuera de E1

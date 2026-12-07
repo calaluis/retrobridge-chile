@@ -251,6 +251,10 @@ jobs:
           grep -q '^CONFIG_RB_MENU_SIO=y' build-menu-sio/sdkconfig
           idf.py -B build-menu-sio -D SDKCONFIG=build-menu-sio/sdkconfig size > ../reports/size.txt
           idf.py -B build-menu-sio -D SDKCONFIG=build-menu-sio/sdkconfig size-components > ../reports/size-components.txt
+      - name: IRAM within the plan (panel-control-web E1, T0)
+        shell: bash
+        # Base: menu-sio IRAM of E0 (873ab4a); plan panel-control-web-e1 §3 allows +128 B (linker slack), no IRAM_ATTR.
+        run: python3 -I ci/tools/ci/check_iram.py --size reports/size.txt --base 119267 --max-growth 128 | tee -a "$GITHUB_STEP_SUMMARY"; test "${PIPESTATUS[0]}" -eq 0
       - name: Verify and package
         id: package
         shell: bash

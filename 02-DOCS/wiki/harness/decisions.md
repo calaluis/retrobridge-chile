@@ -11,3 +11,15 @@ Una línea por decisión, con fecha y de dónde sale.
 - En una demo sin capturas, vale la observación del responsable si él la acepta (menu-presentacion y menu-xex).
 
 Detalle: `02-DOCS/raw/worklog/2026-11-20-menu-xex.md`.
+
+## 2026-12-07 — panel-control-web E1 (PR #138)
+
+- Tope de flash de E1: 48 KiB acumulados frente a E0, en ambos paquetes, sin bajar la fidelidad del mockup.
+- CA5 cambiado por el responsable: `C:` se ve en ambos paquetes; en `menu-sio` dice «No se reproduce en este paquete».
+- E1 es solo monitoreo: montar, expulsar y rebobinar quedan en E2.
+- Plazo de lectura de una carpeta TNFS: 10 s (antes 3 s; 457 `.cas` daban 504 por Wi-Fi).
+- El explorador pagina («Anteriores», «Siguientes») y guarda solo la página visible; `/logs` no pagina.
+- Menú lateral y cabecera de `/logs` anclados al desplazar.
+- Fusión como integración parcial: H5 (teléfono), CA11 y validación física SIO siguen pendientes.
+
+Detalle: `02-DOCS/raw/worklog/2026-12-07-panel-web-e1.md`.

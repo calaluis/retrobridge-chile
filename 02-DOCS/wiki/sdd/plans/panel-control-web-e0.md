@@ -7,13 +7,14 @@ timestamp: 2026-12-07T00:00:00Z
 topic: sdd
 slug: panel-control-web-e0
 branch: feat/panel-web-e0
-status: draft
+status: approved
 ---
 
 # Plan — Panel web E0: servidor de diagnóstico también en `menu-sio`
 
 > Spec: [panel-control-web](../specs/panel-control-web.md) (aprobada y aclarada 2026-12-06). Etapa E0 (P1: E0 → E5;
-> P3: un plan, una rama y una prueba por etapa). Base: `main` `a07e417` (PR #136). Rama `feat/panel-web-e0`.
+> P3: un plan, una rama y una prueba por etapa). Base: `main` `a07e417` (PR #136). Rama `feat/panel-web-e0`. Plan aprobado por el
+> responsable el 2026-12-07 («I approve E0»).
 
 ## 1. Idea
 

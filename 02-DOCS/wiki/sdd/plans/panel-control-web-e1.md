@@ -20,12 +20,18 @@ status: approved
 > un panel de control **independiente** en `/`, no una sección dentro del visor `/logs`. Se conservan `/api/state`,
 > `PanelState`, `PanelSlot` y la publicación SIO (T0–T3). Las páginas siguen el mockup del responsable (§2.1) con
 > aceptación UI-1 (§2.2); T3b las construye y T4 se repite.
+> **Revisión 4, borrador para aprobación (2026-12-07):** el responsable aclaró que el mockup «no es cáscara, es un
+> planteamiento funcional que debe desarrollarse» y eligió «ver y explorar». Unidades, Fuentes, microSD y Wi-Fi
+> pasan de avisos a vistas que funcionan en **solo lectura**: explorar carpetas de la microSD y de los servidores
+> TNFS, detalle de unidades y señal Wi-Fi (§2.3). La escritura sigue en E2–E5. Cambia la spec (§9).
 
 ## 1. Idea
 
 El panel solo **lee**. La tarea SIO ya conoce el estado; lo publica en una foto pequeña y el servidor la copia
-y la sirve. El servidor nunca llama al menú, al reproductor ni a la microSD. No hay POST, ni GPIO, ni puertas, ni
+y la sirve. El servidor nunca llama al menú ni al reproductor. No hay POST, ni GPIO, ni puertas, ni
 escritura en NVS o microSD.
+Revisión 4: para explorar, el servidor **lee** carpetas de la microSD (por FATFS, que serializa con su propio
+cerrojo) y de los servidores TNFS (con su propio cliente). Nunca abre un archivo para leer su contenido ni escribe.
 
 ## 2. Contratos
 
@@ -204,7 +210,7 @@ Criterios de aceptación:
   - A 1280 px: el menú es fijo y hay 2 columnas.
   - Se verifica en el teléfono y en el PC del responsable.
 - **UI-A7, secciones futuras:**
-  - Unidades, Fuentes, microSD y Wi-Fi muestran sus datos de solo lectura, con el aviso de etapa.
+  - Unidades, Fuentes, microSD y Wi-Fi muestran sus datos de solo lectura (revisión 4: vistas y explorador de §2.3; el aviso de etapa solo nombra lo que falta: cambiar).
   - Sin datos, aparecen deshabilitadas con su motivo.
   - Ninguna ofrece botones de acción.
 - **UI-A8, privacidad (CA3):** ni las vistas, ni `/api/state`, ni la exportación de `/logs` muestran clave, SSID,
@@ -213,6 +219,50 @@ Criterios de aceptación:
   - El responsable recorre UI-A1 a UI-A8 en la FujiNet real (banco USB, sin el 65XE).
   - Evidencia: capturas sin IP y una nota en el FTD.
   - E1 se declara como capacidad «ver estado», no como operación de unidades, fuentes, archivos ni Wi-Fi.
+
+### 2.3 Revisión 4: vistas que funcionan (ver y explorar)
+
+Cada entrada del menú lateral es una vista útil, no un aviso. Todo de solo lectura; ningún botón cambia nada.
+
+| Vista | Qué hace en E1 | Datos |
+|---|---|---|
+| Panel | Igual que en la revisión 3 | `/api/state` |
+| Unidades | D1–D8 (y C:) a lo ancho: nombre completo, tipo (ATR, XEX, CAS por la extensión), solo lectura, vacía | `/api/state` |
+| Fuentes | Lista de fuentes; cada una se abre en el explorador | `/api/state` + `/api/dir` |
+| microSD | Presente o no, capacidad de la tarjeta; explorador de la fuente 1 | `/api/state` + `/api/dir` |
+| Wi-Fi | Estado y calidad de señal (barras y dBm). **Nunca** SSID, IP, MAC ni clave | `/api/state` |
+| Registros | El visor `/logs` | sin cambio |
+
+**Explorador** (dentro de Fuentes y microSD): ruta como migas (`SD › JUEGOS`), carpetas primero y luego imágenes,
+en orden alfabético sin mayúsculas, como el menú del 65XE. Clic en una carpeta entra; «Subir» vuelve. De a 50
+entradas, con «Más». Una imagen se ve con su tipo; no se abre ni se monta (eso es E2).
+
+**Ruta nueva `GET /api/dir?src=<n>&path=<ruta>&from=<k>`**, por `DiagApi::handle`, con las mismas reglas de
+`/api/state` (token, red privada, bloqueo, solo GET, cabeceras):
+- `src` es el número de la fuente (1 = microSD; 2… = servidores en el orden del menú). Nunca un nombre de host:
+  el servidor toma el destino de sus propias fuentes, no de la petición.
+- `path` relativo a la raíz de la fuente: solo ASCII imprimible, ≤ 128 B, sin `..`, sin `\`, sin componentes que
+  empiecen con `.`. Si no, 400 sin cuerpo.
+- Mismo filtro que el menú: solo carpetas e imágenes (`.atr`, `.xex`, `.cas`); nada que empiece con `.`. Así no
+  aparecen `retrobridge-wifi.txt`, `retrobridge-diag.txt` ni otros archivos de configuración.
+- Respuesta: `{"src":n,"path":"…","from":k,"total":t,"more":bool,"entries":[{"name":"…","dir":bool}]}`. Nombres
+  por el mismo `Redactor` y escape que `formatState`. Cabe en `g_out` (4096 B) con 50 entradas.
+- Fuente que no responde (TNFS) en 3 s: 504 sin cuerpo; la página dice «El servidor no responde».
+- Una exploración a la vez (el servidor HTTP tiene una sola tarea). TNFS: cliente propio, creado por petición en el
+  heap y liberado al terminar (MOUNT, OPENDIR/READDIR, UMOUNT), sin tocar el cliente del menú.
+- microSD: `opendir`/`readdir` desde la tarea del servidor. No se llama a `f_getfree` (puede recorrer la FAT y
+  retener el cerrojo segundos); la capacidad sale del CSD de la tarjeta, leído al montar.
+
+**Wi-Fi en `/api/state`:** campo nuevo `rssi` (dBm, entero) leído en la tarea del servidor al responder
+(`esp_wifi_sta_get_ap_info`, solo el campo `rssi`; el resto de la estructura se descarta sin copiar). Campo nuevo
+`sd_mb` (capacidad en MB). Ninguno es dato de red identificable.
+
+**UI-A10, explorar (UI-1):** con el token, el usuario abre microSD y una fuente TNFS, entra a una carpeta, vuelve y
+pide «Más»; los nombres son los mismos que lista el menú del 65XE en esa carpeta. Sin token, `/api/dir` da 401.
+Un `path` con `..` da 400. Ningún archivo de configuración aparece.
+
+**UI-A11, el SIO no se resiente:** con el 65XE cargando un juego (cuando se autorice el banco con SIO), explorar la
+microSD no produce error de carga. Hasta entonces, en banco USB: `SIO diag resumen` sin pasos más lentos que en E0.
 
 ## 3. Presupuesto de memoria (contra E0 `873ab4a`, banco USB)
 
@@ -227,6 +277,8 @@ Base medida en E0 con token: `internal` 76 647 B al arrancar y 76 279 B tras uso
 | Heap total (`min8`) tras uso | ≥ 1 920 000 B | `mem` |
 | IRAM | **+0 B** (ningún `IRAM_ATTR`; tolerancia ≤ +128 B por el enlazador) | `size.txt` |
 | Pila del servidor | sin cambio (6144 B); marca de agua ≥ 1024 B libres | `uxTaskGetStackHighWaterMark` en `/api/status` |
+| Revisión 4: heap temporal por `/api/dir` | ≤ 6 KB (cliente TNFS y búfer de lista), devuelto al terminar | `mem` antes y después de 50 exploraciones |
+| Revisión 4: DRAM estática | sigue ≤ +2 048 B en total (hoy +1 440) | `size.txt` |
 
 Origen del espacio: dos copias de `PanelState` (~700 B cada una: la de la tarea SIO y la del servidor) en `.bss`;
 el JSON usa el `g_out` que ya existe. Nada en el heap por petición.
@@ -287,6 +339,9 @@ Sin token, el servidor sigue sin escuchar.
 - **Placa (T4, banco USB, solo con autorización):** CA4 en el panel `/` frente a la consola del menú
   (`sio status`, `cas status`); navegación `/` ↔ `/logs`; vista en móvil y en escritorio; CA2; CA3 en el panel,
   `/api/state` y la exportación de `/logs`; `mem` según §3.
+- **Revisión 4, host:** validación de `path` (`..`, `\\`, punto inicial, largo, no ASCII → 400), filtro (sin archivos
+  de configuración), orden, paginación (`from`, `more`), escape y redacción de nombres, 401 y bloqueo, 504 de TNFS,
+  todo con un directorio falso y un `DatagramPort` falso. Vista previa local del explorador con carpetas largas.
 - **CA11 y SIO en el 65XE:** pendientes como en E0 (T2b). Se prueban solo tras una decisión escrita sobre R2, R6 y R7.
 
 ## 6. Riesgos
@@ -297,6 +352,11 @@ Sin token, el servidor sigue sin escuchar.
 - **Coste en la tarea SIO:** copiar ~700 B solo cuando cambia la versión. Se mide el paso SIO más lento
   (`SIO diag resumen`) en T4 frente a E0.
 - **Filtración de datos de red:** `PanelState` no tiene campos de red; prueba de host y CA3 en placa.
+- **Revisión 4, el servidor toca la microSD:** el cerrojo de FATFS puede demorar una lectura del SIO unos ms
+  mientras se lee una carpeta. Se mide en T4 (`SIO diag resumen`) y en UI-A11. Si empeora, se para.
+- **Revisión 4, salir de la raíz o listar secretos:** validación de `path`, filtro del menú y pruebas de host.
+- **Revisión 4, TNFS:** un segundo cliente abre otra sesión en el servidor; se cierra siempre (también en error).
+  Plazo de 3 s para no dejar colgada la tarea HTTP.
 
 ## 7. Tareas
 
@@ -307,7 +367,10 @@ Sin token, el servidor sigue sin escuchar.
 | T2 | `PanelSlot`: seqlock con carga atómica, 4 intentos | CA11 (diseño) | 2 | TSan sin avisos en la CI; pruebas deterministas; `check_atomic_calls` del objeto ESP32 con `probe` | T1 |
 | T3 | Tarea SIO publica; `/api/state` por `DiagApi`; sección en la página; Cinta solo con `tape` | CA2, CA3, CA4, CA5 | 2 | pruebas de host de autenticación y privacidad + CI + `size.txt` dentro de §3 | T1, T2 |
 | T3b | Cáscara del mockup (cabecera, menú lateral, íconos, acceso, cajón móvil); vista Panel; vistas futuras de solo lectura; `/logs` en la cáscara | CA2–CA5, UI-A1–A8 (técnico) | 1 | pruebas de host de §5 + vista previa local a 375 y 1280 px frente al mockup + CI + `size.txt` dentro de §3 | T3 |
-| T4 | Banco USB: recorrido UI-A1–A9 por el responsable (PC y teléfono), CA2–CA5 y `mem` (flash con autorización) | CA2–CA5, UI-A1–A9 | — | capturas sin IP y tabla en el FTD frente a E0 | T3b |
+| T3c | `/api/dir` de la microSD (validación, filtro, orden, página) + capacidad `sd_mb` | CA2, CA3, UI-A10 | 2 | pruebas de host de §5 + CI + `size.txt` | T3 |
+| T3d | `/api/dir` de fuentes TNFS (cliente propio, plazo, 504) | CA2, CA3, UI-A10 | 2 | pruebas de host con puerto falso + CI | T3c |
+| T3e | Vistas Unidades, Fuentes, microSD (explorador) y Wi-Fi (`rssi`) en la página | UI-A3–A8, UI-A10 | 1 | pruebas de host de la página + vista previa local + CI + `size.txt` | T3b, T3c, T3d |
+| T4 | Banco USB: recorrido UI-A1–A11 por el responsable (PC y teléfono), CA2–CA5 y `mem` (flash con autorización) | CA2–CA5, UI-A1–A11 | — | capturas sin IP y tabla en el FTD frente a E0 | T3e |
 | T5 | FTD y PR | — | 0 | revisión independiente | T4 |
 
 **Hecho T3 (2026-12-07, `5cedd47`):** `/api/state` por `DiagApi` (mismas reglas que `/api/status`; 503 sin cuerpo),
@@ -326,6 +389,10 @@ DRAM estática +1 440 B (≤ +2 048), IRAM +0 B (119 267), imagen +3 800 B. Sin 
   exportación se cubre en T4 con `/api/logs`.
 
 ## 9. Decisiones para el responsable
+
+- **Revisión 4:** aprobar §2.3, T3c–T3e y el heap temporal de §3. Cambia la spec: «listar» los archivos de la
+  microSD pasa de E4 a E1 (solo ver); en E4 quedan subir, borrar y crear ATR. Se suma explorar las carpetas TNFS.
+- Revisión 4: T3b (cáscara, Panel, `/logs`) ya está hecho en el árbol de trabajo, sin commit; se conserva.
 
 - Aprobar este plan y los números del presupuesto de §3.
 - Autorizar más adelante, en T4, los flasheos por USB (E1 y la vuelta a `menu-sio-cinta`).

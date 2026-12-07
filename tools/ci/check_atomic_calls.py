@@ -68,8 +68,9 @@ REQUIRED = {
 PROGRESS = {
     "rb::menusio::ProgressSink::publish(": "store",
     "rb::menusio::tapeEnded(": "load",
-    "rb::menusio::ProgressSink::position(": "store",
-    "rb::menusio::tapePosition(": "load",
+    # panel-control-web E1 T3: the tape position; GCC may keep TapeProgress's inline accessor out of line.
+    "rb::menusio::ProgressSink::position(|rb::host::TapeProgress::publishPosition(": "store",
+    "rb::menusio::tapePosition(|rb::host::TapeProgress::position(": "load",
 }
 # fix-cinta-data-in-65xe (review PR #124, H1): the take diagnostics, written by the cassette task and read
 # by the SIO task. "probe": EspDataIn's hardwareFree() counters (esp_data_in.cpp). "tick": the cassette

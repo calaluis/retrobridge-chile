@@ -156,6 +156,38 @@ class ProgressAccesses(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("tapePosition", problems[0])
 
+    def test_the_position_kept_out_of_line_passes_on_its_accessor(self):
+        # The menu-sio build of cd13e34: ProgressSink::position() and tapePosition() only call TapeProgress's
+        # accessors, emitted out of line; the barrier pattern is there, so the check passes on them.
+        out_of_line = PROGRESS.split("00000000 <rb::menusio::ProgressSink::position(")[0] + """
+00000000 <rb::menusio::ProgressSink::position(unsigned long, unsigned long)>:
+   0:	004136        	entry	a1, 32
+   d:	0008e0        	callx8	a8
+  10:	f01d      	retw.n
+
+00000000 <rb::host::TapeProgress::publishPosition(unsigned long, unsigned long)>:
+   0:	004136        	entry	a1, 32
+  12:	0020c0        	memw
+  15:	1239      	s32i.n	a3, a2, 4
+  1a:	f01d      	retw.n
+
+00000000 <rb::menusio::tapePosition(rb::host::TapeProgress const&)>:
+   0:	006136        	entry	a1, 48
+   9:	0008e0        	callx8	a8
+  17:	f01d      	retw.n
+
+00000000 <rb::host::TapeProgress::position() const>:
+   0:	006136        	entry	a1, 48
+   6:	1238      	l32i.n	a3, a2, 4
+   8:	0020c0        	memw
+   b:	f01d      	retw.n
+"""
+        self.assertEqual(cac.missing_accesses(out_of_line, cac.PROFILES["progress"]), [])
+        no_barrier = out_of_line.replace("  12:	0020c0        	memw", "  12:	0020c0        	nop")
+        problems = cac.missing_accesses(no_barrier, cac.PROFILES["progress"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("position", problems[0])
+
     def test_a_missing_publish_fails(self):
         listing = PROGRESS.replace("ProgressSink::publish(", "ProgressSink::other(")
         problems = cac.missing_accesses(listing, cac.PROFILES["progress"])

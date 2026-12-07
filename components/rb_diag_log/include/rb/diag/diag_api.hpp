@@ -1,7 +1,8 @@
 #pragma once
 // diag-web: the read-only HTTP API of the log panel, without sockets. The firmware's HTTP server passes each
 // request here and sends back what handle() wrote. Three paths, all GET, none with side effects:
-//   /logs                    the panel (HTML); no token needed, local network only
+//   /                        the control panel (HTML); no token needed, local network only
+//   /logs                    the log viewer (HTML); no token needed, local network only
 //   /api/logs?since=N        the lines from seq N (text), token in the X-RB-Token header
 //   /api/status              counters and state (JSON), token in the X-RB-Token header
 //   /api/state               the panel state (JSON, panel-control-web E1), token in the X-RB-Token header
@@ -98,7 +99,9 @@ private:
     uint32_t refused_ = 0;
 };
 
-// The panel: a static page whose script polls /api/logs, /api/status and /api/state.
+// The pages (panel-control-web E1, T3b): one shell, the owner's mockup. The log viewer polls /api/logs and
+// /api/status; the control panel at "/" polls /api/state. Static, in flash; no token needed to load them.
 const char* logsPage() noexcept;
+const char* panelPage() noexcept;
 
 }  // namespace rb::diag

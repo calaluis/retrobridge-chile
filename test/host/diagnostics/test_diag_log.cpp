@@ -5,6 +5,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -666,7 +667,8 @@ void test_api_page_and_unknown_paths(void)
     TEST_ASSERT_NOT_NULL(std::strstr(r.body, "solo en la RAM"));
     TEST_ASSERT_NULL(std::strstr(r.body, kToken));
     TEST_ASSERT_EQUAL_INT(404, api.handle(apiRequest("/api/write"), someStatus(), out, sizeof out).status);
-    TEST_ASSERT_EQUAL_INT(404, api.handle(apiRequest("/"), someStatus(), out, sizeof out).status);
+    TEST_ASSERT_EQUAL_INT(404, api.handle(apiRequest("/x"), someStatus(), out, sizeof out).status);
+    TEST_ASSERT_EQUAL_INT(404, api.handle(apiRequest("/logs/"), someStatus(), out, sizeof out).status);
 }
 
 // ---- /api/state (panel-control-web E1, T3) ----------------------------------------------------------
@@ -806,16 +808,97 @@ void test_api_state_without_a_state_is_503_and_empty(void)
     TEST_ASSERT_EQUAL_INT(200, api.handle(apiRequest("/api/status"), someStatus(), out, sizeof out).status);
 }
 
-void test_page_reads_state_with_text_content_and_builds_tape_only_from_the_key(void)
+// ---- Pages (panel-control-web E1, T3b: the owner's mockup, plan section 2.1) ------------------------------
+
+// `needles` appear in `text` in this order.
+void assertInOrder(const char* text, std::initializer_list<const char*> needles)
 {
-    const char* page = rb::diag::logsPage();
+    const char* at = text;
+    for (const char* needle : needles) {
+        const char* found = std::strstr(at, needle);
+        TEST_ASSERT_NOT_NULL_MESSAGE(found, needle);
+        at = found + std::strlen(needle);
+    }
+}
+
+void test_the_panel_is_served_at_root_without_token_to_local_peers_only(void)
+{
+    LogEntry slots[2];
+    TimedLock lock;
+    LogRing ring(slots, 2, lock);
+    DiagApi api(ring);
+    api.configure(kToken, std::strlen(kToken));
+    static char out[64];
+    auto r = api.handle(apiRequest("/", nullptr, nullptr), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(200, r.status);
+    TEST_ASSERT_EQUAL_STRING("text/html; charset=utf-8", r.type);
+    TEST_ASSERT_EQUAL_PTR(rb::diag::panelPage(), r.body);
+    TEST_ASSERT_EQUAL_size_t(std::strlen(rb::diag::panelPage()), r.length);
+    r = api.handle(apiRequest("/logs", nullptr, nullptr), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_PTR(rb::diag::logsPage(), r.body);
+    auto far = apiRequest("/", nullptr, nullptr);
+    far.peerIpv4 = (8u << 24) | 8u;
+    TEST_ASSERT_EQUAL_INT(403, api.handle(far, someStatus(), out, sizeof out).status);
+}
+
+void test_both_pages_share_the_shell_of_the_mockup(void)
+{
+    for (const char* page : {rb::diag::panelPage(), rb::diag::logsPage()}) {
+        // Header: brand, then the connection state; side menu: six entries in the mockup's order, with icons.
+        assertInOrder(page, {"<header", "#i-pad", "RetroBridge Chile", "id=\"conn\"", "</header>"});
+        assertInOrder(page, {"<nav", "href=\"/#panel\"", "#i-grid", "Panel", "href=\"/#unidades\"", "#i-disc",
+                             "Unidades", "href=\"/#fuentes\"", "#i-server", "Fuentes", "href=\"/#microsd\"",
+                             "#i-folder", "microSD", "href=\"/#wifi\"", "#i-wifi", "Wi-Fi", "href=\"/logs\"",
+                             "#i-term", "Registros", "id=\"salir\"", "</nav>"});
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "id=\"ham\""));          // the mobile drawer's button
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "aria-expanded"));
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "@media (max-width:767px)"));
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "id=\"login\""));        // the access screen
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "type=\"password\""));
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "sessionStorage.getItem(\"rbtok\")"));
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "Bloqueado 60 s"));
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "Token incorrecto"));
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "visibilitychange"));
+        // UI-A5: "Sin conexion" within 6 s = 5 s without an answer + the 1 s tick of conn().
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "Date.now()-lastOk<5000"));
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "setInterval(conn,1000)"));
+        for (const char* icon : {"i-pad", "i-grid", "i-disc", "i-server", "i-folder", "i-wifi", "i-term", "i-tape",
+                                 "i-lock", "i-menu"}) {
+            char symbol[32];
+            std::snprintf(symbol, sizeof symbol, "<symbol id=\"%s\"", icon);
+            TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(page, symbol), icon);
+        }
+    }
+}
+
+void test_no_page_has_html_sinks_external_resources_or_the_token(void)
+{
+    for (const char* page : {rb::diag::panelPage(), rb::diag::logsPage()}) {
+        for (const char* banned : {"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "http://",
+                                   "https://", "eval(", kToken}) {
+            TEST_ASSERT_NULL_MESSAGE(std::strstr(page, banned), banned);
+        }
+        for (const char* c = page; *c != '\0'; ++c) {  // ASCII only: no charset surprise on any browser
+            TEST_ASSERT_TRUE(static_cast<unsigned char>(*c) < 0x80);
+        }
+    }
+}
+
+void test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key(void)
+{
+    const char* page = rb::diag::panelPage();
     TEST_ASSERT_NOT_NULL(std::strstr(page, "/api/state"));
-    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"tape\"in s"));
-    TEST_ASSERT_NOT_NULL(std::strstr(page, "async function state(){if(!tok)return;"));  // never asks without a token
-    TEST_ASSERT_NULL(std::strstr(page, "innerHTML"));
-    TEST_ASSERT_NULL(std::strstr(page, "outerHTML"));
-    TEST_ASSERT_NULL(std::strstr(page, "insertAdjacentHTML"));
-    TEST_ASSERT_NULL(std::strstr(page, "document.write"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"tape\"in s"));  // CA5: no C: without the key
+    // The mockup's order: title, Wi-Fi and microSD cards, the drives, the tape, the sources, the footer.
+    assertInOrder(page, {"Panel de control", "\"Wi-Fi\"", "\"microSD\"", "Unidades virtuales", "Cinta C:",
+                         "Fuentes disponibles", "\"RetroBridge \\u00b7 \""});
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"Vac\\u00eda\""));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "Solo lectura"));      // future sections: read-only, with their stage
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "aria-disabled"));
+    // The logs viewer stands apart: it never reads the panel state.
+    TEST_ASSERT_NULL(std::strstr(rb::diag::logsPage(), "/api/state"));
+    TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "/api/logs"));
+    TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "solo en la RAM"));
 }
 
 int main(void)
@@ -851,6 +934,9 @@ int main(void)
     RUN_TEST(test_api_state_is_the_formatted_state_without_tape_in_menu_sio);
     RUN_TEST(test_api_state_with_tape_and_redacted_names);
     RUN_TEST(test_api_state_without_a_state_is_503_and_empty);
-    RUN_TEST(test_page_reads_state_with_text_content_and_builds_tape_only_from_the_key);
+    RUN_TEST(test_the_panel_is_served_at_root_without_token_to_local_peers_only);
+    RUN_TEST(test_both_pages_share_the_shell_of_the_mockup);
+    RUN_TEST(test_no_page_has_html_sinks_external_resources_or_the_token);
+    RUN_TEST(test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key);
     return UNITY_END();
 }

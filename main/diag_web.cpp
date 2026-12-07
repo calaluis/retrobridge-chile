@@ -281,7 +281,7 @@ void startServer() noexcept
     config.task_priority = tskIDLE_PRIORITY + 1;   // below rb_net, far below rb_sio_menu
     config.stack_size = 6144;
     config.max_open_sockets = 3;
-    config.max_uri_handlers = 4;
+    config.max_uri_handlers = 5;
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 5;
     config.send_wait_timeout = 5;
@@ -290,7 +290,7 @@ void startServer() noexcept
         ESP_LOGE(kTag, "diag web off: the HTTP server did not start");
         return;
     }
-    for (const char* path : {"/logs", "/api/logs", "/api/status", "/api/state"}) {  // GET only: any other method gets 405
+    for (const char* path : {"/", "/logs", "/api/logs", "/api/status", "/api/state"}) {  // GET only: any other method gets 405
         httpd_uri_t uri{};
         uri.uri = path;
         uri.method = HTTP_GET;
@@ -300,7 +300,7 @@ void startServer() noexcept
         }
     }
     g_serving.store(true, std::memory_order_release);
-    ESP_LOGI(kTag, "diag web on: /logs on port 80, local network, token required (%u lines in RAM)",
+    ESP_LOGI(kTag, "diag web on: panel / and /logs on port 80, local network, token required (%u lines in RAM)",
              static_cast<unsigned>(CONFIG_RB_DIAG_WEB_LINES));
 }
 

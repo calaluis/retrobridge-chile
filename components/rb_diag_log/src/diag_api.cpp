@@ -216,7 +216,8 @@ DiagApi::Response DiagApi::handle(const Request& request, const StatusInfo& stat
         return reply(503, kText, "diag web apagado\n");
     }
     const char* path = request.path != nullptr ? request.path : "";
-    const bool page = std::strcmp(path, "/logs") == 0;
+    const bool root = std::strcmp(path, "/") == 0;
+    const bool page = root || std::strcmp(path, "/logs") == 0;
     const bool logs = std::strcmp(path, "/api/logs") == 0;
     const bool state = std::strcmp(path, "/api/status") == 0;
     const bool panel = std::strcmp(path, "/api/state") == 0;
@@ -228,7 +229,7 @@ DiagApi::Response DiagApi::handle(const Request& request, const StatusInfo& stat
         return reply(403, kText, "solo red local\n");
     }
     if (page) {
-        const char* html = logsPage();
+        const char* html = root ? panelPage() : logsPage();
         return Response{200, kHtml, html, std::strlen(html)};
     }
     if (request.nowUs < lockedUntilUs_) {

@@ -11,7 +11,8 @@
 //                      The console prints the reply later, on its own task. A mount that succeeds
 //                      drops the last tape's cuts and losses; one that fails keeps them.
 //   cas eject          no tape.
-//   cas rewind         back to the beginning.
+//   cas rewind         back to the beginning, the tape still mounted; "motor on" (and nothing moves)
+//                      while MOTOR is on, read when the command runs (control-rebobinado-cas T0).
 //
 // Call run() on the same task as CassettePlayer::tick(). The loader's producer runs on another
 // task and may still be reading the tape it was loading: a tape that leaves (mount, eject) is
@@ -79,7 +80,7 @@ private:
     void status(const MotorIn& motor, rb::core::Span<char> out) const noexcept;
     void cuts(const MotorIn& motor, const WaveOut& wave, rb::core::Span<char> out) noexcept;
     void eject(WaveOut& wave, rb::core::Span<char> out) noexcept;
-    void rewind(WaveOut& wave, rb::core::Span<char> out) noexcept;
+    void rewind(const MotorIn& motor, WaveOut& wave, rb::core::Span<char> out) noexcept;
     bool closeRetired() noexcept;  // false: the producer has not stopped yet
 
     CassettePlayer& player_;

@@ -96,7 +96,7 @@ void CassetteCommands::run(const char* args, const MotorIn& motor, WaveOut& wave
     } else if (takeWord(line, "eject", rest) && *rest == '\0') {
         eject(wave, out);
     } else if (takeWord(line, "rewind", rest) && *rest == '\0') {
-        rewind(wave, out);
+        rewind(motor, wave, out);
     } else {
         reply(out, "%s", kUsage);
     }
@@ -286,10 +286,16 @@ void CassetteCommands::eject(WaveOut& wave, rb::core::Span<char> out) noexcept
     (void)closeRetired();
 }
 
-void CassetteCommands::rewind(WaveOut& wave, rb::core::Span<char> out) noexcept
+void CassetteCommands::rewind(const MotorIn& motor, WaveOut& wave, rb::core::Span<char> out) noexcept
 {
     if (source_ == nullptr) {
         reply(out, "no tape");
+        return;
+    }
+    // control-rebobinado-cas T0 (CA3): MOTOR is read here, on the task that plays the tape, so it cannot
+    // move between this read and the rewind. With MOTOR on the tape is playing: it stays where it is.
+    if (motor.on()) {
+        reply(out, "motor on");
         return;
     }
     player_.rewind(wave);

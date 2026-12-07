@@ -70,32 +70,41 @@ servidor no escucha; solo queda en RAM el anillo de registros (160 × 128 B ≈ 
 |---|---|---|---|---|---|
 | T0 | Prueba roja de `sdkconfig` en `tools/tests/` | CA1 | 0 | roja, luego verde con T1 | — |
 | T1 | Mover los tres ajustes a `sdkconfig.menu-sio` | CA1 | 1 | CI ESP-IDF + 3 paquetes en verde; diferencia de `size.txt` anotada | T0 |
-| T2 | Línea base y E0 en la placa con `menu-sio` (flash con autorización) | CA1–3, CA11 | — | ver abajo | T1 |
+| T2 | Banco por USB con `menu-sio`, sin el 65XE (flash con autorización) | CA1–3 | — | ver abajo | T1 |
+| T2b | CA11 y comparación SIO en el 65XE | CA11 | — | pendiente | decisión escrita R2/R6/R7 |
 | T3 | FTD con evidencia y PR | — | 0 | revisión | T2 |
 
-T2, en orden (misma microSD, misma ATR, mismo 65XE):
-1. **Línea base `a07e417`** (paquete `menu-sio` de su CI): arranque, menú, montar y cargar una ATR. Anotar `mem`
-   tras el arranque y tras la carga; `D1 ready at … ms`; `first COMMAND frame after power-on`; `SIO diag resumen`
-   y `SIO diag resumen menu` (`ordenes`, `reintentos`, `ack_fallido`, `envio_fallido`, `checksum_malo`,
-   `respuesta maxima`, paso SIO más lento).
-2. **E0 sin token:** el arranque dice `diag web off`; repetir 1 y anotar lo mismo.
-3. **E0 con token:** `/logs` responde (CA1); con un token incorrecto, nada (CA2); sin clave, MAC, SSID ni IP (CA3);
-   el router lista `retrobridge`. Repetir la carga con la página abierta: sin «EL HOST NO RESPONDE» (CA11); anotar
-   lo mismo que en 1.
-4. Tabla en el FTD: `a07e417` frente a E0 sin token y con token (heap total, RAM interna, tiempos, contadores SIO).
+**T2 solo en banco por USB** (decisión del responsable 2026-12-07, opción (b) de la revisión del PR #137, H1): el §0
+de `docs/hardware/procedimiento-demo-menu-sio.md` no autoriza conectar `menu-sio` al 65XE. Restricciones
+eléctricas vigentes: FujiNet solo por USB, cable SIO desconectado, 65XE apagado; sin `erase_flash`, NVS sin tocar;
+sin GPIO nuevos. Misma microSD en las tres pasadas. En orden:
+1. **Línea base `a07e417`** (paquete `menu-sio` de la ejecución manual 47811866709): arranque, Wi-Fi y TNFS. Anotar
+   `mem` (heap total `free8`/`min8`/`largest8` y RAM interna) tras el arranque y tras ~5 min en reposo.
+2. **E0 sin token** (paquete `menu-sio` del HEAD del PR): el arranque dice `diag web off`; nada escucha en el
+   puerto 80 (CA2). Anotar `mem` como en 1.
+3. **E0 con token:** `/logs` responde (CA1); con un token incorrecto, nada (CA2); ninguna línea con clave, MAC,
+   SSID ni IP (CA3); el router lista `retrobridge`. Anotar `mem` como en 1, también con `/logs` abierto y
+   recargado durante ~5 min.
+4. Tabla en el FTD: `a07e417` frente a E0 sin token y con token (heap total, RAM interna, `min8`).
+5. Vuelta a `menu-sio-cinta` `a07e417` (paquete de la ejecución manual 47811866709).
 
-**Se para** si, frente a `a07e417`, aparece `ack_fallido`, `envio_fallido` o `checksum_malo` mayor que 0, sube
-`reintentos`, «EL HOST NO RESPONDE», o cambia el comportamiento del menú o de la carga. Los números de RAM los decide
-el responsable antes de E1.
+**Se para** si hay pánico o reinicio, si el servidor escucha sin token válido, si aparece clave, MAC, SSID o IP, o
+si `min8` o la RAM interna bajan sin parar en reposo. Los números de RAM los decide el responsable antes de E1.
+
+**T2b (pendiente):** CA11 (carga con la página abierta, sin «EL HOST NO RESPONDE») y la comparación física SIO
+contra `a07e417` (`SIO diag resumen`, tiempos) requieren conectar `menu-sio` al 65XE, y eso requiere antes una
+decisión escrita aparte del responsable sobre R2, R6 y R7.
 
 ## 7. Analyze
 
-- Spec E0 ↔ T1 (servidor en ambos paquetes); CA1 ↔ T0, T2.3; CA2, CA3 ↔ T2.3; CA11 ↔ T2.3.
+- Spec E0 ↔ T1 (servidor en ambos paquetes); CA1 ↔ T0, T2.3; CA2 ↔ T2.2, T2.3; CA3 ↔ T2.3; CA11 ↔ T2b (pendiente).
 - Riesgo «RAM y CPU en `menu-sio`: medir en E0» ↔ T1 (`size.txt`) y T2.1–4 (`mem`, contadores SIO).
-- Línea base funcional: T2.1 frente a T2.2–3.
+- Línea base: T2.1 frente a T2.2–3 (memoria, por USB); SIO frente a `a07e417` en T2b.
 - Restricciones: sin GPIO nuevos, sin puertas, rama propia, flash solo con autorización ↔ §3, T2.
 
 ## 8. Decisiones para el responsable
 
 - Aprobar este plan.
-- Autorizar en T2 dos flasheos de `menu-sio` (`a07e417` y E0) y la vuelta a `menu-sio-cinta` `a07e417` al final.
+- Autorizar en T2 dos flasheos de `menu-sio` (`a07e417` y E0) y la vuelta a `menu-sio-cinta` `a07e417` al final,
+  todo por USB con el SIO desconectado.
+- T2b (CA11 y SIO en el 65XE): solo tras una decisión escrita sobre R2, R6 y R7.

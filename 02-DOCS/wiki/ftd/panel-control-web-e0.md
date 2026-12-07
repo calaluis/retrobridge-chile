@@ -21,8 +21,10 @@ Fuera: código, GPIO, puertas H4/M3a/DATA-IN, NVS, flashear, el 65XE.
 - [x] T0 prueba roja, luego verde con T1 — prueba: `tools/tests/test_sdkconfig_diag_web.py` (3 pruebas), commit `2e7ba14`.
 - [x] T1 CI ESP-IDF y tres paquetes en verde — prueba: CI run 47747906185 sobre `2e7ba14`, 6/6 success (revisión independiente del PR #137).
 - [x] T1 diferencia de `size.txt` — prueba: tabla de abajo.
-- [ ] T2 en la placa — bloqueada: el §0 de `docs/hardware/procedimiento-demo-menu-sio.md` no autoriza conectar
-  `menu-sio` al 65XE sin una decisión escrita del responsable sobre R2, R6 y R7 (revisión del PR #137, H1).
+- [ ] T2 banco por USB, sin el 65XE (opción (b) del responsable, 2026-12-07) — CA1, CA2, CA3 y `mem` (heap
+  total y RAM interna) en `a07e417`, E0 sin token y E0 con token. FujiNet solo por USB, SIO desconectado.
+- [ ] T2b CA11 y comparación física SIO contra `a07e417` — pendiente: requiere una decisión escrita del
+  responsable sobre R2, R6 y R7 (§0 de `docs/hardware/procedimiento-demo-menu-sio.md`; revisión del PR #137, H1).
 - [ ] T3 FTD con evidencia de T2.
 
 ## Evidence
@@ -50,5 +52,5 @@ sube artefactos. E0: run 47747906185, artefacto 16029105587.
 
 ## Next step
 
-Decisión del responsable sobre H1: (a) decisión escrita sobre R2, R6 y R7 para `menu-sio` en el 65XE, o
-(b) T2 solo en banco por USB, sin el 65XE (CA11 y la comparación SIO quedan pendientes).
+Verificar la CI de `9432006` y del HEAD del PR; después, pedir autorización para los flasheos de T2 por USB
+(`menu-sio` `a07e417`, `menu-sio` E0, vuelta a `menu-sio-cinta` `a07e417`).

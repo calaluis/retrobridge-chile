@@ -279,6 +279,7 @@ Base medida en E0 con token: `internal` 76 647 B al arrancar y 76 279 B tras uso
 | Pila del servidor | sin cambio (6144 B); marca de agua ≥ 1024 B libres | `uxTaskGetStackHighWaterMark` en `/api/status` |
 | Revisión 4: heap temporal por `/api/dir` | ≤ 6 KB (cliente TNFS y búfer de lista), devuelto al terminar | `mem` antes y después de 50 exploraciones |
 | Revisión 4: DRAM estática | sigue ≤ +2 048 B en total (hoy +1 440) | `size.txt` |
+| Imagen (flash), acumulado E1 | **≤ +48 KiB (49 152 B) frente a E0**, en `menu-sio` y en `menu-sio-cinta` (decisión del responsable, 2026-12-07) | `size.txt` de ambos paquetes |
 
 Origen del espacio: dos copias de `PanelState` (~700 B cada una: la de la tarea SIO y la del servidor) en `.bss`;
 el JSON usa el `g_out` que ya existe. Nada en el heap por petición.
@@ -401,8 +402,8 @@ queda con 70 % libre). Decisión del responsable en §9.
 
 ## 9. Decisiones para el responsable
 
-- **T3b, imagen:** las páginas ocupan +19 200 B de flash frente a T3 (tope +16 KB). Ni DRAM ni IRAM cambian. Subir el
-  tope de imagen de E1 o reducir las páginas antes de T3e.
+- **T3b, imagen — decidido (2026-12-07):** el responsable autorizó 48 KiB acumulados de flash frente a E0, sin tocar
+  DRAM, heap, RAM interna ni IRAM, y sin sacrificar la fidelidad al mockup ni funciones para ahorrar espacio.
 
 - **Revisión 4:** aprobar §2.3, T3c–T3e y el heap temporal de §3. Cambia la spec: «listar» los archivos de la
   microSD pasa de E4 a E1 (solo ver); en E4 quedan subir, borrar y crear ATR. Se suma explorar las carpetas TNFS.

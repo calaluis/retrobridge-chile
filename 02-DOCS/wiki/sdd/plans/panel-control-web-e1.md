@@ -234,10 +234,10 @@ Cada entrada del menú lateral es una vista útil, no un aviso. Todo de solo lec
 | Registros | El visor `/logs` | sin cambio |
 
 **Explorador** (dentro de Fuentes y microSD): ruta como migas (`SD › JUEGOS`), carpetas primero y luego imágenes,
-en orden alfabético sin mayúsculas, como el menú del 65XE. Clic en una carpeta entra; «Subir» vuelve. De a 50
-entradas, con «Más». Una imagen se ve con su tipo; no se abre ni se monta (eso es E2).
+en orden alfabético sin mayúsculas, como el menú del 65XE. Clic en una carpeta entra; «Subir» vuelve. De a 20
+entradas (una pantalla del menú), con «Más». Una imagen se ve con su tipo; no se abre ni se monta (eso es E2).
 
-**Ruta nueva `GET /api/dir?src=<n>&path=<ruta>&from=<k>`**, por `DiagApi::handle`, con las mismas reglas de
+**Ruta nueva `GET /api/dir?src=<n>&path=<ruta>&after=<d|f>:<nombre>`**, por `DiagApi::handle`, con las mismas reglas de
 `/api/state` (token, red privada, bloqueo, solo GET, cabeceras):
 - `src` es el número de la fuente (1 = microSD; 2… = servidores en el orden del menú). Nunca un nombre de host:
   el servidor toma el destino de sus propias fuentes, no de la petición.
@@ -245,8 +245,12 @@ entradas, con «Más». Una imagen se ve con su tipo; no se abre ni se monta (es
   empiecen con `.`. Si no, 400 sin cuerpo.
 - Mismo filtro que el menú: solo carpetas e imágenes (`.atr`, `.xex`, `.cas`); nada que empiece con `.`. Así no
   aparecen `retrobridge-wifi.txt`, `retrobridge-diag.txt` ni otros archivos de configuración.
-- Respuesta: `{"src":n,"path":"…","from":k,"total":t,"more":bool,"entries":[{"name":"…","dir":bool}]}`. Nombres
-  por el mismo `Redactor` y escape que `formatState`. Cabe en `g_out` (4096 B) con 50 entradas.
+- Respuesta: `{"src":n,"path":"…","entries":[{"name":"…","dir":bool}],"total":t,"more":bool}`. Nombres
+  por el mismo `Redactor` y escape que `formatState`; un nombre o una ruta que el redactor cambiaría no sale (la
+  ruta da 400). Página por cursor: `after` es la última entrada vista; una sola pasada guarda las 20 siguientes en
+  memoria fija (sin offset: una carpeta que cambia no repite ni salta nombres).
+- Códigos sin cuerpo: 400, 401, 403, 404 (fuente o carpeta), 414 (consulta > 512 B), 429, 503 (sin estado,
+  sin memoria, error de lectura), 504 (TNFS no responde), 507 (TNFS: posibles subcarpetas > 1 KB de nombres).
 - Fuente que no responde (TNFS) en 3 s: 504 sin cuerpo; la página dice «El servidor no responde».
 - Una exploración a la vez (el servidor HTTP tiene una sola tarea). TNFS: cliente propio, creado por petición en el
   heap y liberado al terminar (MOUNT, OPENDIR/READDIR, UMOUNT), sin tocar el cliente del menú.
@@ -379,6 +383,17 @@ sección Estado con `textContent`, mapeo menú → panel en `main/panel_build.cp
 menú), posición de la cinta en una palabra atómica de `TapeProgress`, `MenuController::driveLocked`. Panel de 3 lentes
 en 2 rondas, limpio. CI manual 47871696600 en verde. `size.txt` de `menu-sio` frente a `133e10c` (E0 + solo CI):
 DRAM estática +1 440 B (≤ +2 048), IRAM +0 B (119 267), imagen +3 800 B. Sin flashear: la medida de `mem` es T4.
+
+**Hecho T3c (2026-12-07, `7f3de89` + `a70d289`):** `/api/dir` de la microSD; carpeta leída solo tras el token;
+filtro y orden del menú; página de 20 por cursor; `sd_mb` y `rssi` en `/api/state`. Panel de 3 lentes, ronda 1: 414,
+503 sin estado o con error a mitad de carpeta, 400 para una ruta que el redactor cambiaría. CI 47887247632 en verde.
+
+**Hecho T3d (2026-12-07, `22b85e0` + `91efc05`):** `/api/dir` de fuentes TNFS: cliente propio por petición, plazo de
+3 s también en MOUNT (`DeadlinePort`), imágenes sin STAT, resto con STAT, 507 si los candidatos no caben en 1 KB,
+UMOUNT aunque venza el plazo, heap ≤ 6 KB por petición (`static_assert`). Límites conocidos: la primera búsqueda DNS
+de una fuente queda fuera del plazo (se recuerda 60 s; un fallo 30 s); un EAGAIN puede sumar un sueño (≤ 2 s); una
+carpeta TNFS llamada `*.atr` se ve como archivo, como en el menú; una subcarpeta con ruta > 255 B queda fuera.
+Panel de 3 lentes, ronda 1 (UMOUNT perdido, DNS, 5 lagunas de pruebas).
 
 **Hecho T3b (2026-12-07, `34b3e9a` + `d6fc88c`):** panel en `/` y `/logs` en la cáscara del mockup; páginas solo ASCII
 (prueba de host); «Sin conexión» con 5 s + tic de 1 s (≤ 6 s, UI-A5). Vista previa local con `/api/state` simulado: 1280 y

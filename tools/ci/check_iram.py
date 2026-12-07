@@ -10,7 +10,8 @@ import re
 import sys
 from pathlib import Path
 
-_ROW = re.compile(r"^\W*IRAM\W+(\d+)\b", re.MULTILINE)
+# The row "│ IRAM │ <used> │ …": the name alone in its cell, then one whole integer (no "119,267" read as 119).
+_ROW = re.compile(r"^\W*IRAM\s*│\s*(\d+)\s*│", re.MULTILINE)
 
 
 def iram_used(text: str):

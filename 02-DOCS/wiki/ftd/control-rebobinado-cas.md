@@ -34,7 +34,8 @@ Fuera: flashear, COM3, el 65XE (T7), puertas H4/M3a/DATA-IN, GPIO, NVS, la cola 
   `menu_program.inc` solo +5 líneas (fila de pie con `R`); `kMenuBlock` sin cambios.
 - [x] T7 P1 (apagar no rebobina) — prueba: `docs/mediciones/rebobinado-cas-t7-2026-12-06.md`, 346/347 tras apagar.
 - [x] T7 CA1, rebobinado — prueba: `docs/mediciones/rebobinado-cas-t7-2026-12-06.md`, 11/347 → `R` → ` C: REBOBINADA` y 1/347.
-- [x] T7 CA1, carga entera tras `R` — causa: baud de UART2 compartido sin restaurar tras el disco (desde `1f5ee49`); arreglo `02cef36` con prueba RED→GREEN; en el 65XE, dos cargas seguidas con `R` entre ellas, sin reiniciar: las dos cargan (el responsable, 2026-12-07).
+- [x] Segunda carga sin reiniciar — causa: baud de UART2 compartido sin restaurar tras el disco (desde `1f5ee49`); arreglo `02cef36` con prueba RED→GREEN; en el 65XE, carga completa, `R`, segunda carga completa (el responsable, 2026-12-07). No cierra #126.
+- [ ] T7 CA1 completo con `02cef36` — en una sola prueba: cinta cortada a mitad → `R` → ` C: REBOBINADA` → carga entera (revisión independiente, 2026-12-07).
 
 ## Evidence
 

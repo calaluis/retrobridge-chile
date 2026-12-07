@@ -79,8 +79,8 @@ Cinta en 1/347 por el `R` anterior, sin volver a montar.
 - En el código, `CassettePlayer::rewind` deja el reproductor como `load` (segmento, fase, velocidad), salvo los
   contadores FSK. Esa diferencia no explica el fallo por sí sola.
 - **Control (observación del responsable, sin registro de consola hoy):** desmontando y volviendo a montar el
-  `.cas`, sin `R`, la carga también da BOOT ERROR. El fallo no depende de `R`: es el fallo de carga anterior
-  (#126), fuera de esta spec. La cláusula de CA1 «el juego carga entero» queda bloqueada por ese fallo.
+  `.cas`, sin `R`, la carga también da BOOT ERROR. El fallo no depende de `R`. (Corregido después: la causa es
+  el baud de UART2, ver «Causa probable»; no es el fallo de #126.)
 - Un intento no es una tasa y no atribuye causa. El cuadro (BOOT ERROR temprano, `cuts 0`, ráfaga SIO) se parece
   al registrado con `23fa062` (#126, rama sin fusionar), que ocurrió sin rebobinar.
 - **P1 confirmada dos veces:** apagar el 65XE no rebobina (346/347 y 11/347).
@@ -105,6 +105,9 @@ Cinta en 1/347 por el `R` anterior, sin volver a montar.
 - En la carga siguiente, `load`/`rewind` piden `setBaud(600)`; como `baud_` ya es 600, no se llama a
   `uart_set_baudrate`. Los bytes de la cinta salen a 19200: BOOT ERROR, sin cortes FSK.
 - Existe desde `1f5ee49` (T9a.2, UART compartido); también en `main`. Fuera de esta spec.
+- **No cierra #126.** Este fallo solo aparece cuando la cinta ya devolvió la línea al disco (segunda carga en
+  adelante). El BOOT ERROR de #126 ocurrió en una primera carga tras flashear, que esta causa no explica. El
+  arreglo es un avance en las cargas de cinta, no la resolución de #126 (revisión independiente, 2026-12-07).
 
 ## Arreglo y prueba con `02cef36` (2026-12-07)
 

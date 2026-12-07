@@ -42,7 +42,8 @@ struct PanelState {
 };
 
 // Writes the JSON to `out` and returns its length (terminated). Returns 0 when it does not fit, never a
-// cut document. Allocates nothing.
+// cut document. Allocates nothing. Every name at its longest, quotes included, fits 4096 bytes; names made
+// only of '<', '>', '&' or '\'' (6 bytes each once escaped) may not, and then the result is 0.
 std::size_t formatState(const PanelState& state, const Redactor& redactor, char* out, std::size_t cap) noexcept;
 
 }  // namespace rb::diag

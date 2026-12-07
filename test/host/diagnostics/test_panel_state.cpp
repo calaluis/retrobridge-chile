@@ -134,7 +134,7 @@ void test_network_looking_names_are_redacted(void)
     TEST_ASSERT_NULL(std::strstr(j.c_str(), "aa:bb:cc"));
     TEST_ASSERT_NULL(std::strstr(j.c_str(), "MiRedCasa"));
     TEST_ASSERT_NOT_NULL(std::strstr(j.c_str(), "x.x.x.x"));
-    TEST_ASSERT_NOT_NULL(std::strstr(j.c_str(), "<oculto>"));
+    TEST_ASSERT_NOT_NULL(std::strstr(j.c_str(), "\\u003coculto\\u003e"));  // "<oculto>", escaped as HTML-safe
 }
 
 // The worst case (every name full of quotes, the most sources, the tape) still fits the server's buffer.
@@ -169,14 +169,96 @@ void test_a_small_buffer_gives_nothing(void)
     TEST_ASSERT_EQUAL_UINT(0u, formatState(sample(true), r, out, sizeof out));
 }
 
-// More sources than the array holds are not read.
+// More sources than the array holds are not read: exactly kSources come out, from 9 up.
 void test_a_bad_source_count_is_clamped(void)
 {
     Redactor r;
     PanelState s = sample(false);
-    s.sourceCount = 200;
+    for (std::size_t i = 0; i < PanelState::kSources; ++i) {
+        std::snprintf(s.sources[i], sizeof s.sources[i], "s%u", static_cast<unsigned>(i));
+    }
+    for (unsigned count : {9u, 200u}) {
+        s.sourceCount = static_cast<uint8_t>(count);
+        const std::string j = format(s, r);
+        TEST_ASSERT_TRUE_MESSAGE(looksLikeJson(j), j.c_str());
+        TEST_ASSERT_NOT_NULL_MESSAGE(
+            std::strstr(j.c_str(), "\"sources\":[\"s0\",\"s1\",\"s2\",\"s3\",\"s4\",\"s5\",\"s6\",\"s7\"],\"tape_capable\""),
+            j.c_str());
+    }
+}
+
+// Each field comes from its own member, with both values.
+void test_every_field_shows_its_own_value(void)
+{
+    Redactor r;
+    PanelState s = sample(true);
+    s.sdPresent = false;
+    s.tape.mounted = false;
+    const std::string j = format(s, r);
+    TEST_ASSERT_NOT_NULL(std::strstr(j.c_str(), "\"sd\":false"));
+    TEST_ASSERT_NOT_NULL(
+        std::strstr(j.c_str(), "{\"n\":2,\"name\":\"Aztec Challenge (1983).atr\",\"present\":true,\"ro\":false}"));
+    TEST_ASSERT_NOT_NULL(std::strstr(j.c_str(), "\"mounted\":false"));
+    TEST_ASSERT_NOT_NULL(std::strstr(j.c_str(), "\"version\":\"133e10c\""));
+}
+
+// HTML-significant characters go out as \u00XX: no name is markup on the page.
+void test_html_characters_are_escaped(void)
+{
+    Redactor r;
+    PanelState s = sample(false);
+    put(s.drives[2].name, sizeof s.drives[2].name, "<b>&'x");
     const std::string j = format(s, r);
     TEST_ASSERT_TRUE_MESSAGE(looksLikeJson(j), j.c_str());
+    TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(j.c_str(), "\"name\":\"\\u003cb\\u003e\\u0026\\u0027x\""), j.c_str());
+    TEST_ASSERT_NULL(std::strstr(j.c_str(), "<b>"));
+}
+
+// A name that filled its field was cut upstream: the start of a secret in its last bytes is hidden too.
+void test_a_full_field_hides_a_secret_cut_at_its_end(void)
+{
+    Redactor r;
+    TEST_ASSERT_TRUE(r.addSecret("MyHomeNet", 9));
+    PanelState s = sample(false);
+    std::memset(s.drives[5].name, 'a', sizeof s.drives[5].name - 1);
+    std::memcpy(s.drives[5].name + sizeof s.drives[5].name - 3, "My", 2);
+    s.drives[5].name[sizeof s.drives[5].name - 1] = '\0';
+    const std::string j = format(s, r);
+    TEST_ASSERT_TRUE_MESSAGE(looksLikeJson(j), j.c_str());
+    TEST_ASSERT_NULL_MESSAGE(std::strstr(j.c_str(), "aMy\""), j.c_str());
+}
+
+// The capacity boundary: the document needs its length + 1; one byte less gives 0.
+void test_the_document_fits_exactly_its_length_plus_one(void)
+{
+    Redactor r;
+    char big[4096];
+    const std::size_t n = formatState(sample(true), r, big, sizeof big);
+    TEST_ASSERT_GREATER_THAN(0u, n);
+    char exact[4096];
+    TEST_ASSERT_EQUAL_UINT(n, formatState(sample(true), r, exact, n + 1));
+    TEST_ASSERT_EQUAL_MEMORY(big, exact, n + 1);
+    TEST_ASSERT_EQUAL_UINT(0u, formatState(sample(true), r, exact, n));
+    TEST_ASSERT_EQUAL_CHAR('\0', exact[0]);
+}
+
+// Names made only of HTML characters (6 bytes each) may not fit: then 0, never a cut document.
+void test_names_of_html_characters_give_nothing_rather_than_a_cut_document(void)
+{
+    Redactor r;
+    PanelState s = sample(true);
+    for (auto& d : s.drives) {
+        std::memset(d.name, '<', sizeof d.name - 1);
+        d.name[sizeof d.name - 1] = '\0';
+    }
+    s.sourceCount = PanelState::kSources;
+    for (auto& src : s.sources) {
+        std::memset(src, '&', sizeof src - 1);
+        src[sizeof src - 1] = '\0';
+    }
+    char out[4096];
+    const std::size_t n = formatState(s, r, out, sizeof out);
+    TEST_ASSERT_TRUE(n == 0 || looksLikeJson(std::string(out, n)));
 }
 
 int main(void)
@@ -190,5 +272,10 @@ int main(void)
     RUN_TEST(test_the_worst_case_fits_4096_bytes);
     RUN_TEST(test_a_small_buffer_gives_nothing);
     RUN_TEST(test_a_bad_source_count_is_clamped);
+    RUN_TEST(test_every_field_shows_its_own_value);
+    RUN_TEST(test_html_characters_are_escaped);
+    RUN_TEST(test_a_full_field_hides_a_secret_cut_at_its_end);
+    RUN_TEST(test_the_document_fits_exactly_its_length_plus_one);
+    RUN_TEST(test_names_of_html_characters_give_nothing_rather_than_a_cut_document);
     return UNITY_END();
 }

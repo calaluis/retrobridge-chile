@@ -32,11 +32,11 @@ void PanelSlot::write(const PanelState& state) noexcept
 
 void PanelSlot::end() noexcept
 {
-    const uint32_t s = seq_.load(std::memory_order_relaxed);
-    seq_.store(s + 1, std::memory_order_release);
+    const uint32_t s = seq_.load(std::memory_order_relaxed) + 1;
+    seq_.store(s != 0 ? s : 2, std::memory_order_release);  // after the wrap, skip 0 ("never published")
 }
 
-bool PanelSlot::read(PanelState& out, Yield yield) const noexcept
+bool PanelSlot::read(PanelState& out, Yield yield, void (*afterCopy)(void*), void* context) const noexcept
 {
     unsigned char* bytes = reinterpret_cast<unsigned char*>(&out);
     for (unsigned attempt = 0; attempt < kReadAttempts; ++attempt) {
@@ -53,6 +53,9 @@ bool PanelSlot::read(PanelState& out, Yield yield) const noexcept
         for (std::size_t i = 0; i < kWords; ++i) {
             const uint32_t w = words_[i].load(std::memory_order_relaxed);
             std::memcpy(bytes + i * 4, &w, chunk(i));
+        }
+        if (afterCopy != nullptr) {
+            afterCopy(context);
         }
         std::atomic_thread_fence(std::memory_order_acquire);
         if (seq_.load(std::memory_order_relaxed) == s1) {

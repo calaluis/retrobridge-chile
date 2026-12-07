@@ -41,13 +41,14 @@ public:
     void end() noexcept;
 
     // The reader: false before the first publish or after kReadAttempts torn or in-progress reads; `out` is
-    // then not a state to use.
-    bool read(PanelState& out, Yield yield = nullptr) const noexcept;
+    // then not a state to use. `afterCopy` (tests only) runs between the copy and the sequence check.
+    bool read(PanelState& out, Yield yield = nullptr, void (*afterCopy)(void*) = nullptr,
+              void* context = nullptr) const noexcept;
 
 private:
     static_assert(std::is_trivially_copyable<PanelState>::value, "PanelState travels as raw words");
 
-    std::atomic<uint32_t> seq_{0};
+    std::atomic<uint32_t> seq_{0};  // 0: never published; odd: a write in progress; never 0 again
     std::atomic<uint32_t> words_[kWords] = {};
 };
 

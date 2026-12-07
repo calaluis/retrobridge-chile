@@ -29,22 +29,31 @@ public:
     }
     void boolean(bool value) noexcept { raw(value ? "true" : "false"); }
 
-    // A JSON string from at most `max` bytes of `text`: redacted like a log line, then only printable
-    // ASCII, with '"' and '\' escaped. Bytes above 0x7e become '?'.
+    // A JSON string from at most `max` bytes of `text`: redacted like a log line, at most `max` - 1 bytes
+    // after redaction, then only printable ASCII. A name that filled its field was cut upstream, so a secret
+    // may start in its last bytes: the redactor is told (inputCut). '"' and '\' are escaped; '<', '>', '&'
+    // and '\'' go out as \u00XX, so no name is markup even on a page that mishandles it (the page uses
+    // textContent). Bytes above 0x7e become '?'.
     void string(const Redactor& redactor, const char* text, std::size_t max) noexcept
     {
         std::size_t length = 0;
         while (length < max && text[length] != '\0') {
             ++length;
         }
-        char clean[PanelState::kName * 2] = {};
-        const std::size_t n = redactor.apply(text, length, clean, sizeof clean);
+        char clean[PanelState::kName] = {};
+        const std::size_t cap = max < sizeof clean ? max : sizeof clean;
+        const std::size_t n = redactor.apply(text, length, clean, cap, length + 1 >= max);
         put('"');
         for (std::size_t i = 0; i < n; ++i) {
             const unsigned char c = static_cast<unsigned char>(clean[i]);
             if (c == '"' || c == '\\') {
                 put('\\');
                 put(static_cast<char>(c));
+            } else if (c == '<' || c == '>' || c == '&' || c == '\'') {
+                static constexpr char kHex[] = "0123456789abcdef";
+                raw("\\u00");
+                put(kHex[c >> 4]);
+                put(kHex[c & 0xf]);
             } else {
                 put((c < 0x20 || c > 0x7e) ? '?' : static_cast<char>(c));
             }

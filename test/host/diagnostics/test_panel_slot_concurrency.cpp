@@ -17,20 +17,28 @@ void tearDown(void) {}
 
 namespace {
 
+// Byte i of the state signed with k: a 32-bit mix of k and the word index, so no two published states share
+// any word (k never repeats in the run) and a copy mixing two of them cannot pass for whole.
+unsigned char signedByte(uint32_t k, std::size_t i)
+{
+    const uint32_t w = k ^ (static_cast<uint32_t>(i / 4) * 0x9E3779B9u);
+    return static_cast<unsigned char>(w >> (8 * (i % 4)));
+}
+
 void sign(PanelState& s, uint32_t k)
 {
     unsigned char* b = reinterpret_cast<unsigned char*>(&s);
     for (std::size_t i = 0; i < sizeof s; ++i) {
-        b[i] = static_cast<unsigned char>((k * 31u + i) & 0xffu);
+        b[i] = signedByte(k, i);
     }
 }
 
 bool signedWhole(const PanelState& s)
 {
     const unsigned char* b = reinterpret_cast<const unsigned char*>(&s);
-    const unsigned k0 = b[0];  // (k * 31) & 0xff
+    const uint32_t k = uint32_t{b[0]} | (uint32_t{b[1]} << 8) | (uint32_t{b[2]} << 16) | (uint32_t{b[3]} << 24);
     for (std::size_t i = 0; i < sizeof s; ++i) {
-        if (b[i] != static_cast<unsigned char>((k0 + i) & 0xffu)) {
+        if (b[i] != signedByte(k, i)) {
             return false;
         }
     }

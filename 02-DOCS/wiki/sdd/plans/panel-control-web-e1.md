@@ -7,7 +7,7 @@ timestamp: 2026-12-07T00:00:00Z
 topic: sdd
 slug: panel-control-web-e1
 branch: feat/panel-web-e1
-status: approved
+status: draft
 ---
 
 # Plan — Panel web E1: estado de solo lectura
@@ -16,6 +16,9 @@ status: approved
 > Base: `main` `2247901` (PR #137, E0 cerrado sin validar del todo). Rama `feat/panel-web-e1`.
 > Plan aprobado por el responsable el 2026-12-07 («I approve E1»).
 > Condición del responsable para E1: presupuesto de memoria y evaluación de IRAM antes de implementar.
+> **Replanteo (2026-12-07, revisión 2, pendiente de aprobación):** el responsable detuvo la aceptación de T4. Pidió
+> un panel de control **independiente** en `/`, no una sección dentro del visor `/logs`. Se conservan `/api/state`,
+> `PanelState`, `PanelSlot` y la publicación SIO (T0–T3); cambian las páginas (§2.1, T3b) y T4 se repite.
 
 ## 1. Idea
 
@@ -53,10 +56,32 @@ escritura en NVS o microSD.
   `X-RB-Token` obligatorio (sin token o incorrecto: 401 y cuerpo vacío), solo red privada, bloqueo tras fallos,
   solo GET (otros métodos: 405), las mismas cabeceras (`no-store`, `nosniff`, CSP). Ni el token ni los datos de
   red entran en la respuesta ni en el registro. `max_uri_handlers` 3 → 4.
-- **Página `/logs`:** una sección «Estado» que consulta `/api/state`.
+- **Páginas:** ver §2.1. `/logs` vuelve a ser solo el visor de registros; el estado vive en el panel `/`.
 - **CA5, sección Cinta oculta en `menu-sio`:** en ese paquete `PanelState` no lleva `C:` y el JSON no tiene la
   clave `tape` (no `null`, ausente); la página solo crea la sección Cinta si la clave existe. Capacidad decidida
   por `CONFIG_RB_MENU_SIO_TAPE_OUTPUT` al compilar, no por la página.
+
+### 2.1 Páginas y navegación (revisión 2)
+
+- **Dos páginas estáticas e independientes**, en flash (`.rodata`), servidas por `DiagApi` sin token y solo a la
+  red privada, como `/logs` en E0:
+  - **`/` — panel de control.** Tarjetas: **Unidades** (D1–D8: nombre o «vacía», marca de solo lectura),
+    **Cinta** (`C:`: nombre, bloque n/total; solo si `/api/state` trae la clave `tape`, CA5), **Fuentes** (SD y
+    servidores TNFS en el orden del menú), **Conectividad** (Wi-Fi: palabra de estado; microSD sí/no),
+    **Sistema** (paquete, versión, capacidades: casetera sí/no; «solo lectura» en E1).
+  - **`/logs` — visor de registros:** el de E0 sin la sección «Estado» de T3.
+- **Navegación común:** una barra superior igual en las dos páginas, con «Panel» y «Registros», campo de token y
+  estado de conexión. El token se guarda en `sessionStorage` con la misma clave en ambas: se escribe una vez.
+- **Responsive:** CSS en línea, sin bibliotecas ni recursos externos (la CSP sigue igual). Una columna hasta
+  600 px; rejilla de 2–3 columnas por encima. Modo claro u oscuro según el sistema. Todo texto con `textContent`.
+- **Consulta:** `/api/state` cada 2 s solo con la pestaña visible (`visibilitychange`); sin token no se consulta.
+  Ante 401, 429 o 503 la tarjeta dice por qué y vacía los datos viejos.
+- **Preparado para E2–E5:** el panel es una «cáscara» con una tabla de vistas (`id`, título, etapa, capacidad que
+  la habilita). En E1 solo existe la vista Estado. E2 (unidades y cinta), E3 (fuentes), E4 (archivos) y E5 (Wi-Fi)
+  añaden su vista y sus rutas con su propio plan; la barra solo muestra una vista si `/api/state` declara su
+  capacidad. E1 no agrega ningún botón ni método distinto de GET.
+- **Servidor:** `max_uri_handlers` 4 → 5 (se suma `/`). Las dos páginas comparten el bloque de CSS y la barra como
+  constantes de texto unidas al compilar, sin copias en RAM.
 
 ## 3. Presupuesto de memoria (contra E0 `873ab4a`, banco USB)
 
@@ -74,6 +99,8 @@ Base medida en E0 con token: `internal` 76 647 B al arrancar y 76 279 B tras uso
 
 Origen del espacio: dos copias de `PanelState` (~700 B cada una: la de la tarea SIO y la del servidor) en `.bss`;
 el JSON usa el `g_out` que ya existe. Nada en el heap por petición.
+Revisión 2: la página `/` va en flash (`.rodata`), DRAM estática +0 B; un manejador URI más (decenas de bytes de
+heap). El presupuesto no cambia. Medido en T3: DRAM estática +1 440 B, IRAM +0 B.
 
 **Se para** la implementación si `size.txt` supera DRAM o IRAM, y la placa si `internal` o `min8` quedan bajo
 presupuesto o bajan sin parar. Pasarse exige una decisión del responsable, no un ajuste del plan.
@@ -104,9 +131,14 @@ Sin token, el servidor sigue sin escuchar.
   durante el bloqueo y con otro método: misma respuesta que `/api/status` (CA2). El JSON con nombres de prueba que
   imitan una IP, una MAC o el nombre de la red los redacta igual que el registro (CA3).
 - **Host, CA5:** sin casetera, el JSON no tiene `tape`; con casetera, sí.
+- **Host, páginas (T3b):** `/` y `/logs` responden HTML sin token solo en red privada (403 fuera); `/` consulta
+  `/api/state` y crea la tarjeta Cinta solo si existe `tape`; `/logs` ya no consulta `/api/state`; ninguna usa
+  `innerHTML`, `outerHTML`, `insertAdjacentHTML` ni `document.write`; ambas tienen la barra con los dos enlaces y la
+  misma clave de `sessionStorage`; ninguna contiene el token; la ruta `/` no se confunde con otra (404 intacto).
 - **CI:** compilación, tres paquetes en verde, `size.txt` con la diferencia anotada y la comprobación de IRAM.
-- **Placa (T4, banco USB, solo con autorización):** CA4 frente a la consola del menú (`sio status`, `cas status`);
-  CA2; CA3 en la página **y** en `/api/state` y `/api/logs`; `mem` según §3.
+- **Placa (T4, banco USB, solo con autorización):** CA4 en el panel `/` frente a la consola del menú
+  (`sio status`, `cas status`); navegación `/` ↔ `/logs`; vista en móvil y en escritorio; CA2; CA3 en el panel,
+  `/api/state` y la exportación de `/logs`; `mem` según §3.
 - **CA11 y SIO en el 65XE:** pendientes como en E0 (T2b). Se prueban solo tras una decisión escrita sobre R2, R6 y R7.
 
 ## 6. Riesgos
@@ -126,7 +158,8 @@ Sin token, el servidor sigue sin escuchar.
 | T1 | `PanelState` + `formatState` (componente puro) | CA3, CA5 | 1 | pruebas de host rojas → verdes | — |
 | T2 | `PanelSlot`: seqlock con carga atómica, 4 intentos | CA11 (diseño) | 2 | TSan sin avisos en la CI; pruebas deterministas; `check_atomic_calls` del objeto ESP32 con `probe` | T1 |
 | T3 | Tarea SIO publica; `/api/state` por `DiagApi`; sección en la página; Cinta solo con `tape` | CA2, CA3, CA4, CA5 | 2 | pruebas de host de autenticación y privacidad + CI + `size.txt` dentro de §3 | T1, T2 |
-| T4 | Banco USB: CA2–CA5 y `mem` (flash con autorización) | CA2–CA5 | — | tabla en el FTD frente a E0 | T3 |
+| T3b | Panel `/` independiente; `/logs` solo registros; barra común; responsive; tabla de vistas para E2–E5 | CA2, CA3, CA4, CA5 | 1 | pruebas de host de §5 (páginas) + CI + `size.txt` dentro de §3 | T3 |
+| T4 | Banco USB: panel `/`, navegación, CA2–CA5 y `mem` (flash con autorización) | CA2–CA5 | — | tabla en el FTD frente a E0 | T3b |
 | T5 | FTD y PR | — | 0 | revisión independiente | T4 |
 
 **Hecho T3 (2026-12-07, `5cedd47`):** `/api/state` por `DiagApi` (mismas reglas que `/api/status`; 503 sin cuerpo),
@@ -148,6 +181,10 @@ DRAM estática +1 440 B (≤ +2 048), IRAM +0 B (119 267), imagen +3 800 B. Sin 
 
 - Aprobar este plan y los números del presupuesto de §3.
 - Autorizar más adelante, en T4, los flasheos por USB (E1 y la vuelta a `menu-sio-cinta`).
+- **Revisión 2:** aprobar §2.1 y T3b. Estado actual: T4 detenido; la placa quedó con `menu-sio` E1 `5cedd47`
+  (banco USB, sin 65XE). Lectura al arrancar: `internal` 75 131 B, `min8` 1 939 244 B (dentro de §3). Decidir si
+  se restaura `menu-sio-cinta` `a07e417` ahora o al cerrar T4.
+- Confirmar si la spec debe nombrar las rutas (`/` panel, `/logs` registros); hoy no las fija.
 - Confirmar (surgió en T3): las fuentes TNFS salen en `/api/state` con su nombre de servidor, como en el menú del
   65XE. El redactor oculta IPv4, MAC y secretos, pero no un nombre de host (p. ej. `nas.local`). Solo lo ve un cliente
   de la red privada con token.

@@ -129,6 +129,12 @@ Sin token, el servidor sigue sin escuchar.
 | T4 | Banco USB: CA2–CA5 y `mem` (flash con autorización) | CA2–CA5 | — | tabla en el FTD frente a E0 | T3 |
 | T5 | FTD y PR | — | 0 | revisión independiente | T4 |
 
+**Hecho T3 (2026-12-07, `5cedd47`):** `/api/state` por `DiagApi` (mismas reglas que `/api/status`; 503 sin cuerpo),
+sección Estado con `textContent`, mapeo menú → panel en `main/panel_build.cpp` (probado en host; fuente 1 «SD» como el
+menú), posición de la cinta en una palabra atómica de `TapeProgress`, `MenuController::driveLocked`. Panel de 3 lentes
+en 2 rondas, limpio. CI manual 47871696600 en verde. `size.txt` de `menu-sio` frente a `133e10c` (E0 + solo CI):
+DRAM estática +1 440 B (≤ +2 048), IRAM +0 B (119 267), imagen +3 800 B. Sin flashear: la medida de `mem` es T4.
+
 ## 8. Analyze
 
 - Spec E1 ↔ T1, T3; CA4 ↔ T3, T4; CA5 ↔ T1, T4; CA2 ↔ T3, T4; CA3 ↔ T1, T4 (incluida la exportación, pendiente de E0).
@@ -142,3 +148,6 @@ Sin token, el servidor sigue sin escuchar.
 
 - Aprobar este plan y los números del presupuesto de §3.
 - Autorizar más adelante, en T4, los flasheos por USB (E1 y la vuelta a `menu-sio-cinta`).
+- Confirmar (surgió en T3): las fuentes TNFS salen en `/api/state` con su nombre de servidor, como en el menú del
+  65XE. El redactor oculta IPv4, MAC y secretos, pero no un nombre de host (p. ej. `nas.local`). Solo lo ve un cliente
+  de la red privada con token.

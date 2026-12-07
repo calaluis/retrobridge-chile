@@ -258,17 +258,40 @@ void test_return_to_menu_is_done_at_once()
     TEST_ASSERT_EQUAL_INT(1, menu.returns);
 }
 
-// One operation at a time: a second one while a rewind waits is Busy, and does nothing.
-void test_a_second_operation_while_one_waits_is_busy()
+// One rewind at a time: a second one while a rewind waits is Busy. Back to the menu never waits for a
+// rewind (it does not touch the tape): ButtonA works as in v1.0.0 (T5).
+void test_a_second_rewind_is_busy_but_return_to_menu_is_not()
 {
     Rig rig;
     rig.cassette.held = true;
     TEST_ASSERT_TRUE(rig.ops.request(ControlOp::RewindTape, false) == ControlResult::Pending);
     TEST_ASSERT_TRUE(rig.ops.request(ControlOp::RewindTape, false) == ControlResult::Busy);
-    TEST_ASSERT_TRUE(rig.ops.request(ControlOp::ReturnToMenu, false) == ControlResult::Busy);
-    TEST_ASSERT_EQUAL_INT(0, rig.menu.returns);
+    TEST_ASSERT_TRUE(rig.ops.request(ControlOp::ReturnToMenu, false) == ControlResult::Done);
+    TEST_ASSERT_EQUAL_INT(1, rig.menu.returns);
     rig.cassette.held = false;
     TEST_ASSERT_TRUE(rig.settle() == ControlResult::Done);
+}
+
+// T5: the 65XE is switched off during the menu's rewind, so the menu stops polling. step(), every SIO
+// step, still takes the cassette's answer; the menu gets it once when it polls again, and the layer is
+// free in the meantime.
+void test_step_finishes_the_menus_rewind_without_the_menu()
+{
+    Rig rig;
+    rig.cassette.held = true;
+    TEST_ASSERT_TRUE(rig.ops.request(ControlOp::RewindTape, false) == ControlResult::Pending);
+    rig.ops.step();
+    rig.cassette.held = false;
+    rig.ops.step();
+    TEST_ASSERT_EQUAL_UINT32(0, rig.cassette.player.segment());
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(rig.box.post(ControlOp::ReturnToMenu, ticket));
+    rig.ops.serve(rig.box, false);  // not blocked by the result the menu has not read
+    ControlResult result = ControlResult::Idle;
+    TEST_ASSERT_TRUE(rig.box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
+    TEST_ASSERT_TRUE(rig.ops.poll() == ControlResult::Done);  // the menu polls again
+    TEST_ASSERT_TRUE(rig.ops.poll() == ControlResult::Idle);
 }
 
 // CA6: the web and the buttons ask through the mailbox; the SIO task serves it. Same results as the
@@ -333,6 +356,17 @@ void test_the_mailbox_waits_for_the_menus_operation()
     TEST_ASSERT_EQUAL_INT(1, rig.menu.returns);
 }
 
+// T5: on the ESP32 the cassette is published after the station: setTape() gives it to the layer later.
+void test_the_tape_can_be_given_later()
+{
+    Rig rig;
+    ControlOps later(nullptr, rig.menu);
+    TEST_ASSERT_TRUE(later.request(ControlOp::RewindTape, false) == ControlResult::Unavailable);
+    later.setTape(&rig.deck);
+    TEST_ASSERT_TRUE(later.request(ControlOp::RewindTape, false) == ControlResult::Done);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.cassette.player.segment());
+}
+
 // A full mailbox refuses: the asker knows at once (fixed size, no allocation, ADR-011).
 void test_a_full_mailbox_refuses()
 {
@@ -353,10 +387,12 @@ int main(void)
     RUN_TEST(test_a_rewind_with_no_tape_says_no_tape);
     RUN_TEST(test_a_rewind_without_a_cassette_is_unavailable);
     RUN_TEST(test_return_to_menu_is_done_at_once);
-    RUN_TEST(test_a_second_operation_while_one_waits_is_busy);
+    RUN_TEST(test_a_second_rewind_is_busy_but_return_to_menu_is_not);
+    RUN_TEST(test_step_finishes_the_menus_rewind_without_the_menu);
     RUN_TEST(test_the_mailbox_gives_each_asker_its_own_result);
     RUN_TEST(test_the_mailbox_rewind_with_motor_turning_on_is_refused);
     RUN_TEST(test_the_mailbox_waits_for_the_menus_operation);
     RUN_TEST(test_a_full_mailbox_refuses);
+    RUN_TEST(test_the_tape_can_be_given_later);
     return UNITY_END();
 }

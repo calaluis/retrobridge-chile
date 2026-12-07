@@ -9,7 +9,9 @@
 //                         (Done, Busy, TapeInUse, Unavailable) or later through poll() (Pending).
 //   poll()                the result of the menu's operation: Pending while it runs, then the final
 //                         result once, then Idle.
-//   serve(box, motorOn)   call every SIO step: answers the mailbox operation that runs, and starts
+//   step()                call every SIO step: the menu's operation ends even when the menu does not
+//                         poll (the 65XE switched off); poll() hands out its result later, once.
+//   serve(box, motorOn)   step(), then answers the mailbox operation that runs, and starts
 //                         the next one when nothing runs. The web and the buttons ask through it.
 //
 // RewindTape is Done only when the cassette said "rewound <the tape on C:>" (TapeDeck::pollRewind).
@@ -119,8 +121,13 @@ public:
     ControlOps(const ControlOps&) = delete;
     ControlOps& operator=(const ControlOps&) = delete;
 
+    // The cassette, once it is there (T5: the ESP32 publishes it after the station). Call it on the SIO
+    // task with nothing running.
+    void setTape(TapeDeck* tape) noexcept { tape_ = tape; }
+
     ControlResult request(ControlOp op, bool motorOn) noexcept override;
     ControlResult poll() noexcept override;
+    void step() noexcept;
     void serve(ControlMailbox& box, bool motorOn) noexcept;
 
 private:
@@ -132,6 +139,7 @@ private:
     bool inFlight_ = false;
     bool fromBox_ = false;  // the operation running was asked through the mailbox
     uint32_t ticket_ = 0;
+    ControlResult report_ = ControlResult::Idle;  // the menu's result step() took, poll() not yet handed out
 };
 
 }  // namespace rb::host

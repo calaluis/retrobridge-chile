@@ -119,7 +119,10 @@ ControlResult ControlOps::running() noexcept
 
 ControlResult ControlOps::request(ControlOp op, bool motorOn) noexcept
 {
-    if (inFlight_) {
+    if (op == ControlOp::ReturnToMenu) {
+        return start(op, motorOn);  // never waits for a rewind: it does not touch the tape (T5)
+    }
+    if (inFlight_ || report_ != ControlResult::Idle) {
         return ControlResult::Busy;
     }
     fromBox_ = false;
@@ -131,20 +134,33 @@ ControlResult ControlOps::poll() noexcept
     if (inFlight_ && !fromBox_) {
         return running();  // Pending, or the final result once: nothing runs after it
     }
-    return ControlResult::Idle;
+    const ControlResult result = report_;  // finished by step() while the menu did not poll
+    report_ = ControlResult::Idle;
+    return result;
+}
+
+void ControlOps::step() noexcept
+{
+    if (inFlight_ && !fromBox_) {
+        const ControlResult result = running();
+        if (result != ControlResult::Pending) {
+            report_ = result;  // kept for the menu's next poll()
+        }
+    }
 }
 
 void ControlOps::serve(ControlMailbox& box, bool motorOn) noexcept
 {
-    if (inFlight_) {
-        if (!fromBox_) {
-            return;  // the menu's operation runs: the mailbox waits
-        }
+    step();
+    if (inFlight_ && fromBox_) {
         const ControlResult result = running();
         if (result == ControlResult::Pending) {
             return;
         }
         box.answer(ticket_, result);
+    }
+    if (inFlight_) {
+        return;  // the menu's operation runs: the mailbox waits
     }
     ControlOp op = ControlOp::ReturnToMenu;
     uint32_t ticket = 0;

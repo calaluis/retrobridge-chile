@@ -154,6 +154,11 @@ target_link_libraries(test_diag_log PRIVATE rb_diag_log Threads::Threads)
 # panel-control-web E1: the read-only panel state and its JSON
 rb_add_host_test(test_panel_state diagnostics/test_panel_state.cpp)
 target_link_libraries(test_panel_state PRIVATE rb_diag_log)
+rb_add_host_test(test_panel_slot diagnostics/test_panel_slot.cpp)
+target_link_libraries(test_panel_slot PRIVATE rb_diag_log)
+# The seqlock with two real threads: run under ThreadSanitizer in the CI.
+rb_add_host_test(test_panel_slot_concurrency diagnostics/test_panel_slot_concurrency.cpp)
+target_link_libraries(test_panel_slot_concurrency PRIVATE rb_diag_log Threads::Threads)
 
 # rb_board (H3b)
 rb_add_host_test(test_board_profile board/test_board_profile.cpp)

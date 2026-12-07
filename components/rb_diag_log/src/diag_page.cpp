@@ -78,9 +78,11 @@ nav.open{transform:none}main{padding:12px}}
 <a href="#" id="salir">Salir</a></nav><main>)SVG"
 
 // The shell's script, after the page's: the page defines start() (connected, first time) and wake() (the tab is
-// visible again). Any HTTP answer means the FujiNet is there: "Conectado" for 6 s after the last one.
+// visible again). Any HTTP answer means the FujiNet is there: "Conectado" for 5 s after the last one, so with the
+// 1 s tick of conn() "Sin conexion" shows within 6 s (UI-A5). Back on the tab, the same 5 s of grace (plan 2.1).
+// gen changes on every logout: a poll that was in flight then drops its answer and does not reschedule.
 #define RB_SHELL_JS R"JS(
-let lastOk=0;
+let lastOk=0,gen=0;
 function conn(){const ok=!!tok&&Date.now()-lastOk<5000;$("conn").className=ok?"ok":"";$("connt").textContent=ok?"Conectado":"Sin conexi\u00f3n"}
 async function get(p){let r;try{r=await fetch(p,{headers:{"X-RB-Token":tok},cache:"no-store"})}catch(_){throw new Error("La FujiNet no responde")}
 lastOk=Date.now();conn();
@@ -89,7 +91,7 @@ if(r.status===429)throw new Error("Bloqueado 60 s por intentos fallidos");
 if(!r.ok)throw new Error("HTTP "+r.status);return r}
 function ic(id){const s=$("tpl-i").cloneNode(true);s.removeAttribute("id");s.firstChild.setAttribute("href","#"+id);return s}
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
-function showLogin(m){tok="";try{sessionStorage.removeItem("rbtok")}catch(_){}$("app").hidden=true;$("login").hidden=false;
+function showLogin(m){tok="";gen++;try{sessionStorage.removeItem("rbtok")}catch(_){}$("app").hidden=true;$("login").hidden=false;
 $("lmsg").textContent=m;$("tok").value="";$("tok").focus();conn()}
 function logout(m){showLogin(m)}
 function showApp(){$("login").hidden=true;$("app").hidden=false;conn();start()}
@@ -156,11 +158,11 @@ if(v==="fuentes")root.append(sources(s));
 if(v==="microsd")root.append(card("microSD","i-folder",s.sd?"Disponible":"No disponible",s.sd?"ok":"err"));
 if(v==="wifi"){const w=wifiWord(s);root.append(card("Wi-Fi","i-wifi",w[0],w[1]))}}
 $("foot").textContent="RetroBridge \u00b7 "+s.package+" \u00b7 "+s.version}
-async function poll(){clearTimeout(timer);if(!tok)return;
-try{st=await (await get("/api/state")).json();err=""}
-catch(e){if(!tok)return;st=null;err=e.message==="HTTP 503"?"Estado no disponible, reintentando":e.message}
+async function poll(){clearTimeout(timer);if(!tok)return;const g=gen;
+try{const j=await (await get("/api/state")).json();if(g!==gen)return;st=j;err=""}
+catch(e){if(!tok||g!==gen)return;st=null;err=e.message==="HTTP 503"?"Estado no disponible, reintentando":e.message}
 render();if(tok&&!document.hidden)timer=setTimeout(poll,2000)}
-function start(){render();poll()}
+function start(){st=null;err="";render();poll()}
 function wake(){poll()}
 window.addEventListener("hashchange",render);
 )JS" RB_SHELL_JS "</script></body></html>\n";
@@ -192,12 +194,12 @@ function row(e){const s=document.createElement("span");s.className=e.gap?"gap":e
 function add(e){const last=all[all.length-1];if(e.l==="+"&&last&&!last.gap){last.x+=e.x;if(last.el)last.el.textContent=fmt(last)+"\n";return}
 all.push(e);if(all.length>8000)all.splice(0,1000);if(shown(e))$("out").append(row(e))}
 function redraw(){const o=$("out");o.textContent="";const f=document.createDocumentFragment();for(const e of all)if(shown(e))f.append(row(e));o.append(f)}
-async function poll(){clearTimeout(timer);if(paused||!tok)return;let more=false;
-try{const t=await (await get("/api/logs?since="+next)).text();const ls=t.split("\n");const h=ls.shift()||"";
+async function poll(){clearTimeout(timer);if(paused||!tok)return;let more=false;const g=gen;
+try{const t=await (await get("/api/logs?since="+next)).text();if(g!==gen)return;const ls=t.split("\n");const h=ls.shift()||"";
 const m=/next=(\d+).*lost=(\d+)/.exec(h);if(m){if(+m[2]>0)add({gap:"--- "+m[2]+" l\u00edneas perdidas (b\u00fafer lleno) ---"});next=+m[1]}
 let n=0;for(const l of ls){if(!l)continue;const p=l.split("\t");if(p.length<4)continue;add({s:+p[0],t:+p[1],l:p[2],x:p.slice(3).join("\t")});n++}
 more=n>=32;$("msg").textContent="";if($("follow").checked)window.scrollTo(0,document.body.scrollHeight)}
-catch(e){if(!tok)return;$("msg").textContent=e.message;if(/Bloqueado/.test(e.message))return}
+catch(e){if(!tok||g!==gen)return;$("msg").textContent=e.message;if(/Bloqueado/.test(e.message)){if(!document.hidden)timer=setTimeout(poll,60000);return}}
 if(!document.hidden)timer=setTimeout(poll,more?50:1500)}
 async function status(){if(!tok)return;try{const s=await (await get("/api/status")).json();
 stat="encendida "+(s.uptime_ms/1000).toFixed(0)+" s \u00b7 Wi-Fi "+s.wifi+" \u00b7 b\u00fafer "+(s.next-s.oldest)+"/"+s.capacity+

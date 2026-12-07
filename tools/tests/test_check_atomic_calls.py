@@ -122,6 +122,18 @@ PROGRESS = """
    3:	000222        	l8ui	a2, a2, 0
    6:	0020c0        	memw
    9:	f01d      	retw.n
+00000000 <rb::menusio::ProgressSink::position(unsigned long, unsigned long)>:
+   0:	004136        	entry	a1, 32
+   3:	2228      	l32i.n	a2, a2, 4
+   7:	0020c0        	memw
+   a:	0429      	s32i.n	a4, a2, 4
+   c:	f01d      	retw.n
+
+00000000 <rb::menusio::tapePosition(rb::host::TapeProgress const&)>:
+   0:	004136        	entry	a1, 32
+   3:	1238      	l32i.n	a3, a2, 4
+   8:	0020c0        	memw
+   b:	f01d      	retw.n
 """
 
 
@@ -132,6 +144,49 @@ class ProgressAccesses(unittest.TestCase):
 
     def test_the_handover_profile_does_not_accept_the_progress_object(self):
         self.assertEqual(len(cac.missing_accesses(PROGRESS)), 4)
+
+    def test_a_missing_position_fails(self):
+        # panel-control-web E1 T3: the tape position is checked like the end.
+        listing = PROGRESS.replace("ProgressSink::position(", "ProgressSink::other(")
+        problems = cac.missing_accesses(listing, cac.PROFILES["progress"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("position", problems[0])
+        listing = PROGRESS.replace("   8:	0020c0        	memw", "   8:	0020c0        	nop")
+        problems = cac.missing_accesses(listing, cac.PROFILES["progress"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("tapePosition", problems[0])
+
+    def test_the_position_kept_out_of_line_passes_on_its_accessor(self):
+        # The menu-sio build of cd13e34: ProgressSink::position() and tapePosition() only call TapeProgress's
+        # accessors, emitted out of line; the barrier pattern is there, so the check passes on them.
+        out_of_line = PROGRESS.split("00000000 <rb::menusio::ProgressSink::position(")[0] + """
+00000000 <rb::menusio::ProgressSink::position(unsigned long, unsigned long)>:
+   0:	004136        	entry	a1, 32
+   d:	0008e0        	callx8	a8
+  10:	f01d      	retw.n
+
+00000000 <rb::host::TapeProgress::publishPosition(unsigned long, unsigned long)>:
+   0:	004136        	entry	a1, 32
+  12:	0020c0        	memw
+  15:	1239      	s32i.n	a3, a2, 4
+  1a:	f01d      	retw.n
+
+00000000 <rb::menusio::tapePosition(rb::host::TapeProgress const&)>:
+   0:	006136        	entry	a1, 48
+   9:	0008e0        	callx8	a8
+  17:	f01d      	retw.n
+
+00000000 <rb::host::TapeProgress::position() const>:
+   0:	006136        	entry	a1, 48
+   6:	1238      	l32i.n	a3, a2, 4
+   8:	0020c0        	memw
+   b:	f01d      	retw.n
+"""
+        self.assertEqual(cac.missing_accesses(out_of_line, cac.PROFILES["progress"]), [])
+        no_barrier = out_of_line.replace("  12:	0020c0        	memw", "  12:	0020c0        	nop")
+        problems = cac.missing_accesses(no_barrier, cac.PROFILES["progress"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("position", problems[0])
 
     def test_a_missing_publish_fails(self):
         listing = PROGRESS.replace("ProgressSink::publish(", "ProgressSink::other(")
@@ -157,7 +212,7 @@ class ProgressAccesses(unittest.TestCase):
         self.assertEqual(len(cac.missing_accesses(PROGRESS, cac.PROFILES["tick"])), 2)
 
     def test_the_byte_accesses_are_counted(self):
-        self.assertEqual(cac.plain_accesses(PROGRESS), {"l32i.n": 1, "memw": 2, "s8i": 1, "l8ui": 1})
+        self.assertEqual(cac.plain_accesses(PROGRESS), {"l32i.n": 3, "memw": 4, "s8i": 1, "l8ui": 1, "s32i.n": 1})
 
 
 # fix-cinta-data-in-65xe (review PR #124, M1): the issue #125 counters. Synthetic listings in the shape of

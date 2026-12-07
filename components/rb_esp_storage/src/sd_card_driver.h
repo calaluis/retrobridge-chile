@@ -7,6 +7,7 @@
  * read-only use is enforced above: images are only opened with "rb". */
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "esp_err.h"
 
@@ -30,6 +31,9 @@ esp_err_t rb_sd_mount_spi(const char* base_path, rb_sd_spi_host_t spi_host, int 
 esp_err_t rb_sd_mount_sdmmc(const char* base_path, int width, int max_files, rb_sd_card_t** out_card);
 
 esp_err_t rb_sd_unmount(const char* base_path, rb_sd_card_t* card);
+
+/* The card's capacity in MiB, from its CSD (read at mount: no bus access). 0 for a null card. */
+uint32_t rb_sd_capacity_mb(const rb_sd_card_t* card);
 
 #ifdef __cplusplus
 }

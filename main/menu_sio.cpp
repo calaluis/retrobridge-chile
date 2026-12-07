@@ -57,6 +57,7 @@
 #include "tnfs_loader.hpp"
 #include "udp_tnfs_port.hpp"
 #include "diag_web.hpp"
+#include "panel_build.hpp"
 #include "wifi_station.hpp"
 
 namespace rb::menusio {
@@ -190,6 +191,8 @@ const rb::board::BoardProfile* g_board = nullptr;  // start(): the gates come fr
 const rb::esp::CassetteService* g_cassetteDiag = nullptr;  // diagnostics only (fix-cinta-data-in-65xe)
 EspTapeDeck* g_tape = nullptr;                     // finish() creates it; then the SIO task only
 bool g_tapeApplied = false;                        // SIO task only
+std::atomic<bool> g_sdMounted{false};              // finish() sets it; the web panel reads it (E1)
+std::atomic<uint32_t> g_sdMb{0};                   // finish() sets it; the web panel reads it (E1 rev. 4)
 rb::host::StartupFlags g_startup;                  // finish(): publishTape(), then publishPlan()
 rb::esp::EspMotorIn* g_motor = nullptr;            // finish(), before publishTape(); reads off without M3a
 // "The tape played to its end" (menu-cinta T9a.7, requirement 2): the cassette task publishes it every tick
@@ -535,6 +538,28 @@ void logDataInDiag(rb::host::DataInChange change, const rb::host::DataInReadings
              readings.commandHigh ? "alto" : "bajo");
 }
 
+// panel-control-web E1 (T3): what the web panel shows, built by buildPanel() (panel_build.cpp, tested on the
+// PC) from the menu's own state between two frames. Only g_progress and g_sdMounted are shared with other
+// tasks, both atomic. About every 500 ms and only while the panel's server listens; diagweb::publishPanel()
+// skips a state the slot already holds. The state lives on this task's stack (706 B of kTaskStack).
+__attribute__((noinline)) void publishPanelState()
+{
+    rb::diag::PanelState state;  // buildPanel() clears every byte
+    rb::menusio::PanelInputs in{};
+    in.package = kTapeOutput ? "menu-sio-cinta" : "menu-sio";
+    in.version = esp_app_get_description()->version;
+    in.sdPresent = g_sdMounted.load(std::memory_order_relaxed);
+    in.sdMb = g_sdMb.load(std::memory_order_relaxed);
+    in.sources = g_sourcesApplied ? &g_sources : nullptr;
+    in.tapeOutput = kTapeOutput;
+    in.tapeOnMenu = g_tapeApplied;  // CA5 (owner, T4): C: in both packages; menu-sio says it does not play
+    in.tapePlays = g_tape != nullptr && g_tape->deck().gatesOpen();
+    in.motorOn = g_motor != nullptr && g_motor->on();  // the same read as the SIO diag lines
+    in.tapeAt = rb::menusio::tapePosition(g_progress);
+    rb::menusio::buildPanel(state, g_station->controller(), in);
+    rb::menusio::diagweb::publishPanel(state);
+}
+
 void sioTask(void*)
 {
     rb::menusio::diagweb::watchSioTask(xTaskGetCurrentTaskHandle());  // diag-web: this task's log captures are timed apart
@@ -589,6 +614,14 @@ void sioTask(void*)
         int64_t phaseStart = esp_timer_get_time();
         serviceDriveMemory(g_station->controller(), published.plan, planSeen, restoreLogged);
         notePhase(rb::menusio::LoopPhase::DriveMemory, phaseStart);
+        {
+            static int64_t panelAt = 0;
+            const int64_t now = esp_timer_get_time();
+            if (now - panelAt >= 500000 && rb::menusio::diagweb::panelWanted()) {
+                panelAt = now;
+                publishPanelState();
+            }
+        }
 
         phaseStart = esp_timer_get_time();
         const rb::sio::StepOutcome stepped = g_station->step();
@@ -1088,10 +1121,12 @@ static void startCassette(bool sdMounted, rb::esp::CassetteService& cassette, rb
     g_startup.publishTape();  // before the plan: the SIO task applies it before the restore
 }
 
-void finish(bool sdMounted, const rb::hwdiag::BootRecord& boot, rb::esp::CassetteService& cassette,
+void finish(bool sdMounted, uint32_t sdMb, const rb::hwdiag::BootRecord& boot, rb::esp::CassetteService& cassette,
             rb::esp::EspMotorIn& motor)
 {
     g_boot = boot;
+    g_sdMb.store(sdMb, std::memory_order_relaxed);
+    g_sdMounted.store(sdMounted, std::memory_order_relaxed);
     if (g_station == nullptr) {
         return;  // start() failed: nothing is served
     }

@@ -17,6 +17,13 @@ void HandoverLender::confirm(uint32_t seq, Ack ack) noexcept
 
 void ProgressSink::publish(bool ended) noexcept { progress_.publish(ended); }
 
+void ProgressSink::position(uint32_t segment, uint32_t total) noexcept { progress_.publishPosition(segment, total); }
+
 bool tapeEnded(const rb::host::TapeProgress& progress) noexcept { return progress.ended(); }
+
+rb::host::TapeProgress::Position tapePosition(const rb::host::TapeProgress& progress) noexcept
+{
+    return progress.position();
+}
 
 }  // namespace rb::menusio

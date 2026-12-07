@@ -33,8 +33,8 @@ bool start(const rb::board::BoardProfile& board);
 // With the microSD mounted it also starts `cassette` (logging the free PSRAM before and
 // after) and hands the menu its tape deck; a cassette that cannot start leaves a deck
 // that answers "no memory" (plan §4, R3). `motor` is read by the arbiter (off without M3a).
-// Does nothing if start() failed.
-void finish(bool sdMounted, const rb::hwdiag::BootRecord& boot, rb::esp::CassetteService& cassette,
+// Does nothing if start() failed. `sdMb` is the card's capacity for the web panel (0: unknown).
+void finish(bool sdMounted, uint32_t sdMb, const rb::hwdiag::BootRecord& boot, rb::esp::CassetteService& cassette,
             rb::esp::EspMotorIn& motor);
 
 }  // namespace rb::menusio

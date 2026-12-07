@@ -22,17 +22,19 @@ jobs:
         run: cmake --build build/host
       - name: Test
         run: ctest --test-dir build/host --output-on-failure
-      - name: ThreadSanitizer (FskCutLog with two threads, issue #126)
+      - name: ThreadSanitizer (FskCutLog, issue #126; PanelSlot, panel-control-web E1 T2; two threads each)
         run: |
           # TSan cannot map its shadow with the runner's 32 random mmap bits.
           sudo sysctl -w vm.mmap_rnd_bits=28
           # Clang: GCC refuses std::atomic_thread_fence under TSan (-Werror=tsan), which FskCutLog::take uses.
           cmake -S test/host -B build/host-tsan -G Ninja -DRB_TSAN=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
-          cmake --build build/host-tsan --target test_fsk_cut_log_concurrency
-          # The binary really carries TSan: a check that cannot fail proves nothing.
-          nm build/host-tsan/test_fsk_cut_log_concurrency > tsan-symbols.txt
-          grep -q '__tsan_init' tsan-symbols.txt
-          TSAN_OPTIONS=halt_on_error=1 build/host-tsan/test_fsk_cut_log_concurrency
+          cmake --build build/host-tsan --target test_fsk_cut_log_concurrency test_panel_slot_concurrency
+          # The binaries really carry TSan: a check that cannot fail proves nothing.
+          for t in test_fsk_cut_log_concurrency test_panel_slot_concurrency; do
+            nm "build/host-tsan/$t" > tsan-symbols.txt
+            grep -q '__tsan_init' tsan-symbols.txt
+            TSAN_OPTIONS=halt_on_error=1 "build/host-tsan/$t"
+          done
 
   repository-checks:
     name: Layering and third-party notices
@@ -136,6 +138,8 @@ jobs:
           # Issue #126: the FSK cut log, written and read on the cassette loop (cas cuts): no libatomic, no lock.
           python3 -I tools/ci/check_atomic_calls.py check --expect cutlog \
                   --obj build-menu-sio/esp-idf/rb_cassette/CMakeFiles/__idf_rb_cassette.dir/src/fsk_cut_log.cpp.obj
+          # panel-control-web E1 T2: PanelSlot, written by the SIO task, read by the HTTP task: no libatomic, no lock.
+          python3 -I tools/ci/check_atomic_calls.py check --expect panel                   --obj build-menu-sio/esp-idf/rb_diag_log/CMakeFiles/__idf_rb_diag_log.dir/src/panel_slot.cpp.obj
 
   # The cassette firmware (variant "cassette", both gates) is not packaged: H4 stays unapproved, and before T9b only
   # menu-sio is installed (docs/mediciones/puertas-aceptacion-riesgo-2026-11-25.md). The read-only cassette-lectura and
@@ -251,6 +255,10 @@ jobs:
           grep -q '^CONFIG_RB_MENU_SIO=y' build-menu-sio/sdkconfig
           idf.py -B build-menu-sio -D SDKCONFIG=build-menu-sio/sdkconfig size > ../reports/size.txt
           idf.py -B build-menu-sio -D SDKCONFIG=build-menu-sio/sdkconfig size-components > ../reports/size-components.txt
+      - name: IRAM within the plan (panel-control-web E1, T0)
+        shell: bash
+        # Base: menu-sio IRAM of E0 (873ab4a); plan panel-control-web-e1 §3 allows +128 B (linker slack), no IRAM_ATTR.
+        run: python3 -I ci/tools/ci/check_iram.py --size reports/size.txt --base 119267 --max-growth 128 | tee -a "$GITHUB_STEP_SUMMARY"; test "${PIPESTATUS[0]}" -eq 0
       - name: Verify and package
         id: package
         shell: bash

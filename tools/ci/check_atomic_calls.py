@@ -68,6 +68,9 @@ REQUIRED = {
 PROGRESS = {
     "rb::menusio::ProgressSink::publish(": "store",
     "rb::menusio::tapeEnded(": "load",
+    # panel-control-web E1 T3: the tape position; GCC may keep TapeProgress's inline accessor out of line.
+    "rb::menusio::ProgressSink::position(|rb::host::TapeProgress::publishPosition(": "store",
+    "rb::menusio::tapePosition(|rb::host::TapeProgress::position(": "load",
 }
 # fix-cinta-data-in-65xe (review PR #124, H1): the take diagnostics, written by the cassette task and read
 # by the SIO task. "probe": EspDataIn's hardwareFree() counters (esp_data_in.cpp). "tick": the cassette
@@ -113,8 +116,15 @@ CUTLOG = {
     "rb::cassette::FskCutLog::record(": "store",
     "rb::cassette::FskCutLog::take(": "load",
 }
+# panel-control-web E1 T2: PanelSlot, the seqlock from the SIO task (begin, write, end) to the HTTP task (read).
+PANEL = {
+    "rb::diag::PanelSlot::begin(": "store",
+    "rb::diag::PanelSlot::write(": "store",
+    "rb::diag::PanelSlot::end(": "store",
+    "rb::diag::PanelSlot::read(": "load",
+}
 PROFILES = {"handover": REQUIRED, "progress": PROGRESS, "probe": PROBE, "tick": TICK, "uart": UART, "menu": MENU,
-            "redactor": REDACTOR, "capture": CAPTURE, "lockstats": LOCKSTATS, "cutlog": CUTLOG}
+            "redactor": REDACTOR, "capture": CAPTURE, "lockstats": LOCKSTATS, "cutlog": CUTLOG, "panel": PANEL}
 FUNCTION = re.compile(r"^[0-9a-f]+ <(.+)>:$")
 INSTRUCTION = re.compile(r"^\s*[0-9a-f]+:\s+[0-9a-f]+\s+([a-z0-9.]+)")
 

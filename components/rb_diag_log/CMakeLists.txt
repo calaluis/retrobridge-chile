@@ -6,9 +6,12 @@ include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/rb_build_flags.cmake)
 set(rb_srcs
     "src/diag_api.cpp"
     "src/diag_page.cpp"
+    "src/dir_listing.cpp"
     "src/line_capture.cpp"
     "src/lock_stats.cpp"
     "src/log_ring.cpp"
+    "src/panel_slot.cpp"
+    "src/panel_state.cpp"
     "src/redactor.cpp")
 
 if(ESP_PLATFORM)

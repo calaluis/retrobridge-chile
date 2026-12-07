@@ -42,6 +42,7 @@
 #include "rb/sio/sio_session.hpp"
 #include "rb/menu/sio_write_log.hpp"
 #include "support/atr_header.hpp"
+#include "panel_build.hpp"
 #include "unity.h"
 
 #ifndef RB_TEST_MENU_DIR
@@ -388,11 +389,81 @@ static void test_remounting_the_same_atr_keeps_it_writable(void)
     rig.step();  // the remount is an unmount, then a mount
     TEST_ASSERT_EQUAL_STRING("demo-uno.atr", rig.bay.mountedLocation(DriveNumber::from(2).value())->c_str());
     assert_drive_line(rig, 2, "D2 DEMO-UNO.ATR");  // no " SL"
+    TEST_ASSERT_FALSE(rig.controller->driveLocked(2));  // panel-control-web E1: what the web panel shows
     TEST_ASSERT_TRUE(rig.write(2, kWrite, 10, data, size) == StepOutcome::Completed);
     TEST_ASSERT_EQUAL('C', rig.writes.last.result);
 }
 
 // AC4, AC7: a read-only file is protected in STATUS, refuses writes, keeps its bytes.
+// panel-control-web E1 (CA4, CA5): the web panel's state names what the menu names: D1..D8 with " SL", source 1
+// "SD" then every TNFS server in order, C: only with tape output.
+static void assert_panel_matches_the_menu(WriteRig& rig)
+{
+    // Fill the list to its 7 servers (2..8), whatever the rig already had.
+    const char* more[] = {"uno.example", "10.0.0.2", "tres.example", "cuatro", "cinco", "seis", "siete"};
+    for (unsigned k = 0; rig.sources.count() < rb::host::MenuSources::kMaxSources; ++k) {
+        const unsigned next = static_cast<unsigned>(rig.sources.count()) + 2;  // past the last: appended
+        TEST_ASSERT_EQUAL_UINT(next, rig.sources.set(next, more[k]));
+    }
+    rb::menusio::PanelInputs in{};
+    in.package = "menu-sio";
+    in.version = "9.9.9";
+    in.sdPresent = true;
+    in.sdMb = 30436;
+    in.sources = &rig.sources;
+    in.tapeAt = rb::host::TapeProgress::Position{2, 5};
+    rb::diag::PanelState state;
+    std::memset(&state, 0x5a, sizeof state);  // every byte is written
+    rb::menusio::buildPanel(state, *rig.controller, in);
+    for (unsigned n = 1; n <= 8; ++n) {
+        const rb::diag::PanelState::Drive& d = state.drives[n - 1];
+        const char* name = rig.controller->driveName(n);
+        TEST_ASSERT_EQUAL(name != nullptr, d.present);
+        TEST_ASSERT_EQUAL_STRING(name != nullptr ? name : "", d.name);
+        TEST_ASSERT_EQUAL(rig.controller->driveLocked(n), d.writeProtected);
+    }
+    TEST_ASSERT_TRUE(state.drives[1].present && state.drives[1].writeProtected);
+    TEST_ASSERT_EQUAL_STRING("menu-sio", state.package);
+    TEST_ASSERT_EQUAL_STRING("9.9.9", state.version);
+    TEST_ASSERT_TRUE(state.sdPresent);
+    TEST_ASSERT_EQUAL_UINT32(30436, state.sdMb);
+    TEST_ASSERT_FALSE(state.hasRssi);  // the HTTP task fills it, never the SIO task
+    TEST_ASSERT_EQUAL_UINT8(8, state.sourceCount);
+    TEST_ASSERT_EQUAL_STRING("SD", state.sources[0]);
+    for (unsigned i = 0; i < 7; ++i) {
+        TEST_ASSERT_NOT_NULL(rig.sources.name(i + 2));
+        TEST_ASSERT_EQUAL_STRING(rig.sources.name(i + 2), state.sources[i + 1]);  // the menu's order, source 8 too
+    }
+    TEST_ASSERT_FALSE(state.hasTape);  // no deck on the menu yet: no C:
+    TEST_ASSERT_EQUAL_UINT32(0, state.tape.segment);
+    in.tapeOnMenu = true;  // menu-sio (CA5, owner in T4): C: shown, never playing, the MOTOR as read
+    in.tapePlays = true;   // even with the gates open, menu-sio has no tape output
+    in.motorOn = true;
+    rb::menusio::buildPanel(state, *rig.controller, in);
+    TEST_ASSERT_TRUE(state.hasTape);
+    TEST_ASSERT_FALSE(state.tapeCapable);
+    TEST_ASSERT_FALSE(state.tape.plays);
+    TEST_ASSERT_TRUE(state.tape.motor);
+    in.motorOn = false;
+    in.tapeOutput = true;  // menu-sio-cinta: C:, empty until a tape is mounted; the position as read
+    in.sources = nullptr;  // before the network task's list: only the microSD
+    rb::menusio::buildPanel(state, *rig.controller, in);
+    TEST_ASSERT_TRUE(state.hasTape);
+    TEST_ASSERT_TRUE(state.tapeCapable);
+    TEST_ASSERT_TRUE(state.tape.plays);
+    TEST_ASSERT_FALSE(state.tape.motor);
+    TEST_ASSERT_FALSE(state.tape.mounted);
+    TEST_ASSERT_EQUAL_STRING("", state.tape.name);
+    TEST_ASSERT_EQUAL_UINT32(2, state.tape.segment);
+    TEST_ASSERT_EQUAL_UINT32(5, state.tape.total);
+    TEST_ASSERT_EQUAL_UINT8(1, state.sourceCount);
+    TEST_ASSERT_EQUAL_STRING("", state.sources[1]);
+    rb::diag::PanelState again;
+    std::memset(&again, 0xa5, sizeof again);
+    rb::menusio::buildPanel(again, *rig.controller, in);
+    TEST_ASSERT_EQUAL_MEMORY(&state, &again, sizeof state);  // padding too: the slot compares bytes
+}
+
 static void test_read_only_file_is_protected_marked_and_unchanged(void)
 {
     const std::string file = path_of(RB_TEST_WRITE_DIR, "demo-uno.atr");
@@ -401,6 +472,11 @@ static void test_read_only_file_is_protected_marked_and_unchanged(void)
     WriteRig rig;
     rig.keys({K1, KB, K2});
     assert_drive_line(rig, 2, locked(2, "DEMO-UNO.ATR").c_str());
+    TEST_ASSERT_TRUE(rig.controller->driveLocked(2));  // panel-control-web E1: the same " SL" on the web panel
+    TEST_ASSERT_FALSE(rig.controller->driveLocked(5));  // an empty drive is never shown protected
+    TEST_ASSERT_FALSE(rig.controller->driveLocked(0));
+    TEST_ASSERT_FALSE(rig.controller->driveLocked(9));
+    assert_panel_matches_the_menu(rig);
 
     TEST_ASSERT_TRUE(rig.sio(2, kStatus, 0) == StepOutcome::Completed);
     TEST_ASSERT_EQUAL_HEX8(0xBF, rig.inner.sent(1).bytes[2]);  // [C][byte 0][byte 1]...

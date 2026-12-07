@@ -4,11 +4,16 @@
 
 #if CONFIG_RB_DIAG_WEB
 
+#include <dirent.h>
+
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <atomic>
 #include <cstring>
 #include <initializer_list>
+#include <memory>
+#include <new>
 
 #include "esp_cpu.h"
 #include "esp_http_server.h"
@@ -16,14 +21,20 @@
 #include "esp_rom_sys.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "rb/diag/diag_api.hpp"
+#include "rb/diag/dir_listing.hpp"
 #include "rb/diag/line_capture.hpp"
 #include "rb/diag/lock_stats.hpp"
 #include "rb/diag/log_ring.hpp"
+#include "rb/diag/panel_slot.hpp"
 #include "rb/diag/redactor.hpp"
+#include "panel_tnfs.hpp"
+#include "rb/net_tnfs/tnfs_client.hpp"
+#include "udp_tnfs_port.hpp"
 #include "wifi_station.hpp"
 
 namespace rb::menusio::diagweb {
@@ -77,6 +88,160 @@ vprintf_like_t g_console = nullptr;
 std::atomic<TaskHandle_t> g_sioTask{nullptr};  // set once by the SIO task itself
 bool g_started = false;           // the network task only
 char g_out[4096];                 // the HTTP task only: one response at a time
+rb::diag::PanelSlot g_panel;      // panel-control-web E1: written by the SIO task only, read by the HTTP task
+rb::diag::PanelState g_panelRead; // the HTTP task only: the last copy read from g_panel
+std::atomic<uint32_t> g_httpStackFreeMin{0};  // plan E1 section 3: written by the HTTP task, read by the summary
+std::atomic<bool> g_serving{false};  // set once the server listens; read by the SIO task
+
+void yieldToOthers() { taskYIELD(); }
+
+// The TNFS client's clock on the HTTP task.
+class EspTnfsClock final : public rb::net_tnfs::TnfsClock {
+public:
+    uint64_t nowMicros() const override { return static_cast<uint64_t>(esp_timer_get_time()); }
+    void sleepUntil(uint64_t micros) override
+    {
+        const uint64_t now = nowMicros();
+        if (micros > now) {
+            const TickType_t ticks = pdMS_TO_TICKS((micros - now + 999) / 1000);
+            vTaskDelay(ticks > 0 ? ticks : 1);
+        }
+    }
+};
+
+// One TNFS listing (T3d), on the heap only while it runs (plan 3): the explorer's own name lookup, socket and
+// client, never the menu's. Every wait of the client ends at `deadlineUs` (DeadlinePort).
+// The name lookup (lwIP getaddrinfo) is not bounded by the 3 s budget: with a DNS that does not answer it can
+// take tens of seconds. The explorer remembers the last answer (one source, ~60 B): an address for 60 s, a
+// failure for 30 s, so only the first page of a source may wait for DNS and a dead name does not hold the HTTP
+// task on every click. The HTTP task only.
+class CachedResolver final : public rb::host::NameResolver {
+public:
+    rb::core::Result<uint32_t> resolveIpv4(const char* name) override
+    {
+        const uint64_t now = nowUs();
+        if (used_ && std::strcmp(name_, name) == 0 && now - atUs_ < (ok_ ? 60000000u : 30000000u)) {
+            if (ok_) {
+                return ip_;
+            }
+            return rb::core::Failure{rb::core::ErrorCode::NotFound};
+        }
+        const rb::core::Result<uint32_t> got = system_.resolveIpv4(name);
+        if (std::strlen(name) < sizeof name_) {  // always so: the panel state holds the names
+            std::snprintf(name_, sizeof name_, "%s", name);
+            used_ = true;
+            ok_ = got.ok();
+            ip_ = ok_ ? got.value() : 0;
+            atUs_ = nowUs();
+        }
+        return got;
+    }
+
+private:
+    rb::host::SystemNameResolver system_;
+    char name_[rb::diag::PanelState::kSourceName] = {};
+    uint32_t ip_ = 0;
+    uint64_t atUs_ = 0;
+    bool used_ = false;
+    bool ok_ = false;
+};
+CachedResolver g_resolver;
+
+struct TnfsRequest {
+    explicit TnfsRequest(uint64_t deadlineUs) noexcept : deadline(udp, clock, deadlineUs), client(deadline, clock) {}
+    rb::host::UdpTnfsPort udp{g_resolver};
+    EspTnfsClock clock;
+    rb::menusio::DeadlinePort deadline;
+    rb::net_tnfs::TnfsClient client;
+    rb::menusio::TnfsPageLister lister;
+};
+
+// The explorer (E1 revision 4, plan 2.3), from the HTTP task, only after the token check (DiagApi calls it).
+// Source 1, the microSD: FATFS serializes with its own lock; a folder is read once per page, in one pass, and
+// closed. Sources 2.., the TNFS servers of the menu, by the name the panel state holds (never one from the
+// request): READDIR and STAT within TnfsPageLister::kBudgetUs, then UMOUNT without waiting. Names only: no file
+// is opened anywhere.
+class PanelDirs final : public rb::diag::DirSource {
+public:
+    rb::diag::DirResult list(unsigned src, const char* path, rb::diag::DirPage& page) noexcept override
+    {
+        if (!known) {
+            return rb::diag::DirResult::Unavailable;  // no panel state yet: try again
+        }
+        if (src >= 2) {
+            return listTnfs(src, path, page);
+        }
+        if (src != 1 || !sdPresent) {
+            return rb::diag::DirResult::NoSource;
+        }
+        char full[sizeof "/sd" + rb::diag::DirQuery::kMaxPath];
+        std::snprintf(full, sizeof full, "/sd%s", std::strcmp(path, "/") == 0 ? "" : path);
+        DIR* dir = opendir(full);
+        if (dir == nullptr) {
+            return rb::diag::DirResult::NotFound;
+        }
+        errno = 0;
+        while (const dirent* entry = readdir(dir)) {
+            page.offer(entry->d_name, std::strlen(entry->d_name), entry->d_type == DT_DIR);
+        }
+        const bool failed = errno != 0;  // readdir gives null at the end and on an error; only the error sets errno
+        closedir(dir);
+        return failed ? rb::diag::DirResult::Unavailable : rb::diag::DirResult::Ok;
+    }
+    bool known = false;      // the panel state of this request was read (g_panelRead)
+    bool sdPresent = false;  // from it
+
+private:
+    static rb::diag::DirResult listTnfs(unsigned src, const char* path, rb::diag::DirPage& page) noexcept
+    {
+        const unsigned count = g_panelRead.sourceCount < rb::diag::PanelState::kSources
+                                   ? g_panelRead.sourceCount
+                                   : static_cast<unsigned>(rb::diag::PanelState::kSources);
+        if (src > count) {
+            return rb::diag::DirResult::NoSource;
+        }
+        const char* server = g_panelRead.sources[src - 1];
+        if (server[0] == '\0') {
+            return rb::diag::DirResult::NoSource;
+        }
+        const uint64_t deadline = nowUs() + rb::menusio::TnfsPageLister::kBudgetUs;
+        std::unique_ptr<TnfsRequest> tnfs(new (std::nothrow) TnfsRequest(deadline));
+        if (tnfs == nullptr) {
+            return rb::diag::DirResult::Unavailable;
+        }
+        if (!tnfs->udp.open(server).ok()) {  // the name does not resolve, or no socket
+            return rb::diag::DirResult::NoResponse;
+        }
+        const rb::diag::DirResult result = tnfs->lister.list(tnfs->client, tnfs->clock, deadline, path, page);
+        if (tnfs->client.mounted()) {
+            tnfs->deadline.lift();                // past the budget too: the session must not stay open
+            tnfs->client.umountWithoutWaiting();  // one datagram: the server's session ends
+        }
+        tnfs->udp.close();
+        return result;
+    }
+};
+PanelDirs g_dirs;  // the HTTP task only
+
+// One /api/dir request, on the heap (~5 KB, plan 3): the query as the client sent it and the page.
+struct DirRequest {
+    char query[512];  // CONFIG_HTTPD_MAX_URI_LEN: a longer URI never reaches the handler
+    rb::diag::DirWork work;
+};
+// Plan 3: at most 6 KB of heap per /api/dir request, both blocks together (a TNFS page holds both).
+static_assert(sizeof(DirRequest) + sizeof(TnfsRequest) <= 6144, "the explorer's heap budget (plan 3)");
+
+// The signal of the access point, for /api/state. Only the RSSI leaves this function: the record (SSID, BSSID)
+// is wiped before it returns.
+void addSignal(rb::diag::PanelState& state)
+{
+    wifi_ap_record_t ap{};
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        state.hasRssi = true;
+        state.rssi = ap.rssi;
+    }
+    std::memset(&ap, 0, sizeof ap);
+}
 
 // The ring copy, apart from the console call, so its buffers are off the stack before the console runs.
 __attribute__((noinline)) void captureLine(const char* format, va_list args)
@@ -144,7 +309,8 @@ rb::diag::StatusInfo currentStatus()
                                 g_capture.sioCaptures(),
                                 g_capture.sioMaxCaptureUs(),
                                 g_lock.holdMaxUs(),
-                                g_lock.waitMaxUs()};
+                                g_lock.waitMaxUs(),
+                                g_httpStackFreeMin.load(std::memory_order_relaxed)};
 }
 
 // Every 30 s, one line with every measure when one of the maxima, the drops or the cuts changed: the log (and
@@ -177,7 +343,10 @@ const char* statusLine(int code)
     case 401: return "401 Unauthorized";
     case 403: return "403 Forbidden";
     case 404: return "404 Not Found";
+    case 414: return "414 URI Too Long";
     case 429: return "429 Too Many Requests";
+    case 507: return "507 Insufficient Storage";
+    case 504: return "504 Gateway Timeout";
     default: return "503 Service Unavailable";
     }
 }
@@ -200,6 +369,31 @@ esp_err_t serve(httpd_req_t* req)
     request.token = hasToken ? token : nullptr;
     request.peerKnown = peerIpv4(req, request.peerIpv4);
     request.nowUs = nowUs();
+    if (std::strcmp(path, "/api/state") == 0) {  // read only when asked: at most kReadAttempts tries
+        request.panel = g_panel.read(g_panelRead, yieldToOthers) ? &g_panelRead : nullptr;
+        request.redactor = &g_redactor;
+        if (request.panel != nullptr) {
+            addSignal(g_panelRead);
+        }
+    }
+    std::unique_ptr<DirRequest> dir;
+    if (std::strcmp(path, "/api/dir") == 0) {  // the folder is read inside handle(), after the token check
+        dir.reset(new (std::nothrow) DirRequest);
+        if (dir != nullptr) {
+            const bool known = g_panel.read(g_panelRead, yieldToOthers);
+            g_dirs.known = known;
+            g_dirs.sdPresent = known && g_panelRead.sdPresent;
+            request.tapes = known && g_panelRead.hasTape;
+            const esp_err_t got = httpd_req_get_url_query_str(req, dir->query, sizeof dir->query);
+            request.query = got == ESP_OK ? dir->query : nullptr;
+            request.queryTooLong = got == ESP_ERR_HTTPD_RESULT_TRUNC;
+            request.dirWork = &dir->work;
+            request.dirSource = &g_dirs;
+            request.redactor = &g_redactor;
+        }
+    }
+    // On the HTTP task: its stack's high-water mark so far (bytes in ESP-IDF), /api/dir with TNFS included.
+    g_httpStackFreeMin.store(static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)), std::memory_order_relaxed);
     const rb::diag::StatusInfo status = currentStatus();
     const rb::diag::DiagApi::Response response = g_api.handle(request, status, g_out, sizeof g_out);
     std::memset(token, 0, sizeof token);
@@ -209,7 +403,7 @@ esp_err_t serve(httpd_req_t* req)
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
     httpd_resp_set_hdr(req, "Referrer-Policy", "no-referrer");
     httpd_resp_set_hdr(req, "Content-Security-Policy",
-                       "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'");
+                       "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'");
     return httpd_resp_send(req, response.body, static_cast<ssize_t>(response.length));
 }
 
@@ -271,7 +465,7 @@ void startServer() noexcept
     config.task_priority = tskIDLE_PRIORITY + 1;   // below rb_net, far below rb_sio_menu
     config.stack_size = 6144;
     config.max_open_sockets = 3;
-    config.max_uri_handlers = 3;
+    config.max_uri_handlers = 6;
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 5;
     config.send_wait_timeout = 5;
@@ -280,7 +474,7 @@ void startServer() noexcept
         ESP_LOGE(kTag, "diag web off: the HTTP server did not start");
         return;
     }
-    for (const char* path : {"/logs", "/api/logs", "/api/status"}) {  // GET only: any other method gets 405
+    for (const char* path : {"/", "/logs", "/api/logs", "/api/status", "/api/state", "/api/dir"}) {  // GET only: any other method gets 405
         httpd_uri_t uri{};
         uri.uri = path;
         uri.method = HTTP_GET;
@@ -289,8 +483,24 @@ void startServer() noexcept
             ESP_LOGE(kTag, "diag web: %s not registered", path);
         }
     }
-    ESP_LOGI(kTag, "diag web on: /logs on port 80, local network, token required (%u lines in RAM)",
+    g_serving.store(true, std::memory_order_release);
+    ESP_LOGI(kTag, "diag web on: panel / and /logs on port 80, local network, token required (%u lines in RAM)",
              static_cast<unsigned>(CONFIG_RB_DIAG_WEB_LINES));
+}
+
+bool panelWanted() noexcept { return g_serving.load(std::memory_order_acquire); }
+
+void publishPanel(rb::diag::PanelState& state) noexcept
+{
+    const char* wifi = wifiName();
+    std::size_t i = 0;
+    for (; wifi[i] != '\0' && i + 1 < sizeof state.wifi; ++i) {
+        state.wifi[i] = wifi[i];
+    }
+    state.wifi[i] = '\0';
+    if (!g_panel.holds(state)) {
+        g_panel.publish(state);
+    }
 }
 
 }  // namespace rb::menusio::diagweb
@@ -302,6 +512,8 @@ void installCapture() noexcept {}
 void watchSioTask(void*) noexcept {}
 void addSecret(const char*, std::size_t) noexcept {}
 void startServer() noexcept {}
+bool panelWanted() noexcept { return false; }
+void publishPanel(rb::diag::PanelState&) noexcept {}
 }  // namespace rb::menusio::diagweb
 
 #endif

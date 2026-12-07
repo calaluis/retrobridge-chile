@@ -61,3 +61,5 @@ Result<void> SdCardStorage::unmount()
 }
 
 }  // namespace rb::esp
+
+uint32_t rb::esp::SdCardStorage::capacityMb() const noexcept { return rb_sd_capacity_mb(card_); }

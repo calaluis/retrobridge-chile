@@ -1,9 +1,12 @@
 #pragma once
 // diag-web: the read-only HTTP API of the log panel, without sockets. The firmware's HTTP server passes each
 // request here and sends back what handle() wrote. Three paths, all GET, none with side effects:
-//   /logs                    the panel (HTML); no token needed, local network only
+//   /                        the control panel (HTML); no token needed, local network only
+//   /logs                    the log viewer (HTML); no token needed, local network only
 //   /api/logs?since=N        the lines from seq N (text), token in the X-RB-Token header
 //   /api/status              counters and state (JSON), token in the X-RB-Token header
+//   /api/state               the panel state (JSON, panel-control-web E1), token in the X-RB-Token header
+//   /api/dir?src=&path=&after=  one page of a folder (JSON, E1 revision 4), token in the X-RB-Token header
 // The service is off unless /sd/retrobridge-diag.txt holds a token (16..64 bytes of A-Z a-z 0-9 . _ ~ -).
 // Only private IPv4 peers are served. After kMaxFailures wrong tokens, every API call is refused for
 // kLockoutUs.
@@ -11,7 +14,10 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "rb/diag/dir_listing.hpp"
 #include "rb/diag/log_ring.hpp"
+#include "rb/diag/panel_state.hpp"
+#include "rb/diag/redactor.hpp"
 
 namespace rb::diag {
 
@@ -34,6 +40,9 @@ struct StatusInfo {
     uint32_t sioMaxCaptureUs;
     uint32_t lockHoldMaxUs;    // the longest hold of the ring's critical section
     uint32_t lockWaitMaxUs;    // the longest wait to enter it
+    // Plan E1 section 3: the HTTP server task's stack never used so far (uxTaskGetStackHighWaterMark, bytes),
+    // read on that task before each answer; 0 until the first request.
+    uint32_t httpStackFreeMin = 0;
 };
 
 // One log line with every measure, for the periodic summary: the exported text keeps the evidence.
@@ -56,10 +65,19 @@ public:
         bool peerKnown;
         uint32_t peerIpv4;     // host byte order
         uint64_t nowUs;
+        // Read only for /api/state, after the same checks as /api/status. Either null: 503, empty body
+        // (no state read yet, or the seqlock gave up).
+        const PanelState* panel = nullptr;
+        const Redactor* redactor = nullptr;  // /api/state, and /api/dir (names it would change are not listed)
+        // Used only for /api/dir, after the token check: the folder is read only then. Either null: 503.
+        DirSource* dirSource = nullptr;
+        DirWork* dirWork = nullptr;
+        bool tapes = false;  // the package has a tape: .cas is listed
+        bool queryTooLong = false;  // the query did not fit the firmware's buffer: 414 after the token check
     };
 
     struct Response {
-        int status;            // 200, 400, 401, 403, 404, 429 or 503
+        int status;            // 200, 400, 401, 403, 404, 414, 429, 503, 504 or 507
         const char* type;      // the Content-Type
         const char* body;      // `out`, or the static page for /logs
         std::size_t length;    // bytes of body
@@ -91,7 +109,9 @@ private:
     uint32_t refused_ = 0;
 };
 
-// The panel: a static page whose script polls /api/logs and /api/status.
+// The pages (panel-control-web E1, T3b): one shell, the owner's mockup. The log viewer polls /api/logs and
+// /api/status; the control panel at "/" polls /api/state. Static, in flash; no token needed to load them.
 const char* logsPage() noexcept;
+const char* panelPage() noexcept;
 
 }  // namespace rb::diag

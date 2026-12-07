@@ -110,3 +110,9 @@ decisión escrita aparte del responsable sobre R2, R6 y R7.
 - T2b (CA11 y SIO en el 65XE): solo tras una decisión escrita sobre R2, R6 y R7.
 - Hecho (2026-12-07): T2 en banco por USB; el responsable acepta el consumo de memoria de E0 en ese alcance.
   Condición para E1: presupuesto de memoria (heap total y RAM interna) y evaluación de IRAM antes de implementar.
+
+## Cierre (2026-12-07)
+
+PR #137 fusionado (`main` `2247901`). Incremento cerrado, **no completamente validado**: T2b (CA11 y SIO en el
+65XE), CA3 de la exportación y la lectura en reposo sin token siguen pendientes
+(`02-DOCS/wiki/ftd/panel-control-web-e0.md`).

@@ -13,6 +13,9 @@
 #include "rb/menu/cas_tape_deck.hpp"
 #include "rb/menu/control_ops.hpp"
 #include "rb/menu/tape_deck.hpp"
+#include <cstring>
+
+#include "panel_build.hpp"
 #include "rb/sio/sio_checksum.hpp"
 #include "rb/sio/sio_codes.hpp"
 #include "rb/sio/sio_command_dispatcher.hpp"
@@ -260,6 +263,31 @@ void test_c_mounts_the_tape_and_the_c_line_shows_it()
     assert_line(mounted, kMainMessage, " CINTA EN C:, ENCIENDE CON START");
     TEST_ASSERT_EQUAL_STRING("KARATE.CAS", deck.last);
     TEST_ASSERT_EQUAL_STRING("KARATE.CAS", rig.controller->tapeName());
+    {
+        // panel-control-web E1 (CA4): the web panel names the same tape on C:, with the position as read; before
+        // the deck reaches the menu, C: is shown empty whatever the position says.
+        rb::menusio::PanelInputs in{};
+        in.package = "menu-sio-cinta";
+        in.version = "1";
+        in.tapeOutput = true;
+        in.tapeOnMenu = true;
+        in.tapeAt = rb::host::TapeProgress::Position{1, 4};
+        rb::diag::PanelState state;
+        rb::menusio::buildPanel(state, *rig.controller, in);
+        TEST_ASSERT_TRUE(state.hasTape);
+        TEST_ASSERT_TRUE(state.tape.mounted);
+        TEST_ASSERT_EQUAL_STRING("KARATE.CAS", state.tape.name);
+        TEST_ASSERT_EQUAL_UINT32(1, state.tape.segment);
+        TEST_ASSERT_EQUAL_UINT32(4, state.tape.total);
+        TEST_ASSERT_FALSE(state.drives[0].present);
+        in.tapeOnMenu = false;
+        rb::menusio::buildPanel(state, *rig.controller, in);
+        TEST_ASSERT_TRUE(state.hasTape);
+        TEST_ASSERT_FALSE(state.tape.mounted);
+        TEST_ASSERT_EQUAL_STRING("", state.tape.name);
+        TEST_ASSERT_EQUAL_UINT32(0, state.tape.segment);
+        TEST_ASSERT_EQUAL_UINT32(0, state.tape.total);
+    }
     for (unsigned n = 1; n <= 8; ++n) {
         TEST_ASSERT_NULL(rig.controller->driveName(n));
     }

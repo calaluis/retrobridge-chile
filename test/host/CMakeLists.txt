@@ -151,6 +151,20 @@ rb_add_host_test(test_diagnostics diagnostics/test_diagnostics.cpp)
 # diag-web: the RAM log ring, redaction, capture and read-only API of the log panel
 rb_add_host_test(test_diag_log diagnostics/test_diag_log.cpp)
 target_link_libraries(test_diag_log PRIVATE rb_diag_log Threads::Threads)
+# panel-control-web E1: the read-only panel state and its JSON
+rb_add_host_test(test_panel_state diagnostics/test_panel_state.cpp)
+target_link_libraries(test_panel_state PRIVATE rb_diag_log)
+rb_add_host_test(test_dir_listing diagnostics/test_dir_listing.cpp)
+target_link_libraries(test_dir_listing PRIVATE rb_diag_log)
+# panel-control-web E1 rev. 4, T3d: TNFS folders for the explorer, against FakeTnfsServer.
+rb_add_host_test(test_panel_tnfs diagnostics/test_panel_tnfs.cpp ${rb_root}/main/panel_tnfs.cpp)
+target_include_directories(test_panel_tnfs PRIVATE ${rb_root}/main)
+target_link_libraries(test_panel_tnfs PRIVATE rb_diag_log rb_net_tnfs)
+rb_add_host_test(test_panel_slot diagnostics/test_panel_slot.cpp)
+target_link_libraries(test_panel_slot PRIVATE rb_diag_log)
+# The seqlock with two real threads: run under ThreadSanitizer in the CI.
+rb_add_host_test(test_panel_slot_concurrency diagnostics/test_panel_slot_concurrency.cpp)
+target_link_libraries(test_panel_slot_concurrency PRIVATE rb_diag_log Threads::Threads)
 
 # rb_board (H3b)
 rb_add_host_test(test_board_profile board/test_board_profile.cpp)
@@ -232,7 +246,9 @@ set_tests_properties(test_menu_unidades PROPERTIES FIXTURES_REQUIRED menu_images
 rb_add_host_test(test_host_write menu/test_host_write.cpp
                  ${rb_root}/components/rb_menu/src/create_atr.cpp ${rb_root}/components/rb_menu/src/menu_catalog.cpp ${rb_root}/components/rb_menu/src/menu_image.cpp
                  ${rb_root}/components/rb_menu/src/menu_controller.cpp ${rb_root}/components/rb_menu/src/net_restore_queue.cpp ${rb_root}/components/rb_menu/src/drive_memory.cpp ${rb_root}/components/rb_menu/src/menu_sio_transport.cpp
-                 ${rb_root}/components/rb_menu/src/menu_sources.cpp ${rb_root}/components/rb_menu/src/tnfs_folder.cpp)
+                 ${rb_root}/components/rb_menu/src/menu_sources.cpp ${rb_root}/components/rb_menu/src/tnfs_folder.cpp
+                 ${rb_root}/main/panel_build.cpp)  # panel-control-web E1: the panel state from the menu
+target_include_directories(test_host_write PRIVATE ${rb_root}/main ${rb_root}/components/rb_diag_log/include)
 target_include_directories(test_host_write PRIVATE ${rb_root}/host/src ${rb_root}/components/rb_menu_tnfs/include ${rb_root}/components/rb_menu/include)
 target_compile_definitions(test_host_write PRIVATE RB_TEST_MENU_DIR="${rb_menu_images}"
                            RB_TEST_WRITE_DIR="${CMAKE_CURRENT_BINARY_DIR}/write-images")
@@ -541,7 +557,9 @@ rb_add_host_test(test_menu_cinta menu/test_menu_cinta.cpp ${rb_root}/components/
                  ${rb_root}/components/rb_menu/src/create_atr.cpp ${rb_root}/components/rb_menu/src/menu_catalog.cpp ${rb_root}/components/rb_menu/src/menu_image.cpp
                  ${rb_root}/components/rb_menu/src/menu_sources.cpp ${rb_root}/components/rb_menu_tnfs/src/tnfs_loader.cpp ${rb_root}/components/rb_menu/src/xex_image.cpp
                  ${rb_root}/components/rb_menu/src/tnfs_folder.cpp ${rb_root}/components/rb_menu/src/sha256.cpp
-                 ${rb_root}/components/rb_menu/src/cas_tape_deck.cpp ${rb_root}/components/rb_menu/src/control_ops.cpp)
+                 ${rb_root}/components/rb_menu/src/cas_tape_deck.cpp ${rb_root}/components/rb_menu/src/control_ops.cpp
+                 ${rb_root}/main/panel_build.cpp)  # panel-control-web E1: C: on the web panel
+target_include_directories(test_menu_cinta PRIVATE ${rb_root}/main ${rb_root}/components/rb_diag_log/include)
 target_include_directories(test_menu_cinta PRIVATE ${rb_root}/host/src ${rb_root}/components/rb_menu_tnfs/include ${rb_root}/components/rb_menu/include)
 target_compile_definitions(test_menu_cinta PRIVATE RB_TEST_MENU_DIR="${CMAKE_CURRENT_BINARY_DIR}/cinta-images")
 target_link_libraries(test_menu_cinta PRIVATE rb_net_tnfs Threads::Threads)

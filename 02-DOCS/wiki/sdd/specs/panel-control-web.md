@@ -6,7 +6,7 @@ tags: [sdd, spec, firmware, web, wifi]
 timestamp: 2026-12-06T00:00:00Z
 topic: sdd
 slug: panel-control-web
-branch: (sin rama; propuesta)
+branch: feat/panel-web-e1
 status: approved
 ---
 
@@ -20,6 +20,17 @@ status: approved
 Hoy todo se administra desde el menú del 65XE o la consola por COM3. Para cambiar unidades, fuentes TNFS, Wi-Fi,
 archivos o la cinta hay que tener el Atari encendido o un PC con cable. El diagnóstico web solo lee registros.
 
+## Qué pasa si no lo construimos
+
+- Todo se sigue administrando desde el menú del 65XE o la consola por COM3: hay que tener el Atari encendido o un
+  PC con cable (ver «Problema y por qué»). El diagnóstico web solo lee registros.
+
+## La alternativa más barata
+
+- Quedarse en E0 (diagnóstico de solo lectura) y seguir usando el menú del 65XE y la consola por COM3. No cuesta
+  nada nuevo, pero no resuelve administrar sin el Atari ni sin cable. *Redactado al adaptar el formato de la spec
+  al gate del harness (2026-12-07); revisión del responsable pendiente.*
+
 ## Objetivos
 
 - **Meta final:** una aplicación web de administración integral: unidades D1–D8 y `C:`, archivos de la microSD,
@@ -28,7 +39,7 @@ archivos o la cinta hay que tener el Atari encendido o un PC con cable. El diagn
 - **Ambos paquetes**, `menu-sio` y `menu-sio-cinta`, cada uno con lo que tiene.
 - Toda acción pasa por la **capa común de operaciones**: el panel no duplica lógica del menú.
 
-## Usuarios
+## Usuarios y contexto
 
 - El dueño, con un notebook o móvil en la misma red local.
 
@@ -39,15 +50,15 @@ archivos o la cinta hay que tener el Atari encendido o un PC con cable. El diagn
 - Pines, puertas de hardware y tiempos del SIO.
 - Actualizar el firmware por la web (OTA).
 
-## Etapas
+## Comportamiento (por etapas)
 
 | Etapa | Contenido | Escribe |
 |---|---|---|
 | E0 | Servidor en ambos paquetes (hoy solo en `menu-sio-cinta`); diagnóstico actual sin cambios | No |
-| E1 | Estado: D1–D8, `C:`, fuentes, Wi-Fi (conectado o no), microSD, paquete y capacidades | No |
+| E1 | Estado: D1–D8, `C:`, fuentes, Wi-Fi (conectado o no, señal), microSD, paquete y capacidades; explorar (solo ver) carpetas de la microSD y de las fuentes TNFS | No |
 | E2 | Operaciones de unidades y cinta: montar, desmontar, rebobinar, expulsar, volver al menú | NVS, como el menú |
 | E3 | Fuentes TNFS: agregar, editar, borrar (como `menu-editar-servidor`, `menu-borrar-fuente`) | microSD/NVS, como el menú |
-| E4 | Archivos de la microSD: listar, subir, borrar, crear ATR | microSD |
+| E4 | Archivos de la microSD: subir, borrar, crear ATR (listar pasó a E1) | microSD |
 | E5 | Wi-Fi: cambiar red y clave (la clave solo entra, nunca sale) | microSD/NVS |
 
 ## Capacidades por paquete y puertas
@@ -58,17 +69,26 @@ archivos o la cinta hay que tener el Atari encendido o un PC con cable. El diagn
   para su placa (`aceptacion-data-in-casete-2026-11-26.md`); MOTOR por M3a (R1).
 - El panel **nunca** abre una puerta ni cambia un GPIO. Solo pide operaciones que el paquete ya tiene.
 
-## Las cuatro preguntas ASDD
+## Qué podrá hacer el usuario
 
-1. **¿Qué puede hacer el usuario?** Abrir `http://retrobridge/`, escribir el token y, según la etapa, ver y
-   administrar unidades, cinta, fuentes, archivos y Wi-Fi, y leer el diagnóstico.
-2. **¿Qué resultado obtiene?** La página muestra lo mismo que el menú del 65XE. Una acción web se ve en el menú del
-   Atari al volver a él, y al revés.
-3. **¿Qué debe respetar?** Token; sin token, apagado. Prioridad baja, núcleo 0: nunca retrasar el SIO. Sin datos
-   sensibles. Acciones solo por la capa común, ejecutadas en la tarea SIO. Sin acciones durante una carga activa que
-   las rechace. v1.0.0 intacta. Sin copiar código de FujiNet (ADR-012).
-4. **¿Cómo lo prueba?** Pruebas del host de cada ruta y operación (como `test_diag_log`). Por etapa, con
-   autorización: solo USB; luego en el 65XE, midiendo la tarea SIO como en diag-web.
+Abrir `http://retrobridge/`, escribir el token y, según la etapa, ver y
+administrar unidades, cinta, fuentes, archivos y Wi-Fi, y leer el diagnóstico.
+
+## Qué resultado obtiene
+
+La página muestra lo mismo que el menú del 65XE. Una acción web se ve en el menú del
+Atari al volver a él, y al revés.
+
+## Qué debe respetar
+
+Token; sin token, apagado. Prioridad baja, núcleo 0: nunca retrasar el SIO. Sin datos
+sensibles. Acciones solo por la capa común, ejecutadas en la tarea SIO. Sin acciones durante una carga activa que
+las rechace. v1.0.0 intacta. Sin copiar código de FujiNet (ADR-012).
+
+## Cómo lo demuestra
+
+Pruebas del host de cada ruta y operación (como `test_diag_log`). Por etapa, con
+autorización: solo USB; luego en el 65XE, midiendo la tarea SIO como en diag-web.
 
 ## Criterios de aceptación (página web y pantalla del Atari)
 
@@ -77,7 +97,9 @@ archivos o la cinta hay que tener el Atari encendido o un PC con cable. El diagn
 - **CA2 (E0–E5)** — Dado un token incorrecto o ausente, la página no muestra nada y ninguna acción se aplica.
 - **CA3 (E0–E5)** — Página, registros y exportación no contienen clave, MAC, SSID ni IP.
 - **CA4 (E1)** — La página muestra D1–D8, `C:` y las fuentes con los mismos nombres que el menú del 65XE.
-- **CA5 (E1)** — En `menu-sio`, la sección Cinta no aparece.
+- **CA5 (E1, cambiado por el responsable en T4, 2026-12-07)** — `C:` aparece en ambos paquetes con su nombre,
+  el bloque y el estado del MOTOR leído. En `menu-sio` dice «No se reproduce en este paquete»: ni la página ni el
+  firmware cambian DATA IN ni ningún GPIO. Sin acciones en E1: rebobinar, montar y expulsar siguen en E2.
 - **CA6 (E2)** — Cuando se monta una ATR en D2 desde la web, entonces al volver al menú del 65XE D2 la muestra y
   sigue tras apagar y encender.
 - **CA7 (E2)** — El botón «Rebobinar» deja `C: REBOBINADA` en el menú (misma operación que la tecla `R`).
@@ -121,9 +143,10 @@ devolver la clave; páginas.
   Ninguno se muestra ni se registra.
 - 2026-12-06 — P3: ¿forma? → Esta spec es la meta. Un plan, una rama y una prueba por etapa.
 - 2026-12-06 — P4: ¿límite de subida? → Se fija en el `plan` de E4, medido contra la RAM libre.
+- 2026-12-07 — P5: ¿el mockup es solo forma? → No: «es un planteamiento funcional que debe desarrollarse». E1 ve y explora en solo lectura (plan E1 revisión 4, aprobada «Aprobar revisión 4»).
 
-## Suposiciones tomadas
+## Puntos a clarificar
 
-- El token de escritura vive en la microSD, junto al de lectura, con el mismo formato (16–64 caracteres).
+- **suposición tomada** El token de escritura vive en la microSD, junto al de lectura, con el mismo formato (16–64 caracteres).
   *Base:* el responsable ya administra así el de lectura. *Riesgo:* se revisa en el plan de E2.
-- E0 en `menu-sio` no cambia el SIO de v1.0.0: el servidor queda apagado sin token, como en `menu-sio-cinta`.
+- **suposición tomada** E0 en `menu-sio` no cambia el SIO de v1.0.0: el servidor queda apagado sin token, como en `menu-sio-cinta`.

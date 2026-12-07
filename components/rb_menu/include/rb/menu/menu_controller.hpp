@@ -161,6 +161,8 @@ public:
     // Name shown for drive 1..8 (for D1, the assigned image), or nullptr: the
     // catalog name of a local image, the display name of a TNFS one.
     const char* driveName(unsigned drive) const noexcept;
+    // True when the main screen marks drive 1..8 " SL" (read-only); false for an empty drive or another number.
+    bool driveLocked(unsigned drive) const noexcept;
     // The tape on C: (its catalog name), or nullptr (menu-cinta).
     const char* tapeName() const noexcept { return tapeName_[0] != 0 ? tapeName_ : nullptr; }
 

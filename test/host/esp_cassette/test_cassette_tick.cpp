@@ -590,6 +590,32 @@ void test_the_end_is_published_only_after_uart2_drains_then_the_line_goes_back()
     TEST_ASSERT_TRUE(c.s.written == all);
 }
 
+// panel-control-web E1 (T3): every tick also tells where the tape is. Two data records: the position counts
+// up through the second, never back, and reaches the total once the tape has ended.
+void test_every_tick_publishes_the_tape_position()
+{
+    SharedChain c(fuji() + chunk("data", 0, {0x11, 0x22}) + chunk("data", 0, {0x33, 0x44}));
+    (void)c.step();
+    rb::host::TapeProgress::Position p = rb::menusio::tapePosition(c.progress);
+    TEST_ASSERT_TRUE(p.total >= 1);
+    TEST_ASSERT_EQUAL_UINT32(0, p.segment);
+    const uint32_t total = p.total;
+    TEST_ASSERT_EQUAL_UINT32(2, total);
+    uint32_t last = 0;
+    bool sawMiddle = false;  // a segment past the first, before the end: the position moves while it plays
+    for (int i = 0; i < 40000 && !c.ended(); ++i) {
+        (void)c.step();
+        p = rb::menusio::tapePosition(c.progress);
+        TEST_ASSERT_EQUAL_UINT32(total, p.total);
+        TEST_ASSERT_TRUE(p.segment >= last && p.segment <= total);  // never back, never past the end
+        last = p.segment;
+        sawMiddle = sawMiddle || (p.segment > 0 && p.segment < total && !c.ended());
+    }
+    TEST_ASSERT_TRUE(sawMiddle);
+    TEST_ASSERT_TRUE(c.ended());
+    TEST_ASSERT_EQUAL_UINT32(total, rb::menusio::tapePosition(c.progress).segment);
+}
+
 // --- H6.1 (issue #126): the last record's bytes were all taken by UART2 and finish leaving it after MOTOR went off.
 // Until H6.1 these tests pinned that the record stayed unfinished; with H6.1 the record is delivered from S2 (UART2
 // empty, seen on the live paced line) and the end is published with MOTOR off. They now pin that, and what follows.
@@ -1191,5 +1217,6 @@ int main(void)
     RUN_TEST(test_a_new_take_after_a_lost_line_publishes_the_end_again);
     RUN_TEST(test_a_released_line_comes_back_on_a_new_release_and_the_end_is_published_again);
     RUN_TEST(test_the_disk_lends_uart2_to_the_tape_and_gets_it_back);
+    RUN_TEST(test_every_tick_publishes_the_tape_position);
     return UNITY_END();
 }

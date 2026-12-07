@@ -197,10 +197,10 @@ std::size_t DiagApi::formatStatus(const StatusInfo& s, char* out, std::size_t ca
         ",\"wifi\":\"%s\",\"capacity\":%" PRIu32 ",\"next\":%" PRIu32 ",\"oldest\":%" PRIu32 ",\"dropped\":%" PRIu32
         ",\"truncated\":%" PRIu32 ",\"captures\":%" PRIu32 ",\"max_capture_us\":%" PRIu32 ",\"sio_captures\":%" PRIu32
         ",\"sio_max_capture_us\":%" PRIu32 ",\"lock_hold_max_us\":%" PRIu32 ",\"lock_wait_max_us\":%" PRIu32
-        ",\"requests\":%" PRIu32 ",\"refused\":%" PRIu32 "}",
+        ",\"http_stack_free_min\":%" PRIu32 ",\"requests\":%" PRIu32 ",\"refused\":%" PRIu32 "}",
         s.uptimeUs / 1000u, s.heapFree, s.heapMin, wifi, r.capacity, r.nextSeq, r.oldestSeq, r.dropped, r.truncated,
-        s.captures, s.maxCaptureUs, s.sioCaptures, s.sioMaxCaptureUs, s.lockHoldMaxUs, s.lockWaitMaxUs, requests_,
-        refused_);
+        s.captures, s.maxCaptureUs, s.sioCaptures, s.sioMaxCaptureUs, s.lockHoldMaxUs, s.lockWaitMaxUs,
+        s.httpStackFreeMin, requests_, refused_);
     if (n <= 0 || cap == 0) {
         return 0;
     }
@@ -216,10 +216,13 @@ DiagApi::Response DiagApi::handle(const Request& request, const StatusInfo& stat
         return reply(503, kText, "diag web apagado\n");
     }
     const char* path = request.path != nullptr ? request.path : "";
-    const bool page = std::strcmp(path, "/logs") == 0;
+    const bool root = std::strcmp(path, "/") == 0;
+    const bool page = root || std::strcmp(path, "/logs") == 0;
     const bool logs = std::strcmp(path, "/api/logs") == 0;
     const bool state = std::strcmp(path, "/api/status") == 0;
-    if (!page && !logs && !state) {
+    const bool panel = std::strcmp(path, "/api/state") == 0;
+    const bool dir = std::strcmp(path, "/api/dir") == 0;
+    if (!page && !logs && !state && !panel && !dir) {
         return reply(404, kText, "no existe\n");
     }
     if (!request.peerKnown || !isLocalIpv4(request.peerIpv4)) {
@@ -227,7 +230,7 @@ DiagApi::Response DiagApi::handle(const Request& request, const StatusInfo& stat
         return reply(403, kText, "solo red local\n");
     }
     if (page) {
-        const char* html = logsPage();
+        const char* html = root ? panelPage() : logsPage();
         return Response{200, kHtml, html, std::strlen(html)};
     }
     if (request.nowUs < lockedUntilUs_) {
@@ -250,6 +253,65 @@ DiagApi::Response DiagApi::handle(const Request& request, const StatusInfo& stat
         }
         ++requests_;
         return Response{200, kText, out, formatLogs(since, out, cap)};
+    }
+    if (panel) {
+        const std::size_t n = request.panel != nullptr && request.redactor != nullptr
+                                  ? formatState(*request.panel, *request.redactor, out, cap)
+                                  : 0;
+        if (n == 0) {  // no state, or it does not fit: never a cut document
+            if (cap != 0) {
+                out[0] = '\0';
+            }
+            return Response{503, kJson, out, 0};
+        }
+        ++requests_;
+        return Response{200, kJson, out, n};
+    }
+    if (dir) {  // no body but on 200: the page tells the cases apart by the code
+        const auto empty = [&](int code) {
+            if (cap != 0) {
+                out[0] = '\0';
+            }
+            return Response{code, kJson, out, 0};
+        };
+        if (request.dirWork == nullptr || request.dirSource == nullptr) {
+            return empty(503);
+        }
+        if (request.queryTooLong) {
+            return empty(414);
+        }
+        DirWork& work = *request.dirWork;
+        if (!parseDirQuery(request.query, work.query)) {
+            return empty(400);
+        }
+        if (request.redactor != nullptr) {  // a folder the listing would hide is not opened by its path either
+            char clean[DirQuery::kMaxPath + 1];
+            const std::size_t length = std::strlen(work.query.path);
+            if (request.redactor->apply(work.query.path, length, clean, sizeof clean) != length ||
+                std::memcmp(clean, work.query.path, length) != 0) {
+                return empty(400);
+            }
+        }
+        work.page.reset(work.query, request.tapes, request.redactor);
+        switch (request.dirSource->list(work.query.src, work.query.path, work.page)) {
+        case DirResult::Ok:
+            break;
+        case DirResult::NoSource:
+        case DirResult::NotFound:
+            return empty(404);
+        case DirResult::NoResponse:
+            return empty(504);
+        case DirResult::Unavailable:
+            return empty(503);
+        case DirResult::TooLarge:
+            return empty(507);
+        }
+        const std::size_t n = formatDir(work.query, work.page, out, cap);
+        if (n == 0) {
+            return empty(503);
+        }
+        ++requests_;
+        return Response{200, kJson, out, n};
     }
     ++requests_;
     return Response{200, kJson, out, formatStatus(status, out, cap)};

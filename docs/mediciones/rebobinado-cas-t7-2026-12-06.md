@@ -30,15 +30,14 @@ Consola en `T7b.log`, con `cas status` cada 10 s (solo lectura). Tiempos en segu
 | 1050,4 | `segment 346/347, gap, motor off` | **P1: apagar no rebobina** |
 | 1070,3 | `segment 1/347, gap, motor off, cuts 0` | **`R`: la cinta vuelve al inicio** |
 
-- Pantalla: el responsable informa que vio la prueba («Done, I saw it»). El texto exacto en pantalla
-  (` C: REBOBINADA`) no quedó escrito por el responsable.
+- Pantalla: tras pulsar `R`, el responsable vio ` C: REBOBINADA` (lo escribió en la sesión el mismo día).
 - Contadores al apagar el 65XE: `ordenes 23`, `ack_fallido 0`, `envio_fallido 0`, `checksum_malo 0`.
 
 ## Resultado
 
 - **P1 confirmada:** tras apagar y encender el 65XE, la cinta sigue en 346/347.
-- **CA1, en parte:** `R` devolvió la cinta a 1/347 con el mismo `.cas` montado. Diferencias con CA1:
-  la cinta estaba al final (346/347), no cortada a mitad; el mensaje de pantalla no quedó transcrito.
+- **CA1, en parte:** `R` devolvió la cinta a 1/347 con el mismo `.cas` montado y la pantalla mostró
+  ` C: REBOBINADA`. Falta: la cinta estaba al final (346/347), no cortada a mitad.
 - Sin pánicos ni cortes FSK (`cuts 0`) en toda la carga.
 
 ## Evidencia (fuera del repo)

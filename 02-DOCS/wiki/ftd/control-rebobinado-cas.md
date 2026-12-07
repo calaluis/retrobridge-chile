@@ -33,7 +33,7 @@ Fuera: flashear, COM3, el 65XE (T7), puertas H4/M3a/DATA-IN, GPIO, NVS, la cola 
 - [x] v1.0.0 protegida — prueba: ButtonA/consola nunca esperan a un rebobinado (`ReturnToMenu` nunca Busy, T5);
   `menu_program.inc` solo +5 líneas (fila de pie con `R`); `kMenuBlock` sin cambios.
 - [x] T7 P1 (apagar no rebobina) — prueba: `docs/mediciones/rebobinado-cas-t7-2026-12-06.md`, 346/347 tras apagar.
-- [ ] T7 CA1 completo — `R` llevó la cinta a 1/347, pero desde el final (no a mitad) y sin el texto de pantalla escrito.
+- [ ] T7 CA1 completo — `R` llevó la cinta a 1/347 y la pantalla mostró ` C: REBOBINADA`, pero desde el final (no a mitad).
 
 ## Evidence
 

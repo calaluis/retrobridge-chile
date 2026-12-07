@@ -34,7 +34,7 @@ Fuera: flashear, COM3, el 65XE (T7), puertas H4/M3a/DATA-IN, GPIO, NVS, la cola 
   `menu_program.inc` solo +5 líneas (fila de pie con `R`); `kMenuBlock` sin cambios.
 - [x] T7 P1 (apagar no rebobina) — prueba: `docs/mediciones/rebobinado-cas-t7-2026-12-06.md`, 346/347 tras apagar.
 - [x] T7 CA1, rebobinado — prueba: `docs/mediciones/rebobinado-cas-t7-2026-12-06.md`, 11/347 → `R` → ` C: REBOBINADA` y 1/347.
-- [ ] T7 CA1, carga entera tras `R` — la única carga tras un `R` dio BOOT ERROR → SELF TEST en el segmento 8 (`cuts 0`).
+- [ ] T7 CA1, carga entera tras `R` — dos cargas tras `R`: BOOT ERROR en los segmentos 8 y 6 (`cuts 0`). Falta la carga de control sin `R`.
 
 ## Evidence
 

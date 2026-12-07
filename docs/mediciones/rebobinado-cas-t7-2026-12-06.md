@@ -57,11 +57,27 @@ La carga empezó desde la cinta rebobinada por el primer `R` (1/347).
 - Pantalla: ` C: REBOBINADA` (el responsable, en la sesión). La grabación se detuvo a los 94 s, antes de la
   siguiente consulta; la posición tras `R` se leyó con una consulta `cas status` aparte, sin reiniciar la placa.
 
+## Segunda carga tras `R` (`T7d.log`, SHA-256 `ecce0eb6…`)
+
+Cinta en 1/347 por el `R` anterior, sin volver a montar.
+
+| t (s) | Consola | Lectura |
+|---|---|---|
+| 18,9 | `menu_mount D1=empty (tape boot)` | arranque desde la cinta |
+| 23,1 | `DATA IN: cambio 2, ahora cinta` | toma de DATA IN |
+| 30 → 70 | `segment 1/347` … `6/347`, `motor on`, `cuts 0` | carga en curso |
+| 70,2 | `SIO diag: paso ignored` n=2…10 | ráfaga SIO del Atari |
+| — | — | **en pantalla: BOOT ERROR** (el responsable) |
+
 ## Resultado final
 
 - **CA1, en parte.** Cumple: cinta a mitad (11/347) → `R` → ` C: REBOBINADA` y 1/347, con el mismo `.cas`.
   **No cumple todavía:** «al encender con START+OPTION y pulsar una tecla, el juego carga entero». La única
-  carga tras un `R` dio BOOT ERROR → SELF TEST en el segmento 8, con `cuts 0` y una ráfaga SIO del Atari.
+  carga tras un `R` dio BOOT ERROR → SELF TEST en el segmento 8, y la segunda, BOOT ERROR en el segmento 6;
+  las dos con `cuts 0` y una ráfaga SIO del Atari. La única carga desde un montaje nuevo (sin `R`) pasó
+  esos segmentos y recorrió la cinta entera (346/347).
+- En el código, `CassettePlayer::rewind` deja el reproductor como `load` (segmento, fase, velocidad), salvo los
+  contadores FSK. Esa diferencia no explica el fallo por sí sola; falta una carga de control sin `R`.
 - Un intento no es una tasa y no atribuye causa. El cuadro (BOOT ERROR temprano, `cuts 0`, ráfaga SIO) se parece
   al registrado con `23fa062` (#126, rama sin fusionar), que ocurrió sin rebobinar.
 - **P1 confirmada dos veces:** apagar el 65XE no rebobina (346/347 y 11/347).

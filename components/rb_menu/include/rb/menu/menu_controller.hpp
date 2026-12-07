@@ -73,6 +73,7 @@
 #include "rb/menu/menu_loader.hpp"
 #include "rb/menu/network_gate.hpp"
 #include "rb/menu/tape_deck.hpp"
+#include "rb/menu/control_ops.hpp"
 #include "rb/menu/menu_sources.hpp"
 #include "rb/menu/net_restore_queue.hpp"
 #include "rb/app/ports/clock.hpp"
@@ -131,6 +132,9 @@ public:
     void setNetworkGate(const NetworkGate* gate) noexcept { network_ = gate; }
     // The cassette C: puts tapes on (menu-cinta); nullptr: C says there is no cassette.
     void setTapeDeck(TapeDeck* deck) noexcept { tape_ = deck; }
+    // The common layer of control operations (control-rebobinado-cas T3): R asks it to rewind the
+    // tape on C:. nullptr, or no tape deck: R does nothing (menu-sio, CA5).
+    void setControl(ControlRequester* control) noexcept { control_ = control; }
     // The monotonic clock of the network restore's deadlines (menu-tnfs-persistente T6, plan §0);
     // nullptr: time stands still and no deadline passes (a drive waits for its result).
     void setClock(const rb::app::Clock* clock) noexcept { clock_ = clock; }
@@ -195,7 +199,7 @@ private:
     // TapeBoot: A with D1 empty and a tape on C: (T9a.5): the menu leaves D1, which is left empty.
     enum class InFlight : uint8_t { None, Menu, Boot, Mount, Unmount, TapeBoot };
     // NetTape (menu-cinta-red): a .cas of a TNFS folder being brought; Tape follows once it is.
-    enum class Job : uint8_t { None, Open, Enter, Up, Fetch, Xex, Tape, NetTape };
+    enum class Job : uint8_t { None, Open, Enter, Up, Fetch, Xex, Tape, NetTape, Rewind };
     bool tapeOnC() const noexcept;
     bool bootTape();
 
@@ -234,6 +238,8 @@ private:
     void chooseTape(EntryIndex entry);
     void ejectTape();
     void tapeDone(TapeState state);
+    void startRewind();
+    void rewindDone(ControlResult result);
     void startEdit();
     void onEdit(uint8_t code);
     void saveEdit();
@@ -340,6 +346,7 @@ private:
     const NetworkGate* network_ = nullptr;
     const rb::app::Clock* clock_ = nullptr;
     TapeDeck* tape_ = nullptr;
+    ControlRequester* control_ = nullptr;
 
     View view_ = View::Main;
     EntryIndex chosen_ = kNoEntry;         // catalog entry (or folder entry) waiting for a drive

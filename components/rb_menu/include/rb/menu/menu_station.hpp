@@ -24,6 +24,7 @@
 #include "rb/app/ports/image_repository.hpp"
 #include "rb/app/ports/sio_transport.hpp"
 #include "rb/app/usecases/apply_drive_request.hpp"
+#include "rb/menu/control_ops.hpp"
 #include "rb/menu/menu_catalog.hpp"
 #include "rb/menu/menu_controller.hpp"
 #include "rb/menu/menu_sio_transport.hpp"
@@ -43,7 +44,8 @@ struct MenuStationParts {
     bool allowWrites = false;  // SIO writes reach the images (menu-escritura-disco)
 };
 
-class MenuStation {
+// control-rebobinado-cas T4: a MenuReturn, so ButtonA and the console `menu` ask through ControlOps.
+class MenuStation final : public MenuReturn {
 public:
     MenuStation(rb::app::SioTransport& inner, rb::app::Clock& clock, const MenuStationParts& parts) noexcept
         : bay_(MenuController::kDrives),
@@ -75,7 +77,7 @@ public:
         return outcome;
     }
 
-    void returnToMenu() noexcept
+    void returnToMenu() noexcept override
     {
         returning_ = true;
         controller_.onColdReset();

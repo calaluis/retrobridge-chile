@@ -11,6 +11,7 @@
 
 using rb::host::CasMountReply;
 using rb::host::CasTapeDeck;
+using rb::host::RewindState;
 using rb::host::TapeState;
 
 namespace {
@@ -590,6 +591,156 @@ void test_a_busy_reply_to_a_cancelled_load_is_not_sent_again()
     assertSent(channel, {"mount A.CAS"});
 }
 
+// ---- control-rebobinado-cas T1: rewind ----
+
+// Only "rewound <the tape on C:>" confirms a rewind; anything else does not (CA1, CA2, CA3).
+void test_the_rewind_replies_are_classified()
+{
+    using rb::host::classifyRewindReply;
+    TEST_ASSERT_TRUE(classifyRewindReply("rewound A.CAS", "A.CAS") == RewindState::Rewound);
+    TEST_ASSERT_TRUE(classifyRewindReply("rewound B.CAS", "A.CAS") == RewindState::Failed);
+    TEST_ASSERT_TRUE(classifyRewindReply("rewound A.CAS2", "A.CAS") == RewindState::Failed);
+    TEST_ASSERT_TRUE(classifyRewindReply("rewound A.CAS", "") == RewindState::Failed);
+    TEST_ASSERT_TRUE(classifyRewindReply("no tape", "A.CAS") == RewindState::NoTape);
+    TEST_ASSERT_TRUE(classifyRewindReply("motor on", "A.CAS") == RewindState::MotorOn);
+    TEST_ASSERT_TRUE(classifyRewindReply("", "A.CAS") == RewindState::Failed);  // no reply in time
+    TEST_ASSERT_TRUE(classifyRewindReply(nullptr, "A.CAS") == RewindState::Failed);
+    TEST_ASSERT_TRUE(classifyRewindReply("usage: cas mount <path> | status", "A.CAS") == RewindState::Failed);
+    // The cassette keeps 63 bytes of a name: a longer name cannot be confirmed.
+    const std::string longName(70, 'L');
+    const std::string cut = "rewound " + longName.substr(0, 63);
+    TEST_ASSERT_TRUE(classifyRewindReply(cut.c_str(), longName.c_str()) == RewindState::Failed);
+}
+
+void mountA(FakeChannel& channel, CasTapeDeck& deck)
+{
+    TEST_ASSERT_TRUE(deck.mount("A.CAS"));
+    channel.replies.push_back("mounted A.CAS: 1 data, 0 fsk");
+    TEST_ASSERT_TRUE(deck.poll() == TapeState::Ready);
+}
+
+// CA1: rewind -> Pending until the cassette answers, Rewound once, then Idle; C: keeps the tape.
+void test_a_rewind_is_pending_then_rewound_once()
+{
+    FakeChannel channel;
+    CasTapeDeck deck(channel, true);
+    mountA(channel, deck);
+    TEST_ASSERT_TRUE(deck.rewind());
+    assertSent(channel, {"mount A.CAS", "rewind"});
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::Pending);
+    TEST_ASSERT_FALSE(deck.rewind());  // one at a time
+    channel.replies.push_back("rewound A.CAS");
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::Rewound);
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::Idle);
+    TEST_ASSERT_EQUAL_STRING("A.CAS", deck.loaded());
+    TEST_ASSERT_TRUE(deck.poll() == TapeState::Idle);  // a rewind is not a load
+}
+
+// CA3: MOTOR on when the cassette runs the rewind: MotorOn, never Rewound; C: keeps the tape.
+void test_a_rewind_with_motor_on_is_not_confirmed()
+{
+    FakeChannel channel;
+    CasTapeDeck deck(channel, true);
+    mountA(channel, deck);
+    TEST_ASSERT_TRUE(deck.rewind());
+    channel.replies.push_back("motor on");
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::MotorOn);
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::Idle);
+    TEST_ASSERT_EQUAL_STRING("A.CAS", deck.loaded());
+    assertSent(channel, {"mount A.CAS", "rewind"});  // not sent again
+}
+
+// CA2: the cassette has no tape: NoTape.
+void test_a_rewind_with_no_tape_says_so()
+{
+    FakeChannel channel;
+    CasTapeDeck deck(channel, true);
+    TEST_ASSERT_TRUE(deck.rewind());
+    channel.replies.push_back("no tape");
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::NoTape);
+}
+
+// No reply in time, or a reply that names another tape: Failed, sent once, C: unchanged.
+void test_a_rewind_with_no_reply_or_another_tape_fails()
+{
+    FakeChannel channel;
+    CasTapeDeck deck(channel, true);
+    mountA(channel, deck);
+    TEST_ASSERT_TRUE(deck.rewind());
+    channel.replies.push_back("");
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::Failed);
+    TEST_ASSERT_TRUE(deck.rewind());
+    channel.replies.push_back("rewound B.CAS");
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::Failed);
+    assertSent(channel, {"mount A.CAS", "rewind", "rewind"});
+    TEST_ASSERT_EQUAL_STRING("A.CAS", deck.loaded());
+}
+
+// "busy" sends the rewind again, at most kBusyRetries times.
+void test_a_busy_rewind_is_sent_again_then_gives_up()
+{
+    FakeChannel channel;
+    CasTapeDeck deck(channel, true);
+    mountA(channel, deck);
+    TEST_ASSERT_TRUE(deck.rewind());
+    channel.replies.push_back("busy: the last tape is still closing");
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::Pending);
+    channel.replies.push_back("rewound A.CAS");
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::Rewound);
+    assertSent(channel, {"mount A.CAS", "rewind", "rewind"});
+
+    TEST_ASSERT_TRUE(deck.rewind());
+    RewindState state = RewindState::Pending;
+    for (int i = 0; i <= CasTapeDeck::kBusyRetries && state == RewindState::Pending; ++i) {
+        channel.replies.push_back("busy");
+        state = deck.pollRewind();
+    }
+    TEST_ASSERT_TRUE(state == RewindState::Failed);
+    TEST_ASSERT_EQUAL_size_t(3 + 1 + CasTapeDeck::kBusyRetries, channel.sent.size());
+}
+
+// CA4: a load in flight refuses a rewind, and a rewind in flight refuses a load.
+void test_a_rewind_and_a_load_never_overlap()
+{
+    FakeChannel channel;
+    CasTapeDeck deck(channel, true);
+    mountA(channel, deck);
+    TEST_ASSERT_TRUE(deck.mount("B.CAS"));
+    TEST_ASSERT_FALSE(deck.rewind());
+    channel.replies.push_back("mounted B.CAS: 1 data, 0 fsk");
+    TEST_ASSERT_TRUE(deck.poll() == TapeState::Ready);
+    TEST_ASSERT_TRUE(deck.rewind());
+    TEST_ASSERT_FALSE(deck.mount("A.CAS"));
+    channel.replies.push_back("rewound B.CAS");
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::Rewound);
+    TEST_ASSERT_TRUE(deck.mount("A.CAS"));
+}
+
+// An eject asked during a rewind wins: the rewind is never confirmed, the eject goes after it.
+void test_an_eject_during_a_rewind_drops_its_result()
+{
+    FakeChannel channel;
+    CasTapeDeck deck(channel, true);
+    mountA(channel, deck);
+    TEST_ASSERT_TRUE(deck.rewind());
+    deck.eject();
+    channel.replies.push_back("rewound A.CAS");
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::Idle);
+    assertSent(channel, {"mount A.CAS", "rewind", "eject"});
+    TEST_ASSERT_EQUAL_STRING("", deck.loaded());
+}
+
+// A cassette service that did not start: Failed at once, nothing sent.
+void test_a_rewind_without_the_service_fails()
+{
+    FakeChannel channel;
+    channel.up = false;
+    CasTapeDeck deck(channel, true);
+    TEST_ASSERT_TRUE(deck.rewind());
+    TEST_ASSERT_TRUE(deck.pollRewind() == RewindState::Failed);
+    TEST_ASSERT_EQUAL_size_t(0, channel.sent.size());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -626,5 +777,14 @@ int main(void)
     RUN_TEST(test_an_eject_during_a_busy_restore_sends_the_eject_not_an_empty_mount);
     RUN_TEST(test_an_eject_during_a_restore_that_succeeds_still_ejects);
     RUN_TEST(test_a_busy_reply_to_a_cancelled_load_is_not_sent_again);
+    RUN_TEST(test_the_rewind_replies_are_classified);
+    RUN_TEST(test_a_rewind_is_pending_then_rewound_once);
+    RUN_TEST(test_a_rewind_with_motor_on_is_not_confirmed);
+    RUN_TEST(test_a_rewind_with_no_tape_says_so);
+    RUN_TEST(test_a_rewind_with_no_reply_or_another_tape_fails);
+    RUN_TEST(test_a_busy_rewind_is_sent_again_then_gives_up);
+    RUN_TEST(test_a_rewind_and_a_load_never_overlap);
+    RUN_TEST(test_an_eject_during_a_rewind_drops_its_result);
+    RUN_TEST(test_a_rewind_without_the_service_fails);
     return UNITY_END();
 }

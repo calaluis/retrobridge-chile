@@ -173,6 +173,10 @@ private:
     bool shared_ = false;
     std::size_t txRing_ = 0;    // shared mode: the TX ring the disk installed
     uint32_t baud_ = kDefaultBaud;
+    // baud_ is on UART2 now. Shared mode: false once the line is given back, since the disk sets its own rate
+    // (EspSioUart::resume); setBaud() and send() put baud_ back (T7 of control-rebobinado-cas, 2026-12-06).
+    bool rateOnUart_ = true;
+    bool applyRate() noexcept;  // shared mode: baud_ back on UART2 if the disk had the line; false: not yet
     void* channel_ = nullptr;   // rmt_channel_handle_t while the pin belongs to the RMT
     void* encoder_ = nullptr;   // rmt_encoder_handle_t
     bool sending_ = false;      // a transmission was queued and has not been seen done

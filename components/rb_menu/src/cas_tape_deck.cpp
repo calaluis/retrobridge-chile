@@ -40,6 +40,24 @@ CasMountReply classifyMountReply(const char* reply) noexcept
     return CasMountReply::Invalid;
 }
 
+RewindState classifyRewindReply(const char* reply, const char* name) noexcept
+{
+    if (reply == nullptr || reply[0] == '\0') {
+        return RewindState::Failed;  // no reply in time: nobody knows where the tape is
+    }
+    if (std::strcmp(reply, "no tape") == 0) {
+        return RewindState::NoTape;
+    }
+    if (std::strcmp(reply, "motor on") == 0) {
+        return RewindState::MotorOn;
+    }
+    constexpr const char* kRewound = "rewound ";
+    if (name == nullptr || name[0] == '\0' || std::strlen(name) > kCasNameMax || !startsWith(reply, kRewound)) {
+        return RewindState::Failed;  // a name the cassette cut cannot be confirmed
+    }
+    return std::strcmp(reply + std::strlen(kRewound), name) == 0 ? RewindState::Rewound : RewindState::Failed;
+}
+
 StatusHolds statusHolds(const char* reply, const char* name) noexcept
 {
     // "cas status": "<name>: segment ..." or "<name>: end, ..."; "no tape, ..." when empty.
@@ -60,7 +78,8 @@ StatusHolds statusHolds(const char* reply, const char* name) noexcept
 bool CasTapeDeck::mount(const char* name) noexcept
 {
     pump();
-    if (inFlight_ != Op::None || restoreWaiting_ || ejectWaiting_ || report_ != TapeState::Idle) {
+    if (inFlight_ != Op::None || restoreWaiting_ || ejectWaiting_ || report_ != TapeState::Idle
+        || rewindReport_ != RewindState::Idle) {
         return false;
     }
     if (!channel_.available()) {
@@ -91,6 +110,33 @@ TapeState CasTapeDeck::poll() noexcept
     return loading && !cancelled_ ? TapeState::Pending : TapeState::Idle;
 }
 
+bool CasTapeDeck::rewind() noexcept
+{
+    pump();
+    if (inFlight_ != Op::None || restoreWaiting_ || ejectWaiting_ || report_ != TapeState::Idle
+        || rewindReport_ != RewindState::Idle) {
+        return false;
+    }
+    if (!channel_.available()) {
+        rewindReport_ = RewindState::Failed;
+        return true;
+    }
+    rewindDropped_ = false;
+    busyLeft_ = kBusyRetries;
+    return post(Op::Rewind, "rewind", nullptr);
+}
+
+RewindState CasTapeDeck::pollRewind() noexcept
+{
+    pump();
+    if (rewindReport_ != RewindState::Idle) {
+        const RewindState state = rewindReport_;
+        rewindReport_ = RewindState::Idle;
+        return state;
+    }
+    return inFlight_ == Op::Rewind && !rewindDropped_ ? RewindState::Pending : RewindState::Idle;
+}
+
 void CasTapeDeck::cancel() noexcept
 {
     if (inFlight_ == Op::Mount || inFlight_ == Op::MountStatus) {
@@ -112,6 +158,10 @@ void CasTapeDeck::eject() noexcept
     }
     previous_[0] = '\0';  // whatever comes back from a load or a restore goes out too
     report_ = TapeState::Idle;
+    rewindReport_ = RewindState::Idle;  // the tape leaves C:: a rewind result says nothing about it
+    if (inFlight_ == Op::Rewind) {
+        rewindDropped_ = true;
+    }
     loaded_[0] = '\0';
     restoreWaiting_ = false;
     ejectWaiting_ = true;
@@ -221,6 +271,20 @@ void CasTapeDeck::onReply(const char* reply) noexcept
             --busyLeft_;
             ejectWaiting_ = true;  // the tape may still be in: eject again (review 1)
         }
+        return;
+    case Op::Rewind:
+        if (rewindDropped_) {
+            rewindDropped_ = false;  // an eject was asked: it goes now, the rewind says nothing
+            return;
+        }
+        if (kind == CasMountReply::Busy && busyLeft_ > 0) {
+            --busyLeft_;
+            if (!post(Op::Rewind, "rewind", nullptr)) {
+                rewindReport_ = RewindState::Failed;
+            }
+            return;
+        }
+        rewindReport_ = classifyRewindReply(reply, loaded_);
         return;
     case Op::None:
     default:

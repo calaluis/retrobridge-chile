@@ -411,6 +411,18 @@ class MenuProgramTest(unittest.TestCase):
         foot = make_menu.MAIN_FOOTER
         self.assertEqual(screen[foot:foot + 80], row1 + row2)
 
+    def test_main_footer_tape_row_adds_r(self):
+        # control-rebobinado-cas T3: with the cassette (menu-sio-cinta) the controller puts this row in place
+        # of the second footer row; the program and its template keep the footer of menu-sio.
+        inv = lambda text: bytes(b | 0x80 for b in make_menu.screen_codes(text, len(text)))  # noqa: E731
+        txt = lambda text: make_menu.screen_codes(text, len(text))  # noqa: E731
+        row = (b"\x42" + inv("A") + b"\x56" + txt(" ARRANCAR ") + b"\x42" + inv("U") + b"\x56"
+               + txt(" DESMONTAR ") + b"\x42" + inv("R") + b"\x56" + txt(" REBOBINAR"))
+        self.assertEqual(len(row), 40)
+        self.assertEqual(make_menu.main_footer_tape_row(), row)
+        include = REPO / "components" / "rb_menu" / "include" / "rb" / "menu" / "menu_program.inc"
+        self.assertIn("kMenuMainFooterTapeRow", include.read_text(encoding="utf-8"))
+
     def test_main_template_has_the_tape_help_line_under_c(self):
         # menu-cinta T9a.6 (plan requirement 5): the console keys and C:, in the blank line under C:.
         screen = self.at("screen", make_menu.SCREEN_SIZE)

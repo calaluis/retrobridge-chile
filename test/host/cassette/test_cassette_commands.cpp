@@ -554,9 +554,50 @@ void test_rewind()
     rig.tick(1);
     rig.tick(100);
     TEST_ASSERT_TRUE(rig.player.segment() > 0);
+    rig.motor.motor = false;  // control-rebobinado-cas T0: rewinds only with MOTOR off
     TEST_ASSERT_EQUAL_STRING("rewound b.cas", rig.run("rewind"));
     TEST_ASSERT_EQUAL_UINT32(0, rig.player.segment());
     TEST_ASSERT_EQUAL(static_cast<int>(PlayerPhase::Gap), static_cast<int>(rig.player.phase()));
+}
+
+// control-rebobinado-cas T0 (CA3): MOTOR is read when the rewind runs, on the cassette's task (the
+// task that plays the tape). With MOTOR on the tape is playing: no rewind, the position stays.
+void test_rewind_with_motor_on_keeps_the_position()
+{
+    Rig rig;
+    rig.run("mount dir/b.cas");
+    rig.tick(1);
+    rig.tick(100);
+    const uint32_t segment = rig.player.segment();
+    const int phase = static_cast<int>(rig.player.phase());
+    TEST_ASSERT_TRUE(segment > 0);
+    const uint32_t generation = rig.cas->generation();
+    rig.motor.motor = true;
+    TEST_ASSERT_EQUAL_STRING("motor on", rig.run("rewind"));
+    TEST_ASSERT_EQUAL_UINT32(segment, rig.player.segment());
+    TEST_ASSERT_EQUAL(phase, static_cast<int>(rig.player.phase()));
+    TEST_ASSERT_TRUE(rig.cas->mounted());  // the tape stays on C:
+    TEST_ASSERT_EQUAL_STRING("b.cas", rig.cas->name());
+    TEST_ASSERT_EQUAL_UINT32(generation, rig.cas->generation());  // the FujiNet engine sees no rewind
+}
+
+// control-rebobinado-cas T0 (CA3): the state of MOTOR when the command runs decides, not an earlier one.
+// No tape says "no tape" whatever MOTOR does (CA2).
+void test_rewind_reads_motor_when_it_runs()
+{
+    Rig rig;
+    rig.motor.motor = true;
+    TEST_ASSERT_EQUAL_STRING("no tape", rig.run("rewind"));
+    rig.run("mount dir/b.cas");
+    rig.tick(1);
+    rig.tick(100);
+    rig.motor.motor = false;
+    rig.motor.motor = true;  // MOTOR turns on before the command runs
+    TEST_ASSERT_EQUAL_STRING("motor on", rig.run("rewind"));
+    TEST_ASSERT_TRUE(rig.player.segment() > 0);
+    rig.motor.motor = false;
+    TEST_ASSERT_EQUAL_STRING("rewound b.cas", rig.run("rewind"));
+    TEST_ASSERT_EQUAL_UINT32(0, rig.player.segment());
 }
 
 void test_unknown_or_empty_is_usage()
@@ -762,6 +803,8 @@ int main()
     RUN_TEST(test_a_failed_mount_keeps_the_cuts);
     RUN_TEST(test_eject);
     RUN_TEST(test_rewind);
+    RUN_TEST(test_rewind_with_motor_on_keeps_the_position);
+    RUN_TEST(test_rewind_reads_motor_when_it_runs);
     RUN_TEST(test_unknown_or_empty_is_usage);
     RUN_TEST(test_reply_is_cut_to_the_buffer);
     RUN_TEST(test_long_name_is_cut);

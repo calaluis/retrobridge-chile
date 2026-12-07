@@ -16,6 +16,7 @@
 #include "rb/menu/menu_image.hpp"
 #include "rb/menu/menu_station.hpp"
 #include "rb/sio/sio_checksum.hpp"
+#include "rb/menu/control_ops.hpp"
 #include "unity.h"
 
 #ifndef RB_TEST_MENU_DIR
@@ -164,6 +165,48 @@ void test_return_to_menu_gives_d1_back_to_the_menu_before_the_next_boot()
     TEST_ASSERT_TRUE(rig.station->controller().menuOnD1());
 }
 
+// control-rebobinado-cas T4: ButtonA and the console `menu` ask through the common layer; the result is
+// the same as returnToMenu() above, with or without the cassette.
+namespace {
+struct DummyTape final : rb::host::TapeDeck {
+    bool mount(const char*) noexcept override { return false; }
+    rb::host::TapeState poll() noexcept override { return rb::host::TapeState::Idle; }
+    void cancel() noexcept override {}
+    void eject() noexcept override {}
+    bool gatesOpen() const noexcept override { return true; }
+    bool rewind() noexcept override
+    {
+        ++rewinds;
+        return false;
+    }
+    rb::host::RewindState pollRewind() noexcept override { return rb::host::RewindState::Idle; }
+    int rewinds = 0;
+};
+}  // namespace
+
+void test_return_to_menu_through_the_common_layer_is_the_same()
+{
+    for (int withTape = 0; withTape < 2; ++withTape) {
+        StationRig rig;
+        bootDemoDos(rig);
+        (void)rig.readD1(1);
+        DummyTape tape;
+        rb::host::ControlOps ops(withTape != 0 ? &tape : nullptr, *rig.station);
+        TEST_ASSERT_TRUE(ops.request(rb::host::ControlOp::ReturnToMenu, true) == rb::host::ControlResult::Done);
+        TEST_ASSERT_TRUE(rig.station->menuOnD1());
+        const std::size_t sends = rig.inner.sends();
+        rig.inner.push_frame(frame(0x31, 0x52, 1, 0));
+        TEST_ASSERT_EQUAL(StepOutcome::Idle, rig.station->step());
+        TEST_ASSERT_EQUAL_UINT(sends, rig.inner.sends());
+        rig.station->step();
+        rig.station->step();
+        const auto expected = menuSector(1);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(expected.data(), rig.readD1(1).data(), 128);
+        TEST_ASSERT_TRUE(rig.station->controller().menuOnD1());
+        TEST_ASSERT_EQUAL_INT(0, tape.rewinds);  // the tape is not touched
+    }
+}
+
 void test_writes_are_refused_by_default()
 {
     StationRig rig;
@@ -184,6 +227,7 @@ int main()
     RUN_TEST(test_a_boots_the_image_chosen_for_d1);
     RUN_TEST(test_a_power_cycle_after_a_boots_the_same_image_again);
     RUN_TEST(test_return_to_menu_gives_d1_back_to_the_menu_before_the_next_boot);
+    RUN_TEST(test_return_to_menu_through_the_common_layer_is_the_same);
     RUN_TEST(test_writes_are_refused_by_default);
     return UNITY_END();
 }

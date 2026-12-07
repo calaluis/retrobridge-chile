@@ -35,6 +35,7 @@ constexpr uint8_t kKeyC = 0x12;  // menu-cinta: C, the cassette
 constexpr uint8_t kKeyN = 0x23;
 constexpr uint8_t kKeyS = 0x3E;
 constexpr uint8_t kKeyM = 0x25;
+constexpr uint8_t kKeyR = 0x28;  // control-rebobinado-cas: R, rewind the tape on C:
 // The new name's field in the message row, after "NOMBRE:" (menu-formatear-disco). The
 // 6502 keeps its cursor one column past the text: 7 + 32 ends on the row's last column.
 constexpr unsigned kCreateLabel = 7;
@@ -499,7 +500,62 @@ void MenuController::onMain(int digit, uint8_t key)
         say(" DESMONTAR: PULSA 1-8 O C, ESC CANCELA");
     } else if (key == kKeyN) {
         startCreate();
+    } else if (key == kKeyR) {
+        startRewind();
     }
+}
+
+// control-rebobinado-cas T3: R asks the common layer to rewind the tape on C:. Without the cassette
+// (menu-sio) nothing happens (CA5). MOTOR is given as off: with MOTOR on the 65XE sends no command, so
+// no key comes; the cassette reads MOTOR again when it runs the rewind (plan §1).
+void MenuController::startRewind()
+{
+    if (control_ == nullptr || !control_->available(ControlOp::RewindTape)) {
+        return;  // menu-sio: a deck for C:, but no tape output, so no rewind (CA5, review of PR #136 H1)
+    }
+    const ControlResult result = control_->request(ControlOp::RewindTape, false);
+    if (result == ControlResult::Pending) {
+        message_[0] = '\0';
+        job_ = Job::Rewind;
+        return;
+    }
+    rewindDone(result);
+}
+
+// Only Done says C: REBOBINADA: the cassette confirmed the tape on C: (CA1). The tape on C: never changes.
+void MenuController::rewindDone(ControlResult result)
+{
+    job_ = Job::None;
+    const char* name = tapeName_[0] != '\0' ? tapeName_ : "-";
+    char detail[MenuCatalog::kMaxName + 48];
+    switch (result) {
+    case ControlResult::Done:
+        say(" C: REBOBINADA");
+        std::snprintf(detail, sizeof detail, "C: name=%s rewound", name);
+        break;
+    case ControlResult::NoTape:
+        say(" SIN CINTA EN C:");
+        std::snprintf(detail, sizeof detail, "C: rewind: no tape");
+        break;
+    case ControlResult::TapeInUse:
+        say(" CINTA EN USO");
+        std::snprintf(detail, sizeof detail, "C: name=%s rewind refused: motor on", name);
+        break;
+    case ControlResult::Busy:
+        say(" CASETERA OCUPADA, REPITE EN UN RATO");
+        std::snprintf(detail, sizeof detail, "C: name=%s rewind refused: cassette busy", name);
+        break;
+    case ControlResult::Unavailable:
+    case ControlResult::Idle:
+        return;  // no cassette in this package: nothing to say (CA5)
+    case ControlResult::Failed:
+    case ControlResult::Pending:
+    default:
+        say(" NO SE PUDO REBOBINAR");
+        std::snprintf(detail, sizeof detail, "C: name=%s rewind not confirmed", name);
+        break;
+    }
+    event("menu_rewind", detail);
 }
 
 void MenuController::onList(uint8_t key)
@@ -1139,6 +1195,10 @@ MenuReply MenuController::render(uint8_t action) const noexcept
     }
     reply.bytes[1] = kMenuLayoutMain;
     std::memcpy(screen, kMenuMainTemplate, kMenuScreenSize);
+    if (control_ != nullptr && control_->available(ControlOp::RewindTape)) {
+        // control-rebobinado-cas T3: the footer by package; with the rewind its second row shows R.
+        std::memcpy(screen + kMainFooter + kMenuLineWidth, kMenuMainFooterTapeRow, kMenuLineWidth);
+    }
     put(screen, kMainSources, kMenuLineWidth, "1  SD", false);
     char edited[kMenuEditWidth + 1];
     const std::size_t editedLength = editing() ? editedText(edited) : 0;
@@ -1187,7 +1247,9 @@ MenuReply MenuController::render(uint8_t action) const noexcept
         invert(screen, kMainDrives + driveLine_ * kMenuLineWidth);
         cursorBlock(screen, kMainDrives, local ? kDrives : 0, driveLine_, 0);
     }
-    if (job_ == Job::Tape) {
+    if (job_ == Job::Rewind) {
+        put(screen, kMainMessage, kMenuLineWidth, " REBOBINANDO...", true);
+    } else if (job_ == Job::Tape) {
         put(screen, kMainMessage, kMenuLineWidth, " LEYENDO CINTA...", true);
     } else if (job_ != Job::None) {
         std::snprintf(text, sizeof text, " CARGANDO %u%%", static_cast<unsigned>(percent_));
@@ -1645,6 +1707,9 @@ void MenuController::startJob(Job job, unsigned source, const char* path, std::s
 
 void MenuController::cancelJob() noexcept
 {
+    if (job_ == Job::Rewind) {
+        return;  // the cassette has the rewind already: the menu waits for its answer (never lost)
+    }
     if (job_ == Job::Tape) {
         tape_->cancel();  // the tape on C: stays
         dropTapeSlot(tapeIncomingSlot_);  // menu-cinta-red: the deck puts the old tape back; the new one goes
@@ -1662,7 +1727,7 @@ void MenuController::cancelJob() noexcept
 
 MenuReply MenuController::onLoading(uint8_t code)
 {
-    if (code != kMenuNoKey && code != kMenuPollKey && (code & kMenuKeyMask) == kKeyEsc) {
+    if (job_ != Job::Rewind && code != kMenuNoKey && code != kMenuPollKey && (code & kMenuKeyMask) == kKeyEsc) {
         cancelJob();
         message_[0] = '\0';
         event("menu_tnfs", "load cancelled with Esc");
@@ -1673,6 +1738,9 @@ MenuReply MenuController::onLoading(uint8_t code)
 
 MenuReply MenuController::onBreak()
 {
+    if (job_ == Job::Rewind) {
+        return advance();  // the cassette has the rewind already: wait for its answer, as with Esc
+    }
     if (job_ != Job::None) {
         cancelJob();  // a late result is dropped, as with Esc
         event("menu_tnfs", "load cancelled with Break");
@@ -1691,6 +1759,14 @@ MenuReply MenuController::advance()
 {
     if (job_ == Job::None) {
         return render(kMenuActionShow);  // the job did not start (T5: no network)
+    }
+    if (job_ == Job::Rewind) {
+        const ControlResult result = control_->poll();
+        if (result == ControlResult::Pending) {
+            return render(kMenuActionWait);
+        }
+        rewindDone(result);
+        return render(kMenuActionShow);
     }
     if (job_ == Job::Tape) {
         const TapeState state = tape_->poll();

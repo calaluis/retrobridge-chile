@@ -38,6 +38,7 @@
 #include "rb/menu/menu_catalog.hpp"
 #include "rb/menu/menu_image.hpp"
 #include "rb/menu/menu_sources.hpp"
+#include "rb/menu/control_ops.hpp"
 #include "rb/menu/menu_station.hpp"
 #include "rb/menu/network_gate.hpp"
 #include "rb/menu/sio_power_watch.hpp"
@@ -166,6 +167,9 @@ constexpr const char* kBootRecordPath = "/sd/retrobridge-arranques.txt";
 constexpr uint32_t kBootRecordDelayMs = 10000;
 
 std::atomic<bool> g_returnRequested{false};  // console `menu`: applied by the SIO task
+// control-rebobinado-cas T5: the common layer of control operations. The menu (R), ButtonA and the console
+// `menu` ask it; it runs on the SIO task only. The cassette is given once it is published (setTape).
+rb::host::ControlOps* g_control = nullptr;
 portMUX_TYPE g_d1Lock = portMUX_INITIALIZER_UNLOCKED;
 char g_d1[rb::host::MenuCatalog::kMaxName + 1] = "menu";  // what D1 holds, copied by the SIO task
 
@@ -536,6 +540,8 @@ void sioTask(void*)
     rb::menusio::diagweb::watchSioTask(xTaskGetCurrentTaskHandle());  // diag-web: this task's log captures are timed apart
     bool wasMenu = true;
     bool buttonDown = false;
+    enum class ReturnAsker : uint8_t { None, Button, Console };
+    ReturnAsker returnWanted = ReturnAsker::None;  // back to the menu, asked and not yet applied
     bool buttonHandled = false;
     int64_t buttonSince = 0;
     bool planSeen = false;
@@ -567,6 +573,11 @@ void sioTask(void*)
         const rb::host::StartupFlags::Seen published = g_startup.read();
         if (!g_tapeApplied && published.tape) {  // before the drive memory: the restore of C: finds the deck
             g_station->controller().setTapeDeck(&g_tape->deck());
+            if (kTapeOutput) {
+                // Review of PR #136 (H1): only the package whose tape leaves by DATA IN (menu-sio-cinta) can
+                // rewind; menu-sio has the deck for C: but no R, as in v1.0.0 (CA5).
+                g_control->setTape(&g_tape->deck());
+            }
             g_tapeApplied = true;
             ESP_LOGI(kTag, "cas: deck en el menu (puertas %s)", g_tape->deck().gatesOpen() ? "abiertas" : "cerradas");
             if (!g_tape->deck().gatesOpen()) {
@@ -623,6 +634,7 @@ void sioTask(void*)
             g_tape->deck().pump();  // takes `cas` replies and sends what waits; never blocks
             notePhase(rb::menusio::LoopPhase::Pump, phaseStart);
         }
+        g_control->step();  // control-rebobinado-cas T5: a rewind of R ends even with the 65XE off
 
         const bool down = gpio_get_level(kButtonA) == 0;
         const int64_t now = esp_timer_get_time();
@@ -730,9 +742,18 @@ void sioTask(void*)
         if (buttonPressed) {
             buttonHandled = true;
         }
-        if (buttonPressed || g_returnRequested.exchange(false)) {
-            g_station->returnToMenu();
-            ESP_LOGI(kTag, "D1 back to the menu (%s): switch the 65XE off and on", buttonPressed ? "button A" : "console");
+        if (buttonPressed) {
+            returnWanted = ReturnAsker::Button;
+        } else if (returnWanted == ReturnAsker::None && g_returnRequested.exchange(false)) {
+            returnWanted = ReturnAsker::Console;
+        }
+        // control-rebobinado-cas T5: through the common layer, which never makes it wait for a rewind
+        // (ReturnToMenu is never Busy); the check keeps a request for the next step if that ever changes.
+        if (returnWanted != ReturnAsker::None
+            && g_control->request(rb::host::ControlOp::ReturnToMenu, false) != rb::host::ControlResult::Busy) {
+            ESP_LOGI(kTag, "D1 back to the menu (%s): switch the 65XE off and on",
+                     returnWanted == ReturnAsker::Button ? "button A" : "console");
+            returnWanted = ReturnAsker::None;
         }
 
         const bool isMenu = g_station->menuOnD1();
@@ -987,6 +1008,13 @@ bool start(const rb::board::BoardProfile& board)
         line.end();
         return false;
     }
+    g_control = createOnce<rb::host::ControlOps>(nullptr, *g_station);  // the cassette comes later (setTape)
+    if (g_control == nullptr) {
+        ESP_LOGE(kTag, "no memory for the control operations");
+        line.end();
+        return false;
+    }
+    g_station->controller().setControl(g_control);
     g_station->start();  // D1 = menu: the next boot of the Atari loads it
     g_station->controller().beginRestore();  // RESTAURANDO UNIDADES until finish() has read the microSD
     // menu-tnfs-persistente T6: the network restore asks the Wi-Fi before its first job and measures

@@ -1,0 +1,178 @@
+#include "rb/menu/control_ops.hpp"
+
+namespace rb::host {
+
+namespace {
+
+ControlResult fromRewind(RewindState state) noexcept
+{
+    switch (state) {
+    case RewindState::Pending:
+        return ControlResult::Pending;
+    case RewindState::Rewound:
+        return ControlResult::Done;
+    case RewindState::NoTape:
+        return ControlResult::NoTape;
+    case RewindState::MotorOn:
+        return ControlResult::TapeInUse;
+    case RewindState::Idle:  // the deck lost the result (an eject came): nothing was confirmed
+    case RewindState::Failed:
+    default:
+        return ControlResult::Failed;
+    }
+}
+
+}  // namespace
+
+// ---- InlineControlMailbox ----
+
+bool InlineControlMailbox::post(ControlOp op, uint32_t& ticket) noexcept
+{
+    for (Entry& entry : entries_) {
+        if (entry.slot == Slot::Free) {
+            entry.slot = Slot::Asked;
+            entry.op = op;
+            entry.ticket = next_;
+            entry.result = ControlResult::Idle;
+            ticket = next_;
+            next_ = next_ == UINT32_MAX ? 1 : next_ + 1;  // 0 is never a ticket
+            return true;
+        }
+    }
+    return false;
+}
+
+bool InlineControlMailbox::take(ControlOp& op, uint32_t& ticket) noexcept
+{
+    Entry* oldest = nullptr;
+    for (Entry& entry : entries_) {
+        // Tickets grow: the smallest one asked is the oldest (a wrap past UINT32_MAX is not reached).
+        if (entry.slot == Slot::Asked && (oldest == nullptr || entry.ticket < oldest->ticket)) {
+            oldest = &entry;
+        }
+    }
+    if (oldest == nullptr) {
+        return false;
+    }
+    oldest->slot = Slot::Taken;
+    op = oldest->op;
+    ticket = oldest->ticket;
+    return true;
+}
+
+void InlineControlMailbox::answer(uint32_t ticket, ControlResult result) noexcept
+{
+    for (Entry& entry : entries_) {
+        if (entry.slot == Slot::Taken && entry.ticket == ticket) {
+            entry.slot = Slot::Answered;
+            entry.result = result;
+            return;
+        }
+    }
+}
+
+bool InlineControlMailbox::result(uint32_t ticket, ControlResult& out) noexcept
+{
+    for (Entry& entry : entries_) {
+        if (entry.slot == Slot::Answered && entry.ticket == ticket) {
+            out = entry.result;
+            entry = Entry{};
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- ControlOps ----
+
+ControlResult ControlOps::start(ControlOp op, bool motorOn) noexcept
+{
+    switch (op) {
+    case ControlOp::ReturnToMenu:
+        menu_.returnToMenu();
+        return ControlResult::Done;
+    case ControlOp::RewindTape:
+        if (tape_ == nullptr) {
+            return ControlResult::Unavailable;
+        }
+        if (motorOn) {
+            return ControlResult::TapeInUse;  // quick refusal; the cassette checks again when it runs
+        }
+        if (!tape_->rewind()) {
+            return ControlResult::Busy;
+        }
+        inFlight_ = true;
+        return running();
+    default:
+        return ControlResult::Unavailable;
+    }
+}
+
+ControlResult ControlOps::running() noexcept
+{
+    const ControlResult result = fromRewind(tape_->pollRewind());
+    if (result != ControlResult::Pending) {
+        inFlight_ = false;
+    }
+    return result;
+}
+
+ControlResult ControlOps::request(ControlOp op, bool motorOn) noexcept
+{
+    if (op == ControlOp::ReturnToMenu) {
+        return start(op, motorOn);  // never waits for a rewind: it does not touch the tape (T5)
+    }
+    if (inFlight_ || report_ != ControlResult::Idle) {
+        return ControlResult::Busy;
+    }
+    fromBox_ = false;
+    return start(op, motorOn);
+}
+
+ControlResult ControlOps::poll() noexcept
+{
+    if (inFlight_ && !fromBox_) {
+        return running();  // Pending, or the final result once: nothing runs after it
+    }
+    const ControlResult result = report_;  // finished by step() while the menu did not poll
+    report_ = ControlResult::Idle;
+    return result;
+}
+
+void ControlOps::step() noexcept
+{
+    if (inFlight_ && !fromBox_) {
+        const ControlResult result = running();
+        if (result != ControlResult::Pending) {
+            report_ = result;  // kept for the menu's next poll()
+        }
+    }
+}
+
+void ControlOps::serve(ControlMailbox& box, bool motorOn) noexcept
+{
+    step();
+    if (inFlight_ && fromBox_) {
+        const ControlResult result = running();
+        if (result == ControlResult::Pending) {
+            return;
+        }
+        box.answer(ticket_, result);
+    }
+    if (inFlight_) {
+        return;  // the menu's operation runs: the mailbox waits
+    }
+    ControlOp op = ControlOp::ReturnToMenu;
+    uint32_t ticket = 0;
+    if (!box.take(op, ticket)) {
+        return;
+    }
+    fromBox_ = true;
+    ticket_ = ticket;
+    const ControlResult result = start(op, motorOn);
+    if (result != ControlResult::Pending) {
+        box.answer(ticket, result);
+    }
+}
+
+}  // namespace rb::host

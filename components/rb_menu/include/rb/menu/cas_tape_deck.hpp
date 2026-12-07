@@ -19,6 +19,10 @@
 //                   back ("mount <old>", or "eject" if there was none), so C: stays (AC6).
 //   eject()      -> "eject", once nothing else is in flight; sent again on "busy" or no reply. A
 //                   load in flight, or answered but not yet polled, is dropped: its tape goes out.
+//   rewind()     -> "rewind" once nothing else is in flight (control-rebobinado-cas T1); "rewound
+//                   <the tape on C:>" = Rewound, "no tape" = NoTape, "motor on" = MotorOn (MOTOR read
+//                   by the cassette when it runs the command), "busy" = sent again; anything else,
+//                   or no reply in time, = Failed. C: never changes. An eject during it drops it.
 //   pump()       -> takes replies and sends what waits; poll() pumps too. Call it every SIO step.
 //
 // Review of PR #85 (T5): the deck never says a tape that the cassette does not hold.
@@ -54,6 +58,10 @@ CasMountReply classifyMountReply(const char* reply) noexcept;
 
 enum class StatusHolds { Yes, No, Unknown };
 
+// What a `cas rewind` reply says about `name`, the tape on C: (control-rebobinado-cas T1). Only
+// "rewound <name>" is Rewound; a name the cassette cut (over 63 bytes) cannot be confirmed: Failed.
+RewindState classifyRewindReply(const char* reply, const char* name) noexcept;
+
 // Whether a `cas status` reply names `name` as the tape the cassette holds. The cassette keeps
 // 63 bytes of a name: a longer name whose first 63 bytes match is Unknown, never Yes.
 StatusHolds statusHolds(const char* reply, const char* name) noexcept;
@@ -71,6 +79,8 @@ public:
     void cancel() noexcept override;
     void eject() noexcept override;
     bool gatesOpen() const noexcept override { return gates_; }
+    bool rewind() noexcept override;
+    RewindState pollRewind() noexcept override;
 
     void pump() noexcept;
 
@@ -78,7 +88,7 @@ public:
     const char* loaded() const noexcept { return loaded_; }
 
 private:
-    enum class Op { None, Mount, MountStatus, Restore, RestoreStatus, Eject };
+    enum class Op { None, Mount, MountStatus, Restore, RestoreStatus, Eject, Rewind };
     enum class Outcome { Taken, NotTaken, Unknown };
 
     bool post(Op op, const char* verb, const char* name) noexcept;
@@ -97,6 +107,8 @@ private:
     int busyLeft_ = 0;
     int statusLeft_ = 0;
     TapeState report_ = TapeState::Idle;  // a result poll() has not handed out yet
+    RewindState rewindReport_ = RewindState::Idle;  // a result pollRewind() has not handed out yet
+    bool rewindDropped_ = false;  // an eject came during the rewind in flight: its result is not said
     char asked_[kNameMax] = {};
     char previous_[kNameMax] = {};  // the tape on C: when mount() was called
     char loaded_[kNameMax] = {};

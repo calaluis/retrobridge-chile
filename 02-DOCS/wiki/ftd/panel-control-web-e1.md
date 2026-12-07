@@ -53,11 +53,11 @@ Pedidos del responsable durante T4, hechos y aceptados en la placa: `/logs` con 
 anclados (`91ea143`); `C:` en ambos paquetes con bloque y MOTOR, y en `menu-sio` «No se reproduce en este paquete»
 (`2ab0818`). Las acciones de la cinta quedan en E2.
 
-Revisión N2, pedido del responsable: `/logs` acumulaba en pantalla todas las líneas leídas (el arreglo del
-navegador tenía tope de 8000, la lista visible no). Ahora pagina: 500 líneas por página, «Anteriores»,
-«Siguientes», «En vivo»; el navegador guarda las últimas 5000 y Exportar las incluye. La memoria de la FujiNet
-no cambia (búfer fijo, lectura por cursor). Simulador local con líneas sin fin: 4592 guardadas, 500 en pantalla
-en una página anterior (aviso «hay líneas nuevas»), al pasar de 5000 recorta a 4000. Placa: pendiente.
+Revisión N2, pedidos del responsable: el explorador de fuentes y de la microSD pagina («Anteriores», «Siguientes»,
+«Página k · a–b de N»; una página = una tanda de `/api/dir`, se guarda solo la página visible) en vez de acumular
+con «Más» (446 `.cas` en una carpeta); el menú lateral queda anclado bajo la cabecera. `/logs` no pagina (el
+responsable: no tiene sentido ahí); las líneas que el navegador descarta (tope 8000) salen también de la pantalla.
+Simulador local: 34 entradas, página 1 (1–20) y 2 (21–34), ida y vuelta; menú visible al desplazar. Placa: pendiente.
 
 ### Pendiente fuera de E1
 

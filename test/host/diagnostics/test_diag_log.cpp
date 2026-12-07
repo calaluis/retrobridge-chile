@@ -920,21 +920,15 @@ void test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key(void)
     TEST_ASSERT_NOT_NULL(std::strstr(page, "aria-disabled"));
     // The logs viewer stands apart: it never reads the panel state.
     TEST_ASSERT_NULL(std::strstr(rb::diag::logsPage(), "/api/state"));
-    // T4 owner request: the screen is paged (500 rows) and the browser keeps at most 5000 lines; a row is added to
-    // the screen only on the live page and never past PAGE (the old page used to grow without end).
-    TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "const PAGE=500,MAXL=5000;"));
-    TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(),
-        "if(all.length>MAXL)all.splice(0,1000);if(pg<0&&shown(e)){if(cnt>=PAGE)redraw();else{"));
-    TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "const s=v.slice(cur*PAGE,(cur+1)*PAGE)"));
-    TEST_ASSERT_NULL(std::strstr(rb::diag::logsPage(), "if(shown(e))$(\"out\").append(row(e))"));
+    // The oldest lines leave the screen too when the browser drops them (no paging here: owner, T4).
+    TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "for(const o of all.splice(0,1000))if(o.el)o.el.remove();"));
     TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "pila HTTP libre m\\u00edn \"+s.http_stack_free_min+\" B\""));
     TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "/api/logs"));
     TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "solo en la RAM"));
     // T4: the title, the buttons, the filters and the status stay in view while the lines scroll (sticky under
     // the 48 px header), and only the lines scroll.
     assertInOrder(rb::diag::logsPage(), {".top{position:sticky;top:48px;", "<div class=\"top\"><h1>Registros</h1>",
-                                         "id=\"pause\"", "id=\"cats\"", "<div id=\"st\">sin conectar</div>",
-                                         "id=\"prev\"", "id=\"live\"", "</div></div><pre id=\"out\">"});
+                                         "id=\"pause\"", "id=\"cats\"", "<div id=\"st\">sin conectar</div></div><pre id=\"out\">"});
 }
 
 // ---- T3e: the read-only views (plan revision 4, section 2.3) --------------------------------------------------
@@ -945,7 +939,7 @@ void test_the_views_explore_folders_read_only(void)
     TEST_ASSERT_NOT_NULL(std::strstr(page, "\"/api/dir?src=\"+src+\"&path=\"+encodeURIComponent("));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "parts.map(x=>\"/\"+encodeURIComponent(x))"));
     // "Mas" asks for the page after the last entry (the cursor), never an offset.
-    TEST_ASSERT_NOT_NULL(std::strstr(page, "q+=\"&after=\"+encodeURIComponent((l.dir?\"d:\":\"f:\")+l.name)"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "e.cur[to]=(l.dir?\"d:\":\"f:\")+l.name;e.off[to]=e.off[e.page]+e.entries.length}"));
     TEST_ASSERT_NULL(std::strstr(page, "from="));
     // An answer for a folder left behind, or after logout, is dropped.
     TEST_ASSERT_NOT_NULL(std::strstr(page, "if(g!==gen||ex!==e)return;"));
@@ -958,17 +952,23 @@ void test_the_views_explore_folders_read_only(void)
                               "507:\"Carpeta con demasiadas subcarpetas para el panel\""}) {
         TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(page, words), words);
     }
-    assertInOrder(page, {"\"\\u2191 Subir\"", "\"M\\u00e1s\""});
+    assertInOrder(page, {"\"\\u2191 Subir\"", "\"\\u00ab Anteriores\"", "\"Siguientes \\u00bb\""});
     // Closed strings (review of T3e): each pins one behaviour, so a change to it fails here.
     for (const char* pin : {
              "if(v===\"microsd\"){src=1;path=p.slice(1)}else if(v===\"fuentes\"&&p.length>1){src=parseInt(p[1],10)||0;path=p.slice(2)}",
              "else if(r.src<2||r.src>s.sources.length)root.append(el(\"p\",\"note\",\"Esa fuente no existe\"));",
              "up.href=link(base[0],base[1].concat(r.path.slice(0,-1)))",
-             "if(more){if(!ex||ex.key!==key||ex.loading||!ex.more)return;ex.loading=true;ex.err=\"\";render()}",
-             "if(e.more&&!e.loading){",
+             "if(step){if(!ex||ex.key!==key||ex.loading||(step>0?!ex.more:ex.page<1))return;ex.loading=true;ex.err=\"\";render()}",
+             // T4 owner request: pages, not an ever longer list; only the shown page stays in memory.
+             "e.entries=j.entries;e.page=to;",
+             "if(e.cur[to])q+=\"&after=\"+encodeURIComponent(e.cur[to]);",
+             "if(e.page>0||e.more){",
+             "a.disabled=e.loading||!ok;",
+             // The sidebar stays in view under the header; /logs drops the oldest lines from the screen too.
+             "position:sticky;top:48px;height:calc(100vh - 48px);overflow-y:auto}",
              "e.err=ERR[c]||x.message;",
-             "e.wait=more||/^(400|404|414|507)$/.test(c)?0:c===\"504\"?10000:2000}",
-             "(ex.wait&&!ex.loading&&Date.now()-ex.at>=ex.wait))explore(r.src,r.path,false);",
+             "e.wait=step||/^(400|404|414|507)$/.test(c)?0:c===\"504\"?10000:2000}",
+             "(ex.wait&&!ex.loading&&Date.now()-ex.at>=ex.wait))explore(r.src,r.path,0);",
              "root.textContent=\"\";seen=false;",
              "s.version;if(!seen)ex=null}",
              "if(!st){ex=null;",

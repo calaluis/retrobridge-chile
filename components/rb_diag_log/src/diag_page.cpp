@@ -27,7 +27,7 @@ header{background:var(--hd);color:#fff;height:48px;display:flex;align-items:cent
 #conn{margin-left:auto;display:flex;align-items:center;gap:6px;color:#aab4be}#conn.ok{color:#9fe3b4}#conn.ok #connt{color:#dfe5ea}
 #ham{display:none;background:none;border:0;color:#fff;padding:4px;cursor:pointer}#ham .i{width:20px;height:20px}
 .wrap{display:flex;min-height:calc(100vh - 48px)}
-nav{width:128px;flex:none;background:var(--side);padding:8px 0;display:flex;flex-direction:column}
+nav{width:128px;flex:none;background:var(--side);padding:8px 0;display:flex;flex-direction:column;position:sticky;top:48px;height:calc(100vh - 48px);overflow-y:auto}
 nav a{display:flex;align-items:center;gap:8px;padding:8px 10px;color:var(--fg);text-decoration:none}
 nav a:hover,nav a:focus-visible{background:var(--on)}nav a.on{font-weight:600;background:var(--on)}
 nav a[aria-disabled="true"]{color:#a5a5a0;cursor:not-allowed;background:none}
@@ -124,7 +124,7 @@ constexpr const char kPanel[] = RB_PAGE_HEAD("RetroBridge panel") RB_SHELL_CSS R
 .val{margin-top:4px}.mot{display:block;font-size:12px;color:var(--mut)}.mot.on{color:var(--ok);font-weight:600}
 .go{display:flex;align-items:center;gap:8px;flex:1;color:inherit;text-decoration:none}.go:hover .fn,.go:focus .fn{text-decoration:underline}
 .fn{flex:1;overflow-wrap:anywhere}.tag{font-size:11px;font-weight:600;padding:1px 6px;border:1px solid var(--line);border-radius:6px;color:var(--mut)}
-.crumbs{margin:4px 0 8px;overflow-wrap:anywhere}.crumbs a,.up,.more{color:var(--acc)}.up,.more{display:inline-block;margin:4px 0 8px}
+.crumbs{margin:4px 0 8px;overflow-wrap:anywhere}.crumbs a,.up,.up{display:inline-block;margin:4px 0 8px}.pager{display:flex;gap:8px;margin:4px 0 8px}.pager button{font:inherit;cursor:pointer}.pager button:disabled{opacity:.4;cursor:default}
 .bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px;vertical-align:middle}.bars i{width:4px;background:var(--line);border-radius:1px}
 .bars i:nth-child(1){height:25%}.bars i:nth-child(2){height:50%}.bars i:nth-child(3){height:75%}.bars i:nth-child(4){height:100%}.bars i.on{background:var(--ok)}
 )CSS" "</style></head><body>" RB_SHELL_SPRITE R"HTML(<div id="view"></div><footer id="foot">RetroBridge</footer>)HTML"
@@ -158,17 +158,20 @@ c.append(r)});return c}
 function signal(r){return r>=-55?["Excelente",4]:r>=-67?["Buena",3]:r>=-75?["Regular",2]:["D\u00e9bil",1]}
 function bars(n){const b=el("span","bars");b.setAttribute("aria-hidden","true");for(let i=1;i<=4;i++)b.append(el("i",i<=n?"on":null));return b}
 function gb(mb){return (mb/1024).toFixed(1).replace(".",",")+" GB"}
-async function explore(src,path,more){const key=src+"|"+path.join("/");
-if(more){if(!ex||ex.key!==key||ex.loading||!ex.more)return;ex.loading=true;ex.err="";render()}
-else ex={key,entries:[],total:0,more:false,err:"",wait:0,at:0,loading:true};
-const e=ex,g=gen;let q="/api/dir?src="+src+"&path="+encodeURIComponent("/"+path.join("/"));
-if(more&&e.entries.length){const l=e.entries[e.entries.length-1];q+="&after="+encodeURIComponent((l.dir?"d:":"f:")+l.name)}
-waitSince=Date.now();try{const j=await (await get(q)).json();if(g!==gen||ex!==e)return;e.entries=e.entries.concat(j.entries);e.total=j.total;e.more=j.more;e.err="";e.wait=0}
+// step 0: first page; +1 / -1: next / previous page. Only the shown page is kept; cur[k] is the cursor of page k
+// and off[k] the number of entries before it.
+async function explore(src,path,step){const key=src+"|"+path.join("/");
+if(step){if(!ex||ex.key!==key||ex.loading||(step>0?!ex.more:ex.page<1))return;ex.loading=true;ex.err="";render()}
+else ex={key,entries:[],cur:[""],off:[0],page:0,total:0,more:false,err:"",wait:0,at:0,loading:true};
+const e=ex,g=gen,to=e.page+step;let q="/api/dir?src="+src+"&path="+encodeURIComponent("/"+path.join("/"));
+if(step>0){const l=e.entries[e.entries.length-1];e.cur[to]=(l.dir?"d:":"f:")+l.name;e.off[to]=e.off[e.page]+e.entries.length}
+if(e.cur[to])q+="&after="+encodeURIComponent(e.cur[to]);
+waitSince=Date.now();try{const j=await (await get(q)).json();if(g!==gen||ex!==e)return;e.entries=j.entries;e.page=to;e.total=j.total;e.more=j.more;e.err="";e.wait=0}
 catch(x){if(g!==gen||ex!==e)return;const m=/^HTTP (\d+)$/.exec(x.message),c=m?m[1]:"";e.err=ERR[c]||x.message;
-e.wait=more||/^(400|404|414|507)$/.test(c)?0:c==="504"?10000:2000}
+e.wait=step||/^(400|404|414|507)$/.test(c)?0:c==="504"?10000:2000}
 waitSince=0;e.loading=false;e.at=Date.now();render()}
 function explorer(root,r,label){const key=r.src+"|"+r.path.join("/");
-seen=true;if(!ex||ex.key!==key||(ex.wait&&!ex.loading&&Date.now()-ex.at>=ex.wait))explore(r.src,r.path,false);
+seen=true;if(!ex||ex.key!==key||(ex.wait&&!ex.loading&&Date.now()-ex.at>=ex.wait))explore(r.src,r.path,0);
 const base=r.src===1?["microsd",[]]:["fuentes",[String(r.src)]],e=ex;
 const crumbs=el("div","crumbs");const a0=el("a",null,label);a0.href=link(base[0],base[1]);crumbs.append(a0);
 r.path.forEach((p,i)=>{crumbs.append(" \u203a ");const a=el("a",null,p);a.href=link(base[0],base[1].concat(r.path.slice(0,i+1)));crumbs.append(a)});
@@ -178,8 +181,9 @@ for(const x of e.entries){const row=el("div","row");
 if(x.dir){const a=el("a","go");a.href=link(base[0],base[1].concat(r.path,[x.name]));a.append(ic("i-folder"),el("span","fn",x.name));row.append(a)}
 else{const k=kind(x.name);row.append(ic(k==="CAS"?"i-tape":"i-disc"),el("span","fn",x.name),el("span","tag",k))}c.append(row)}
 if(!e.entries.length&&!e.loading&&!e.err)c.append(el("p","note","Carpeta vac\u00eda"));if(c.firstChild)root.append(c);
-root.append(el("p","note",e.loading?(r.src>1?"Cargando\u2026 una carpeta grande del servidor puede tardar hasta 10 s":"Cargando\u2026"):e.err?e.err:e.entries.length+" de "+e.total));
-if(e.more&&!e.loading){const m=el("a","more","M\u00e1s");m.href="#";m.onclick=ev=>{ev.preventDefault();explore(r.src,r.path,true)};root.append(m)}}
+root.append(el("p","note",e.loading?(r.src>1?"Cargando\u2026 una carpeta grande del servidor puede tardar hasta 10 s":"Cargando\u2026"):e.err?e.err:e.entries.length?"P\u00e1gina "+(e.page+1)+" \u00b7 "+(e.off[e.page]+1)+"\u2013"+(e.off[e.page]+e.entries.length)+" de "+e.total:"0 de "+e.total));
+if(e.page>0||e.more){const n=el("div","pager"),b=(t,s,ok)=>{const a=el("button",null,t);a.type="button";a.disabled=e.loading||!ok;
+a.onclick=()=>{explore(r.src,r.path,s);window.scrollTo(0,0)};n.append(a)};b("\u00ab Anteriores",-1,e.page>0);b("Siguientes \u00bb",1,e.more);root.append(n)}}
 function render(){const r=route(),v=r.v,root=$("view");root.textContent="";seen=false;
 for(const a of nav.querySelectorAll("a[data-v]")){const k=a.dataset.v,off=!st&&!!STAGE[k];
 a.classList.toggle("on",k===v);if(off){a.setAttribute("aria-disabled","true");a.title="Sin datos de la FujiNet"}else{a.removeAttribute("aria-disabled");a.removeAttribute("title")}}
@@ -220,17 +224,15 @@ constexpr const char kLogs[] = RB_PAGE_HEAD("RetroBridge registros") RB_SHELL_CS
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.bar button{font:inherit;cursor:pointer}
 #cats label{white-space:nowrap;margin-right:10px}#st{color:var(--mut);font-size:13px;margin:8px 0}
 pre{margin:0;padding:8px 0;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
-.pgs{margin:0 0 8px}.pgs button:disabled{opacity:.4;cursor:default}.E{color:var(--err)}.W{color:var(--warn)}.gap{color:var(--acc)}
+.E{color:var(--err)}.W{color:var(--warn)}.gap{color:var(--acc)}
 .top{position:sticky;top:48px;z-index:4;background:#fff;margin:-16px -20px 0;padding:16px 20px 0;border-bottom:1px solid var(--line)}
 @media (max-width:767px){.top{margin:-12px -12px 0;padding:12px 12px 0}}
 )CSS" "</style></head><body>" RB_SHELL_SPRITE R"HTML(<div class="top"><h1>Registros</h1>
 <p class="note">Los registros viven solo en la RAM de la FujiNet y desaparecen al reiniciar. Sin copia en la microSD.
-Se muestran 500 l&iacute;neas por p&aacute;gina; el navegador guarda las &uacute;ltimas 5000 y Exportar las incluye.
 Solo lectura: esta p&aacute;gina no env&iacute;a &oacute;rdenes. La clave Wi-Fi, el nombre de la red, las MAC y las IP salen ocultas.</p>
 <div class="bar"><button id="pause" type="button">Pausar</button><button id="exp" type="button">Exportar .txt</button>
 <label><input id="follow" type="checkbox" checked> seguir</label><span id="msg" class="err"></span></div>
-<div id="cats"></div><div id="st">sin conectar</div><div class="bar pgs"><button id="prev" type="button">&laquo; Anteriores</button>
-<span id="pg"></span><button id="nextp" type="button">Siguientes &raquo;</button><button id="live" type="button">En vivo</button></div></div><pre id="out"></pre>)HTML"
+<div id="cats"></div><div id="st">sin conectar</div></div><pre id="out"></pre>)HTML"
     RB_PAGE_END R"JS(
 const CATS=[["arranque","Arranque",e=>/^retrobridge:|reset reason|boot|arranque|app_main/i.test(e.x)],
 ["sio","SIO",e=>/^rb_sio_line:|^rb_menu_sio:|\bSIO\b/i.test(e.x)],["uart","UART2",e=>/uart/i.test(e.x)],
@@ -238,19 +240,14 @@ const CATS=[["arranque","Arranque",e=>/^retrobridge:|reset reason|boot|arranque|
 ["cas","Casetera",e=>/^cassette:|\.cas\b|cinta|tape|motor/i.test(e.x)],["red","Wi-Fi/TNFS",e=>/^rb_wifi:|wi-?fi|tnfs/i.test(e.x)],
 ["otros","Otros",e=>!CATS.slice(0,7).some(c=>c[2](e))]];
 const on={};let next=0,all=[],paused=false,timer=0,stat="",busy=false;
-// Pages: the browser keeps at most MAXL lines and the screen at most PAGE rows (live: the last page grows, then a new one starts).
-const PAGE=500,MAXL=5000;let pg=-1,cur=0,npg=1,cnt=0;
 for(const [k,n] of CATS){on[k]=true;const l=document.createElement("label"),c=document.createElement("input");
 c.type="checkbox";c.checked=true;c.onchange=()=>{on[k]=c.checked;redraw()};l.append(c," "+n);$("cats").append(l)}
 const shown=e=>e.gap||CATS.some(([k,,f])=>on[k]&&f(e));
 const fmt=e=>e.gap?e.gap:"["+(e.t/1e6).toFixed(3).padStart(10)+" s] "+e.l+" "+e.x;
 function row(e){const s=document.createElement("span");s.className=e.gap?"gap":e.l;s.textContent=fmt(e)+"\n";e.el=s;return s}
 function add(e){const last=all[all.length-1];if(e.l==="+"&&last&&!last.gap){last.x+=e.x;if(last.el)last.el.textContent=fmt(last)+"\n";return}
-all.push(e);if(all.length>MAXL)all.splice(0,1000);if(pg<0&&shown(e)){if(cnt>=PAGE)redraw();else{$("out").append(row(e));cnt++}}}
-function redraw(){const o=$("out");o.textContent="";for(const e of all)e.el=null;const v=all.filter(shown);npg=Math.max(1,Math.ceil(v.length/PAGE));
-cur=pg<0?npg-1:Math.min(pg,npg-1);const s=v.slice(cur*PAGE,(cur+1)*PAGE),f=document.createDocumentFragment();for(const e of s)f.append(row(e));
-o.append(f);cnt=s.length;$("pg").textContent="P\u00e1gina "+(cur+1)+" de "+npg+(pg<0?" \u00b7 en vivo":"");
-$("prev").disabled=cur<=0;$("nextp").disabled=pg<0;$("live").disabled=pg<0}
+all.push(e);if(all.length>8000)for(const o of all.splice(0,1000))if(o.el)o.el.remove();if(shown(e))$("out").append(row(e))}
+function redraw(){const o=$("out");o.textContent="";const f=document.createDocumentFragment();for(const e of all)if(shown(e))f.append(row(e));o.append(f)}
 async function poll(){clearTimeout(timer);if(paused||!tok||busy)return;const g=gen;busy=true;let t="",x=null;
 try{t=await (await get("/api/logs?since="+next)).text()}catch(e){x=e}finally{busy=false}
 if(g!==gen){if(tok)poll();return}if(!tok)return;let more=false;
@@ -258,23 +255,19 @@ if(x){$("msg").textContent=x.message;if(/Bloqueado/.test(x.message)){if(!documen
 else{const ls=t.split("\n");const h=ls.shift()||"";
 const m=/next=(\d+).*lost=(\d+)/.exec(h);if(m){if(+m[2]>0)add({gap:"--- "+m[2]+" l\u00edneas perdidas (b\u00fafer lleno) ---"});next=+m[1]}
 let n=0;for(const l of ls){if(!l)continue;const p=l.split("\t");if(p.length<4)continue;add({s:+p[0],t:+p[1],l:p[2],x:p.slice(3).join("\t")});n++}
-more=n>=32;$("msg").textContent="";if(pg>=0)$("pg").textContent="P\u00e1gina "+(cur+1)+" de "+npg+" \u00b7 hay l\u00edneas nuevas";
-else if($("follow").checked)window.scrollTo(0,document.body.scrollHeight)}
+more=n>=32;$("msg").textContent="";if($("follow").checked)window.scrollTo(0,document.body.scrollHeight)}
 if(!document.hidden)timer=setTimeout(poll,more?50:1500)}
 async function status(){if(!tok)return;try{const s=await (await get("/api/status")).json();
 stat="encendida "+(s.uptime_ms/1000).toFixed(0)+" s \u00b7 Wi-Fi "+s.wifi+" \u00b7 b\u00fafer "+(s.next-s.oldest)+"/"+s.capacity+
 " \u00b7 descartadas "+s.dropped+" \u00b7 cortadas "+s.truncated+" \u00b7 captura m\u00e1x "+s.max_capture_us+" \u00b5s ("+s.captures+" l\u00edneas) \u00b7 tarea SIO m\u00e1x "+
 s.sio_max_capture_us+" \u00b5s ("+s.sio_captures+") \u00b7 cerrojo retenido m\u00e1x "+s.lock_hold_max_us+" \u00b5s, espera m\u00e1x "+s.lock_wait_max_us+
 " \u00b5s \u00b7 RAM libre "+s.heap_free+" B (m\u00edn "+s.heap_min+")"+(s.http_stack_free_min?" \u00b7 pila HTTP libre m\u00edn "+s.http_stack_free_min+" B":"");$("st").textContent=stat}catch(_){}}
-$("prev").onclick=()=>{pg=Math.max(0,cur-1);redraw();window.scrollTo(0,0)};
-$("nextp").onclick=()=>{pg=cur+1>=npg-1?-1:cur+1;redraw();window.scrollTo(0,0)};
-$("live").onclick=()=>{pg=-1;redraw();window.scrollTo(0,document.body.scrollHeight)};
 $("pause").onclick=()=>{paused=!paused;$("pause").textContent=paused?"Seguir":"Pausar";if(!paused)poll()};
 $("exp").onclick=()=>{const head="# RetroBridge registros, exportado "+new Date().toISOString()+"\n# "+(stat||"sin estado")+"\n";
 const b=new Blob([head+all.map(fmt).join("\n")+"\n"],{type:"text/plain"});const a=document.createElement("a");
 a.href=URL.createObjectURL(b);a.download="retrobridge-registros-"+new Date().toISOString().replace(/[:.]/g,"-")+".txt";a.click();URL.revokeObjectURL(a.href)};
 let started=false;
-function start(){for(const a of nav.querySelectorAll("a[data-v]"))a.classList.toggle("on",a.dataset.v==="logs");next=0;all=[];pg=-1;redraw();poll();status();if(!started){started=true;setInterval(status,5000)}}
+function start(){for(const a of nav.querySelectorAll("a[data-v]"))a.classList.toggle("on",a.dataset.v==="logs");next=0;all=[];redraw();poll();status();if(!started){started=true;setInterval(status,5000)}}
 function wake(){poll()}
 )JS" RB_SHELL_JS "</script></body></html>\n";
 

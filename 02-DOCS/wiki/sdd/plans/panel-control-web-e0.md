@@ -108,3 +108,5 @@ decisión escrita aparte del responsable sobre R2, R6 y R7.
 - Autorizar en T2 dos flasheos de `menu-sio` (`a07e417` y E0) y la vuelta a `menu-sio-cinta` `a07e417` al final,
   todo por USB con el SIO desconectado.
 - T2b (CA11 y SIO en el 65XE): solo tras una decisión escrita sobre R2, R6 y R7.
+- Hecho (2026-12-07): T2 en banco por USB; el responsable acepta el consumo de memoria de E0 en ese alcance.
+  Condición para E1: presupuesto de memoria (heap total y RAM interna) y evaluación de IRAM antes de implementar.

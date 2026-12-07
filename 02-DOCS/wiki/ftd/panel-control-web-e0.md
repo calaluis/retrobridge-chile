@@ -1,7 +1,7 @@
 ---
 author: Calaluis
 branch: feat/panel-web-e0
-status: in-progress
+status: in-review
 ---
 # Panel web E0: diagnóstico web también en `menu-sio` (panel-control-web E0)
 
@@ -25,7 +25,7 @@ Fuera: código, GPIO, puertas H4/M3a/DATA-IN, NVS y el 65XE (T2b).
   CA1, CA2 y CA3 (el responsable) y `mem` en `a07e417`, E0 sin token y E0 con token; vuelta a `menu-sio-cinta`.
 - [ ] T2b CA11 y comparación física SIO contra `a07e417` — pendiente: requiere una decisión escrita del
   responsable sobre R2, R6 y R7 (§0 de `docs/hardware/procedimiento-demo-menu-sio.md`; revisión del PR #137, H1).
-- [ ] T3 FTD con evidencia de T2.
+- [x] T3 FTD con evidencia y PR — prueba: este FTD y el PR #137; queda la revisión independiente antes de fusionar.
 
 ## Evidence
 
@@ -79,7 +79,15 @@ en los tres firmwares tras el reinicio por RTS del cable USB.
   (SHA-256 `c04d1dbe…`), `…-menu-sio-873ab4a\T2.log` (`221a0164…`), `…-menu-sio-873ab4a\T2-sin-token.log`
   (`3646654f…`), `…-menu-sio-cinta-a07e417oot.log` (`580a1bc3…`).
 
+## Decisiones del responsable (2026-12-07)
+
+- Acepta el consumo de memoria observado en E0, dentro del alcance del banco por USB.
+- Se conserva la limitación: sin lectura en reposo de 5 min sin token.
+- T2b y CA11 siguen pendientes, sin ampliar las puertas eléctricas.
+- Para E1: fijar un presupuesto de memoria (heap total y RAM interna) y evaluar el uso de IRAM (91 %) antes de
+  implementar.
+
 ## Next step
 
-T3 (revisión del PR #137). Pendiente aparte: T2b, CA11 y la comparación física SIO contra `a07e417`, solo tras una
-decisión escrita del responsable sobre R2, R6 y R7. Los números de RAM los decide el responsable antes de E1.
+Revisión independiente del PR #137; no se fusiona antes. Después, el plan de E1 con su presupuesto de memoria y
+la evaluación de IRAM. T2b solo tras una decisión escrita del responsable sobre R2, R6 y R7.

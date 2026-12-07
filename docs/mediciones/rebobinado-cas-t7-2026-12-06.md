@@ -87,8 +87,27 @@ Cinta en 1/347 por el `R` anterior, sin volver a montar.
 - Aparte: a los 62,9 s el servidor web de diagnóstico respondió 404 a una petición `/`.
 - Sin pánicos ni cortes FSK (`cuts 0`) en toda la carga.
 
+## Reinicio de control (`T7e.log`)
+
+- El responsable aclara: la primera carga del día (`T7b`) funcionó perfecto; desde entonces todas fallan, con `R`
+  o desmontando y montando.
+- Reinicio de la FujiNet por RTS (sin flasheo): `App version: 4decf82`, panics 0. Mismo `.cas` montado de nuevo,
+  carga sin `R`: pasa los segmentos 6–8 (16/347 a los 150 s, `cuts 0`) y el responsable informa que carga.
+- Conclusión: el fallo es un estado que queda tras la primera carga y dura hasta el reinicio. No lo causa `R`.
+
+## Causa probable (lectura de código, sin prueba todavía)
+
+- UART2 es compartido: el disco a 19200 y la cinta a 600 por el mismo GPIO21.
+- `EspDataIn::attachShared` pone `baud_ = 0` una sola vez, al arrancar. `setBaud()` no toca el UART si
+  `baud == baud_`.
+- Al terminar la cinta, el disco recupera la línea y `EspSioUart::resume()` vuelve UART2 a 19200, pero
+  `EspDataIn::baud_` sigue en 600.
+- En la carga siguiente, `load`/`rewind` piden `setBaud(600)`; como `baud_` ya es 600, no se llama a
+  `uart_set_baudrate`. Los bytes de la cinta salen a 19200: BOOT ERROR, sin cortes FSK.
+- Existe desde `1f5ee49` (T9a.2, UART compartido); también en `main`. Fuera de esta spec.
+
 ## Evidencia (fuera del repo)
 
 `D:\GitHub\Respaldos\FujiNet-RB-menu-sio-cinta-4decf82\`: `artifact.zip`, `pkg\`, `write.log`, `verify.log`,
-`T7.log` (primer intento, USB desconectado a los 90 s), `T7b.log`, `T7c.log` (SHA-256 `d8063ca2…`), `MANIFEST.sha256`. Los registros filtran
+`T7.log` (primer intento, USB desconectado a los 90 s), `T7b.log`, `T7c.log` (SHA-256 `d8063ca2…`), `T7d.log`, `T7e.log`, `MANIFEST.sha256`. Los registros filtran
 cualquier línea con datos de red.

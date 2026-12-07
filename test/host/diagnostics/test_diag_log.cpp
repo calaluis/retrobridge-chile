@@ -920,13 +920,21 @@ void test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key(void)
     TEST_ASSERT_NOT_NULL(std::strstr(page, "aria-disabled"));
     // The logs viewer stands apart: it never reads the panel state.
     TEST_ASSERT_NULL(std::strstr(rb::diag::logsPage(), "/api/state"));
+    // T4 owner request: the screen is paged (500 rows) and the browser keeps at most 5000 lines; a row is added to
+    // the screen only on the live page and never past PAGE (the old page used to grow without end).
+    TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "const PAGE=500,MAXL=5000;"));
+    TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(),
+        "if(all.length>MAXL)all.splice(0,1000);if(pg<0&&shown(e)){if(cnt>=PAGE)redraw();else{"));
+    TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "const s=v.slice(cur*PAGE,(cur+1)*PAGE)"));
+    TEST_ASSERT_NULL(std::strstr(rb::diag::logsPage(), "if(shown(e))$(\"out\").append(row(e))"));
     TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "pila HTTP libre m\\u00edn \"+s.http_stack_free_min+\" B\""));
     TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "/api/logs"));
     TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "solo en la RAM"));
     // T4: the title, the buttons, the filters and the status stay in view while the lines scroll (sticky under
     // the 48 px header), and only the lines scroll.
     assertInOrder(rb::diag::logsPage(), {".top{position:sticky;top:48px;", "<div class=\"top\"><h1>Registros</h1>",
-                                         "id=\"pause\"", "id=\"cats\"", "<div id=\"st\">sin conectar</div></div><pre id=\"out\">"});
+                                         "id=\"pause\"", "id=\"cats\"", "<div id=\"st\">sin conectar</div>",
+                                         "id=\"prev\"", "id=\"live\"", "</div></div><pre id=\"out\">"});
 }
 
 // ---- T3e: the read-only views (plan revision 4, section 2.3) --------------------------------------------------

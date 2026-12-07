@@ -53,6 +53,12 @@ Pedidos del responsable durante T4, hechos y aceptados en la placa: `/logs` con 
 anclados (`91ea143`); `C:` en ambos paquetes con bloque y MOTOR, y en `menu-sio` «No se reproduce en este paquete»
 (`2ab0818`). Las acciones de la cinta quedan en E2.
 
+Revisión N2, pedido del responsable: `/logs` acumulaba en pantalla todas las líneas leídas (el arreglo del
+navegador tenía tope de 8000, la lista visible no). Ahora pagina: 500 líneas por página, «Anteriores»,
+«Siguientes», «En vivo»; el navegador guarda las últimas 5000 y Exportar las incluye. La memoria de la FujiNet
+no cambia (búfer fijo, lectura por cursor). Simulador local con líneas sin fin: 4592 guardadas, 500 en pantalla
+en una página anterior (aviso «hay líneas nuevas»), al pasar de 5000 recorta a 4000. Placa: pendiente.
+
 ### Pendiente fuera de E1
 
 - Recorrido en teléfono y UI-A11 con carga simultánea en el 65XE: no registrados por separado en este FTD.

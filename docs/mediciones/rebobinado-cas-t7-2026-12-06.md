@@ -123,8 +123,23 @@ Cinta en 1/347 por el `R` anterior, sin volver a montar.
   hasta 5/71); la grabación se cortó, probablemente por la suspensión del PC. Al cerrar, `cas status` dio
   `segment 12/71, data, motor on, cuts 0`.
 
+## CA1 completo con `02cef36` (2026-12-07, tras la revisión independiente)
+
+- Intento 1 (`T7g.log`, SHA-256 en `MANIFEST.sha256`): no fue CA1. Un solo montaje de
+  `Aztec Challenge (1983)(Cosmi)(US).cas` (103 segmentos), sin corte ni `R`; la cinta llegó a 101/103 con
+  `cuts 0`, el Atari apagó MOTOR y pasó al SIO, y el responsable vio BOOT ERROR. Coincide con el traspaso tras
+  la carga, abierto desde la PR #124; no se atribuye a `R` ni se descarta un problema del archivo.
+- Intento 2 (`T7h.log`, SHA-256 `bda08990…`): un `.cas` corto que el responsable sabe que carga, sin reiniciar
+  la FujiNet. Consola: cinta de un segmento FSK en curso; a los 138,8 s `65XE off` a mitad
+  (`cuts 1 (… motor 1 …)`, el corte por MOTOR); a los 141,5 s `65XE on`. Después, el responsable pulsó `R` y
+  cargó otra vez: **«Loaded completely»**.
+- Límites: la grabación solo cubre 160 s (ni `R` ni la segunda carga quedan en la consola) y, con un solo
+  segmento, `cas status` no puede mostrar el rebobinado por posición. El nombre del archivo tampoco quedó en
+  la consola. La evidencia de `R` → carga entera es la observación del responsable.
+
 ## Evidencia (fuera del repo)
 
 `D:\GitHub\Respaldos\FujiNet-RB-menu-sio-cinta-4decf82\`: `artifact.zip`, `pkg\`, `write.log`, `verify.log`,
-`T7.log` (primer intento, USB desconectado a los 90 s), `T7b.log`, `T7c.log` (SHA-256 `d8063ca2…`), `T7d.log`, `T7e.log`, `MANIFEST.sha256`. Los registros filtran
+`T7.log` (primer intento, USB desconectado a los 90 s), `T7b.log`, `T7c.log` (SHA-256 `d8063ca2…`), `T7d.log`, `T7e.log`, `MANIFEST.sha256`. Con `02cef36`:
+`D:\GitHub\Respaldos\FujiNet-RB-menu-sio-cinta-02cef36\` (`T7f.log`, `T7g.log`, `T7h.log`, `MANIFEST.sha256`). Los registros filtran
 cualquier línea con datos de red.

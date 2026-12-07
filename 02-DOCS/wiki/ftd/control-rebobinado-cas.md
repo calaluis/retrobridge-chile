@@ -35,7 +35,7 @@ Fuera: flashear, COM3, el 65XE (T7), puertas H4/M3a/DATA-IN, GPIO, NVS, la cola 
 - [x] T7 P1 (apagar no rebobina) — prueba: `docs/mediciones/rebobinado-cas-t7-2026-12-06.md`, 346/347 tras apagar.
 - [x] T7 CA1, rebobinado — prueba: `docs/mediciones/rebobinado-cas-t7-2026-12-06.md`, 11/347 → `R` → ` C: REBOBINADA` y 1/347.
 - [x] Segunda carga sin reiniciar — causa: baud de UART2 compartido sin restaurar tras el disco (desde `1f5ee49`); arreglo `02cef36` con prueba RED→GREEN; en el 65XE, carga completa, `R`, segunda carga completa (el responsable, 2026-12-07). No cierra #126.
-- [ ] T7 CA1 completo con `02cef36` — en una sola prueba: cinta cortada a mitad → `R` → ` C: REBOBINADA` → carga entera (revisión independiente, 2026-12-07).
+- [x] T7 CA1 completo con `02cef36` — `.cas` corto: corte a mitad (consola: `65XE off`, `cuts 1` por MOTOR) → `R` → carga entera (el responsable, 2026-12-07). Consola parcial (160 s): `R` y la segunda carga son observación del responsable.
 
 ## Evidence
 

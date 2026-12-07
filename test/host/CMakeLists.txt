@@ -585,6 +585,13 @@ target_include_directories(test_data_in_handover PRIVATE ${rb_root}/components/r
 rb_add_host_test(test_cas_tape_deck menu/test_cas_tape_deck.cpp ${rb_root}/components/rb_menu/src/cas_tape_deck.cpp)
 target_include_directories(test_cas_tape_deck PRIVATE ${rb_root}/components/rb_menu/include)
 
+# control-rebobinado-cas T2: the common layer of control operations, over a real CasTapeDeck and a
+# real CassetteCommands (MOTOR read when the cassette runs the rewind).
+rb_add_host_test(test_control_ops menu/test_control_ops.cpp ${rb_root}/components/rb_menu/src/control_ops.cpp
+                 ${rb_root}/components/rb_menu/src/cas_tape_deck.cpp)
+target_include_directories(test_control_ops PRIVATE ${rb_root}/components/rb_menu/include)
+target_link_libraries(test_control_ops PRIVATE rb_cassette)
+
 # menu-cinta T6 (review of PR #85): the SIO task reads the plan before the deck.
 rb_add_host_test(test_startup_flags menu/test_startup_flags.cpp)
 target_include_directories(test_startup_flags PRIVATE ${rb_root}/components/rb_menu/include)

@@ -6,6 +6,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/rb_build_flags.cmake)
 
 set(rb_srcs
     "src/cas_tape_deck.cpp"
+    "src/control_ops.cpp"
     "src/create_atr.cpp"
     "src/data_in_arbiter.cpp"
     "src/data_in_handover.cpp"

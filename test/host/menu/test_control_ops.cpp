@@ -1,0 +1,362 @@
+// ControlOps and ControlMailbox (spec control-rebobinado-cas, plan §2.3, T2): the common layer of
+// control operations that the Atari menu, the web panel and the physical buttons share. The tape is
+// a real CasTapeDeck over a real CassetteCommands; the channel runs a command only when the
+// "cassette task" takes it (receive()), so MOTOR can change between the request and the rewind.
+
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "rb/cassette/cassette_commands.hpp"
+#include "rb/cassette/cassette_player.hpp"
+#include "rb/cassette/fsk_loader.hpp"
+#include "rb/menu/cas_tape_deck.hpp"
+#include "rb/menu/control_ops.hpp"
+#include "unity.h"
+
+using rb::cassette::ByteOut;
+using rb::cassette::CasSegment;
+using rb::cassette::CassetteCommands;
+using rb::cassette::CassettePlayer;
+using rb::cassette::FskLoader;
+using rb::cassette::FskPortion;
+using rb::cassette::MemoryTapeSource;
+using rb::cassette::MotorIn;
+using rb::cassette::TapeFiles;
+using rb::cassette::TapeSource;
+using rb::cassette::WaveOut;
+using rb::core::Span;
+using rb::host::CasTapeDeck;
+using rb::host::ControlOp;
+using rb::host::ControlOps;
+using rb::host::ControlResult;
+using rb::host::InlineControlMailbox;
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+
+Bytes chunk(const char* type, uint16_t aux, const Bytes& data)
+{
+    Bytes out(type, type + 4);
+    out.push_back(static_cast<uint8_t>(data.size() & 0xFF));
+    out.push_back(static_cast<uint8_t>(data.size() >> 8));
+    out.push_back(static_cast<uint8_t>(aux & 0xFF));
+    out.push_back(static_cast<uint8_t>(aux >> 8));
+    out.insert(out.end(), data.begin(), data.end());
+    return out;
+}
+
+Bytes operator+(Bytes a, const Bytes& b)
+{
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+// Two data blocks at 600 baud: after a few ticks with MOTOR on the player is past the first one.
+Bytes tape()
+{
+    return chunk("FUJI", 0, {}) + chunk("baud", 600, {}) + chunk("data", 0, {1}) + chunk("data", 0, {2});
+}
+
+struct FakeFiles final : TapeFiles {
+    std::map<std::string, Bytes> files;
+    std::vector<std::unique_ptr<MemoryTapeSource>> open_;
+
+    FakeFiles() { open_.reserve(8); }
+    TapeSource* open(const char* path) override
+    {
+        auto it = files.find(path);
+        if (it == files.end()) {
+            return nullptr;
+        }
+        open_.emplace_back(new MemoryTapeSource(Span<const uint8_t>(it->second.data(), it->second.size())));
+        return open_.back().get();
+    }
+    void close(TapeSource*) override {}
+};
+
+struct FakeMotor final : MotorIn {
+    bool motor = false;
+    bool on() const override { return motor; }
+};
+
+struct FakeBytes final : ByteOut {
+    bool setBaud(uint32_t) override { return true; }
+    bool send(Span<const uint8_t>) override { return true; }
+    bool drained() const override { return true; }
+};
+
+struct FakeWave final : WaveOut {
+    bool push(const FskPortion&) override { return true; }
+    bool idle() const override { return true; }
+    void stop() override {}
+};
+
+// The cassette's task: a command posted by the deck runs only when it is taken (receive()).
+class CassetteTask final : public rb::host::CasChannel {
+public:
+    CassetteTask()
+    {
+        loader.bind(Span<uint8_t>(bank.data(), bank.size()));
+        files.files["A.CAS"] = tape();
+        cas.reset(new CassetteCommands(player, loader, files, Span<CasSegment>(tableA.data(), tableA.size()),
+                                       Span<CasSegment>(tableB.data(), tableB.size())));
+    }
+
+    bool available() const noexcept override { return true; }
+    bool send(const char* args) noexcept override
+    {
+        if (!posted.empty()) {
+            return false;
+        }
+        posted = args;
+        return true;
+    }
+    bool receive(char* reply, std::size_t size) noexcept override
+    {
+        if (posted.empty() || held) {
+            return false;
+        }
+        char out[128] = {};
+        cas->run(posted.c_str(), motor, wave, Span<char>(out, sizeof(out)));
+        posted.clear();
+        std::snprintf(reply, size, "%s", out);
+        return true;
+    }
+
+    void play(uint64_t ms)
+    {
+        now += ms * 1000u;
+        player.tick(now, motor, bytes, wave);
+    }
+
+    FakeFiles files;
+    FakeMotor motor;
+    FakeBytes bytes;
+    FakeWave wave;
+    std::vector<uint8_t> bank = std::vector<uint8_t>(16384);
+    FskLoader loader;
+    CassettePlayer player{loader};
+    std::vector<CasSegment> tableA = std::vector<CasSegment>(8);
+    std::vector<CasSegment> tableB = std::vector<CasSegment>(8);
+    std::unique_ptr<CassetteCommands> cas;
+    std::string posted;
+    bool held = false;  // the cassette task has not taken the command yet
+    uint64_t now = 0;
+};
+
+struct FakeMenu final : rb::host::MenuReturn {
+    void returnToMenu() noexcept override { ++returns; }
+    int returns = 0;
+};
+
+// A tape on C:, played past its first block with MOTOR on, then MOTOR off (the 65XE stopped).
+struct Rig {
+    CassetteTask cassette;
+    CasTapeDeck deck{cassette, true};
+    FakeMenu menu;
+    ControlOps ops{&deck, menu};
+    InlineControlMailbox box;
+
+    Rig()
+    {
+        TEST_ASSERT_TRUE(deck.mount("A.CAS"));
+        TEST_ASSERT_TRUE(deck.poll() == rb::host::TapeState::Ready);
+        cassette.motor.motor = true;
+        cassette.play(1);
+        cassette.play(100);
+        cassette.motor.motor = false;
+        TEST_ASSERT_TRUE(cassette.player.segment() > 0);
+    }
+
+    ControlResult settle()
+    {
+        ControlResult result = ops.poll();
+        for (int i = 0; i < 4 && result == ControlResult::Pending; ++i) {
+            result = ops.poll();
+        }
+        return result;
+    }
+};
+
+}  // namespace
+
+void setUp(void) {}
+void tearDown(void) {}
+
+// CA1: rewind from the menu: Pending, then Done once the cassette said it rewound; C: keeps the tape.
+void test_a_rewind_is_done_only_when_the_cassette_confirms()
+{
+    Rig rig;
+    rig.cassette.held = true;
+    TEST_ASSERT_TRUE(rig.ops.request(ControlOp::RewindTape, false) == ControlResult::Pending);
+    TEST_ASSERT_TRUE(rig.ops.poll() == ControlResult::Pending);  // no answer yet: not confirmed
+    TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);
+    rig.cassette.held = false;
+    TEST_ASSERT_TRUE(rig.settle() == ControlResult::Done);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.cassette.player.segment());
+    TEST_ASSERT_TRUE(rig.ops.poll() == ControlResult::Idle);  // handed out once
+    TEST_ASSERT_EQUAL_STRING("A.CAS", rig.deck.loaded());
+}
+
+// CA3, asked: MOTOR on when the rewind is asked: refused at once, nothing sent to the cassette.
+void test_a_rewind_asked_with_motor_on_is_refused_at_once()
+{
+    Rig rig;
+    TEST_ASSERT_TRUE(rig.ops.request(ControlOp::RewindTape, true) == ControlResult::TapeInUse);
+    TEST_ASSERT_TRUE(rig.cassette.posted.empty());
+    TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);
+    TEST_ASSERT_TRUE(rig.ops.poll() == ControlResult::Idle);
+}
+
+// CA3, run: MOTOR off when asked, on when the cassette runs the command (plan §1). The cassette
+// reads MOTOR then: no rewind, TapeInUse, never Done; the tape stays where it was, on C:.
+void test_motor_turning_on_between_the_request_and_the_rewind_is_refused()
+{
+    Rig rig;
+    const uint32_t segment = rig.cassette.player.segment();
+    rig.cassette.held = true;
+    TEST_ASSERT_TRUE(rig.ops.request(ControlOp::RewindTape, false) == ControlResult::Pending);
+    rig.cassette.motor.motor = true;  // the 65XE starts the tape before the cassette task runs it
+    rig.cassette.held = false;
+    TEST_ASSERT_TRUE(rig.settle() == ControlResult::TapeInUse);
+    TEST_ASSERT_EQUAL_UINT32(segment, rig.cassette.player.segment());
+    TEST_ASSERT_EQUAL_STRING("A.CAS", rig.deck.loaded());
+}
+
+// CA2: no tape on C:.
+void test_a_rewind_with_no_tape_says_no_tape()
+{
+    Rig rig;
+    rig.deck.eject();
+    rig.deck.pump();  // the eject is answered
+    rig.cassette.held = true;
+    TEST_ASSERT_TRUE(rig.ops.request(ControlOp::RewindTape, false) == ControlResult::Pending);
+    rig.cassette.held = false;
+    TEST_ASSERT_TRUE(rig.settle() == ControlResult::NoTape);
+}
+
+// CA5: a package without the cassette (menu-sio): Unavailable, nothing happens.
+void test_a_rewind_without_a_cassette_is_unavailable()
+{
+    FakeMenu menu;
+    ControlOps ops(nullptr, menu);
+    TEST_ASSERT_TRUE(ops.request(ControlOp::RewindTape, false) == ControlResult::Unavailable);
+    TEST_ASSERT_TRUE(ops.poll() == ControlResult::Idle);
+}
+
+// ButtonA and the console today: back to the menu, done at once, in any package.
+void test_return_to_menu_is_done_at_once()
+{
+    FakeMenu menu;
+    ControlOps ops(nullptr, menu);
+    TEST_ASSERT_TRUE(ops.request(ControlOp::ReturnToMenu, true) == ControlResult::Done);
+    TEST_ASSERT_EQUAL_INT(1, menu.returns);
+}
+
+// One operation at a time: a second one while a rewind waits is Busy, and does nothing.
+void test_a_second_operation_while_one_waits_is_busy()
+{
+    Rig rig;
+    rig.cassette.held = true;
+    TEST_ASSERT_TRUE(rig.ops.request(ControlOp::RewindTape, false) == ControlResult::Pending);
+    TEST_ASSERT_TRUE(rig.ops.request(ControlOp::RewindTape, false) == ControlResult::Busy);
+    TEST_ASSERT_TRUE(rig.ops.request(ControlOp::ReturnToMenu, false) == ControlResult::Busy);
+    TEST_ASSERT_EQUAL_INT(0, rig.menu.returns);
+    rig.cassette.held = false;
+    TEST_ASSERT_TRUE(rig.settle() == ControlResult::Done);
+}
+
+// CA6: the web and the buttons ask through the mailbox; the SIO task serves it. Same results as the
+// menu, each one under the ticket it was asked with.
+void test_the_mailbox_gives_each_asker_its_own_result()
+{
+    Rig rig;
+    uint32_t first = 0;
+    uint32_t second = 0;
+    TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, first));
+    TEST_ASSERT_TRUE(rig.box.post(ControlOp::ReturnToMenu, second));
+    TEST_ASSERT_TRUE(first != second);
+    ControlResult result = ControlResult::Pending;
+    TEST_ASSERT_FALSE(rig.box.result(first, result));  // not served yet
+    for (int i = 0; i < 6; ++i) {
+        rig.ops.serve(rig.box, false);
+    }
+    TEST_ASSERT_TRUE(rig.box.result(first, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.cassette.player.segment());
+    TEST_ASSERT_TRUE(rig.box.result(second, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
+    TEST_ASSERT_EQUAL_INT(1, rig.menu.returns);
+    TEST_ASSERT_FALSE(rig.box.result(first, result));  // handed out once
+}
+
+// CA3 through the mailbox: MOTOR on between the post and the run of the command.
+void test_the_mailbox_rewind_with_motor_turning_on_is_refused()
+{
+    Rig rig;
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
+    rig.cassette.held = true;
+    rig.ops.serve(rig.box, false);  // asked with MOTOR off
+    rig.cassette.motor.motor = true;
+    rig.cassette.held = false;
+    for (int i = 0; i < 4; ++i) {
+        rig.ops.serve(rig.box, true);
+    }
+    ControlResult result = ControlResult::Pending;
+    TEST_ASSERT_TRUE(rig.box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::TapeInUse);
+    TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);
+}
+
+// The menu and the mailbox share one slot: a mailbox request waits while the menu's rewind runs.
+void test_the_mailbox_waits_for_the_menus_operation()
+{
+    Rig rig;
+    rig.cassette.held = true;
+    TEST_ASSERT_TRUE(rig.ops.request(ControlOp::RewindTape, false) == ControlResult::Pending);
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(rig.box.post(ControlOp::ReturnToMenu, ticket));
+    rig.ops.serve(rig.box, false);
+    ControlResult result = ControlResult::Pending;
+    TEST_ASSERT_FALSE(rig.box.result(ticket, result));
+    TEST_ASSERT_EQUAL_INT(0, rig.menu.returns);
+    rig.cassette.held = false;
+    TEST_ASSERT_TRUE(rig.settle() == ControlResult::Done);
+    rig.ops.serve(rig.box, false);
+    TEST_ASSERT_TRUE(rig.box.result(ticket, result));
+    TEST_ASSERT_EQUAL_INT(1, rig.menu.returns);
+}
+
+// A full mailbox refuses: the asker knows at once (fixed size, no allocation, ADR-011).
+void test_a_full_mailbox_refuses()
+{
+    InlineControlMailbox box;
+    uint32_t ticket = 0;
+    for (std::size_t i = 0; i < InlineControlMailbox::kSlots; ++i) {
+        TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, ticket));
+    }
+    TEST_ASSERT_FALSE(box.post(ControlOp::ReturnToMenu, ticket));
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_a_rewind_is_done_only_when_the_cassette_confirms);
+    RUN_TEST(test_a_rewind_asked_with_motor_on_is_refused_at_once);
+    RUN_TEST(test_motor_turning_on_between_the_request_and_the_rewind_is_refused);
+    RUN_TEST(test_a_rewind_with_no_tape_says_no_tape);
+    RUN_TEST(test_a_rewind_without_a_cassette_is_unavailable);
+    RUN_TEST(test_return_to_menu_is_done_at_once);
+    RUN_TEST(test_a_second_operation_while_one_waits_is_busy);
+    RUN_TEST(test_the_mailbox_gives_each_asker_its_own_result);
+    RUN_TEST(test_the_mailbox_rewind_with_motor_turning_on_is_refused);
+    RUN_TEST(test_the_mailbox_waits_for_the_menus_operation);
+    RUN_TEST(test_a_full_mailbox_refuses);
+    return UNITY_END();
+}

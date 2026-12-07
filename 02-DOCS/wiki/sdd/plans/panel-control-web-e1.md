@@ -7,7 +7,7 @@ timestamp: 2026-12-07T00:00:00Z
 topic: sdd
 slug: panel-control-web-e1
 branch: feat/panel-web-e1
-status: draft
+status: approved
 ---
 
 # Plan — Panel web E1: estado de solo lectura
@@ -16,7 +16,7 @@ status: draft
 > Base: `main` `2247901` (PR #137, E0 cerrado sin validar del todo). Rama `feat/panel-web-e1`.
 > Plan aprobado por el responsable el 2026-12-07 («I approve E1»).
 > Condición del responsable para E1: presupuesto de memoria y evaluación de IRAM antes de implementar.
-> **Revisión 3 (2026-12-07, pendiente de aprobación; la revisión 2 no se aprobó):** el responsable detuvo la aceptación de T4. Pidió
+> **Revisión 3, aprobada por el responsable el 2026-12-07 («Approve revision 3»; la revisión 2 no se aprobó):** el responsable detuvo la aceptación de T4. Pidió
 > un panel de control **independiente** en `/`, no una sección dentro del visor `/logs`. Se conservan `/api/state`,
 > `PanelState`, `PanelSlot` y la publicación SIO (T0–T3). Las páginas siguen el mockup del responsable (§2.1) con
 > aceptación UI-1 (§2.2); T3b las construye y T4 se repite.
@@ -91,7 +91,8 @@ distribución, jerarquía visual, navegación lateral e iconografía.
   - «Bloqueado 60 s por intentos fallidos» (429);
   - «La FujiNet no responde».
 - El token se guarda en `sessionStorage` (una clave para las dos páginas) y se borra al cerrar la pestaña.
-- **Agregado al mockup, a confirmar:** «Salir» al pie del menú lateral. Borra el token y vuelve al acceso.
+- **Agregado al mockup, aprobado con la revisión 3:** «Salir» al pie del menú lateral. Borra el token y vuelve al
+  acceso.
 
 **Vista Panel (`/`)**, en el orden del mockup:
 
@@ -116,7 +117,7 @@ distribución, jerarquía visual, navegación lateral e iconografía.
 
 | Vista | Qué muestra en E1 | Acciones |
 |---|---|---|
-| Unidades | D1–D8 y C:, más detallado | E2 |
+| Unidades | D1–D8 y C: en lista, con el nombre completo sin cortar y la marca de solo lectura (mismos datos que el Panel) | E2 |
 | Fuentes | La lista de fuentes | E3 |
 | microSD | Presente o no | Archivos en E4 |
 | Wi-Fi | La palabra de estado | Cambio de red en E5 |
@@ -150,6 +151,8 @@ E0: categorías, pausa, seguir y exportar. Se quita la sección «Estado» de T3
 **Comportamiento:**
 
 - `/api/state` se consulta cada 2 s solo con la pestaña visible.
+- Al volver a la pestaña se consulta en el acto y el plazo de 6 s de «Conectado» vuelve a contar desde ahí: una
+  pestaña oculta nunca muestra «Sin conexión» por la pausa.
 - Ante 503, las tarjetas dicen «Estado no disponible, reintentando» y vacían los datos viejos.
 - Todo el texto va con `textContent`. No hay recursos externos y la CSP no cambia.
 
@@ -270,8 +273,15 @@ Sin token, el servidor sigue sin escuchar.
   - El 404 se mantiene para cualquier otra ruta.
 - **Vista previa local (T3b, verificación técnica, no aceptación):**
   - Las dos páginas se sirven desde el PC (`localhost`) con un `/api/state` simulado: ocho nombres largos, con y
-    sin cinta, 401, 503 y sin respuesta.
+    sin cinta, 401, 429, 503 y sin respuesta, y la recuperación (el servidor simulado se detiene y vuelve).
   - Capturas a 375 px y 1280 px en el navegador del entorno, comparadas con el mockup.
+  - Comprobaciones automáticas en la vista previa (JavaScript en el navegador del entorno, con resultado sí o no):
+    - a 375 px, `scrollWidth <= clientWidth` en cada vista, sin desplazamiento horizontal;
+    - en las vistas, ningún botón salvo hamburguesa, «Entrar» y «Salir»;
+    - toda entrada deshabilitada tiene `aria-disabled="true"` y su motivo en `title`;
+    - Tab recorre las seis entradas en orden;
+    - 429 muestra «Bloqueado 60 s», no «Token incorrecto»;
+    - tras detener el servidor, «Sin conexión» en ≤ 6 s; al volver, «Conectado» sin recargar.
   - Se corrige toda diferencia antes de flashear.
 - **CI:** compilación, tres paquetes en verde, `size.txt` con la diferencia anotada y la comprobación de IRAM.
 - **Placa (T4, banco USB, solo con autorización):** CA4 en el panel `/` frente a la consola del menú
@@ -322,7 +332,7 @@ DRAM estática +1 440 B (≤ +2 048), IRAM +0 B (119 267), imagen +3 800 B. Sin 
 - **Revisión 3:** aprobar §2.1 (mockup), §2.2 (UI-1) y T3b. Estado: T4 detenido; la placa sigue con `menu-sio`
   E1 `5cedd47` (banco USB, sin 65XE); lectura al arrancar `internal` 75 131 B, `min8` 1 939 244 B (dentro de §3).
   Decidir si se restaura `menu-sio-cinta` `a07e417` ahora o al cerrar T4.
-- Confirmar «Salir» al pie del menú lateral (no está en el mockup) y la ubicación de la tarjeta Cinta.
+- «Salir» y la ubicación de la tarjeta Cinta quedaron aprobados con la revisión 3.
 - Confirmar si la spec debe nombrar las rutas (`/` panel, `/logs` registros); hoy no las fija.
 - Confirmar (surgió en T3): las fuentes TNFS salen en `/api/state` con su nombre de servidor, como en el menú del
   65XE. El redactor oculta IPv4, MAC y secretos, pero no un nombre de host (p. ej. `nas.local`). Solo lo ve un cliente

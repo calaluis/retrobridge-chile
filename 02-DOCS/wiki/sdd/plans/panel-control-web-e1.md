@@ -20,7 +20,7 @@ status: approved
 > un panel de control **independiente** en `/`, no una sección dentro del visor `/logs`. Se conservan `/api/state`,
 > `PanelState`, `PanelSlot` y la publicación SIO (T0–T3). Las páginas siguen el mockup del responsable (§2.1) con
 > aceptación UI-1 (§2.2); T3b las construye y T4 se repite.
-> **Revisión 4, borrador para aprobación (2026-12-07):** el responsable aclaró que el mockup «no es cáscara, es un
+> **Revisión 4, aprobada por el responsable el 2026-12-07 («Aprobar revisión 4»):** el responsable aclaró que el mockup «no es cáscara, es un
 > planteamiento funcional que debe desarrollarse» y eligió «ver y explorar». Unidades, Fuentes, microSD y Wi-Fi
 > pasan de avisos a vistas que funcionan en **solo lectura**: explorar carpetas de la microSD y de los servidores
 > TNFS, detalle de unidades y señal Wi-Fi (§2.3). La escritura sigue en E2–E5. Cambia la spec (§9).

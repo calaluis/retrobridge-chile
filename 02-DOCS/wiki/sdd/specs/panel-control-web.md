@@ -55,10 +55,10 @@ archivos o la cinta hay que tener el Atari encendido o un PC con cable. El diagn
 | Etapa | Contenido | Escribe |
 |---|---|---|
 | E0 | Servidor en ambos paquetes (hoy solo en `menu-sio-cinta`); diagnóstico actual sin cambios | No |
-| E1 | Estado: D1–D8, `C:`, fuentes, Wi-Fi (conectado o no), microSD, paquete y capacidades | No |
+| E1 | Estado: D1–D8, `C:`, fuentes, Wi-Fi (conectado o no, señal), microSD, paquete y capacidades; explorar (solo ver) carpetas de la microSD y de las fuentes TNFS | No |
 | E2 | Operaciones de unidades y cinta: montar, desmontar, rebobinar, expulsar, volver al menú | NVS, como el menú |
 | E3 | Fuentes TNFS: agregar, editar, borrar (como `menu-editar-servidor`, `menu-borrar-fuente`) | microSD/NVS, como el menú |
-| E4 | Archivos de la microSD: listar, subir, borrar, crear ATR | microSD |
+| E4 | Archivos de la microSD: subir, borrar, crear ATR (listar pasó a E1) | microSD |
 | E5 | Wi-Fi: cambiar red y clave (la clave solo entra, nunca sale) | microSD/NVS |
 
 ## Capacidades por paquete y puertas
@@ -141,6 +141,7 @@ devolver la clave; páginas.
   Ninguno se muestra ni se registra.
 - 2026-12-06 — P3: ¿forma? → Esta spec es la meta. Un plan, una rama y una prueba por etapa.
 - 2026-12-06 — P4: ¿límite de subida? → Se fija en el `plan` de E4, medido contra la RAM libre.
+- 2026-12-07 — P5: ¿el mockup es solo forma? → No: «es un planteamiento funcional que debe desarrollarse». E1 ve y explora en solo lectura (plan E1 revisión 4, aprobada «Aprobar revisión 4»).
 
 ## Puntos a clarificar
 

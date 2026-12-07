@@ -106,6 +106,20 @@ Cinta en 1/347 por el `R` anterior, sin volver a montar.
   `uart_set_baudrate`. Los bytes de la cinta salen a 19200: BOOT ERROR, sin cortes FSK.
 - Existe desde `1f5ee49` (T9a.2, UART compartido); también en `main`. Fuera de esta spec.
 
+## Arreglo y prueba con `02cef36` (2026-12-07)
+
+- Arreglo en `02cef36`: `EspDataIn::giveBack()` en modo compartido marca el baud como no puesto; `setBaud()` y
+  `send()` lo vuelven a poner en UART2 antes del primer byte. Prueba RED→GREEN en `test_esp_data_in_shared`
+  (dos pruebas: 600 → disco a 19200 → la cinta vuelve a 600). CI run 47737631913: seis trabajos en success.
+- Paquete `menu-sio-cinta` `02cef36`, artefacto 16024172662, SHA-256 `63582f41…4d5a` igual al digest de la CI;
+  `verify` OK. `write_flash` y `verify_flash` 3/3 con USB solo, 65XE apagado y SIO desconectado; NVS sin tocar.
+  Arranque: `App version: 02cef36`, panics 0.
+- Prueba (el responsable): primera carga completa, `R`, segunda carga sin reiniciar la FujiNet. Resultado:
+  **las dos cargan** («Both loaded»). Cinta: `Aztec Challenge (1982)(Cosmi)(US)`, 71 segmentos.
+- Consola `T7f.log` (SHA-256 `c32aaaca…`): cubre solo los primeros 162 s (la toma de DATA IN y la primera carga
+  hasta 5/71); la grabación se cortó, probablemente por la suspensión del PC. Al cerrar, `cas status` dio
+  `segment 12/71, data, motor on, cuts 0`.
+
 ## Evidencia (fuera del repo)
 
 `D:\GitHub\Respaldos\FujiNet-RB-menu-sio-cinta-4decf82\`: `artifact.zip`, `pkg\`, `write.log`, `verify.log`,

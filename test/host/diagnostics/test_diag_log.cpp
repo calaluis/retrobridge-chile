@@ -868,7 +868,7 @@ void test_both_pages_share_the_shell_of_the_mockup(void)
         // Logout bumps gen; a poll in flight then drops its answer (no second loop after a quick re-login).
         TEST_ASSERT_NOT_NULL(std::strstr(page, "function showLogin(m){tok=\"\";gen++;"));
         TEST_ASSERT_NOT_NULL(std::strstr(page, "async function poll(){clearTimeout(timer);"));
-        TEST_ASSERT_NOT_NULL(std::strstr(page, "if(!tok||g!==gen)return;"));
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "finally{busy=false}"));
         for (const char* icon : {"i-pad", "i-grid", "i-disc", "i-server", "i-folder", "i-wifi", "i-term", "i-tape",
                                  "i-lock", "i-menu"}) {
             char symbol[32];
@@ -895,16 +895,16 @@ void test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key(void)
 {
     const char* page = rb::diag::panelPage();
     // No request without a token; a stale answer after logout is dropped; poll every 2 s; old data cleared on login.
-    TEST_ASSERT_NOT_NULL(std::strstr(page, "async function poll(){clearTimeout(timer);if(!tok)return;const g=gen;"));
-    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(g!==gen)return;st=j;"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "async function poll(){clearTimeout(timer);if(!tok||busy)return;const g=gen;busy=true;"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(g!==gen){if(tok)poll();return}if(!tok)return;"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "timer=setTimeout(poll,2000)}"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "function start(){st=null;err=\"\";render();poll()}"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "a.classList.toggle(\"on\",k===v)"));  // UI-A2: the active entry
     const char* logs = rb::diag::logsPage();
-    TEST_ASSERT_NOT_NULL(std::strstr(logs, "async function poll(){clearTimeout(timer);if(paused||!tok)return;let more=false;const g=gen;"));
+    TEST_ASSERT_NOT_NULL(std::strstr(logs, "async function poll(){clearTimeout(timer);if(paused||!tok||busy)return;const g=gen;busy=true;"));
     TEST_ASSERT_NOT_NULL(std::strstr(logs, "a.classList.toggle(\"on\",a.dataset.v===\"logs\")"));
     // 429 on /logs: retry after the 60 s lock instead of stopping for good.
-    TEST_ASSERT_NOT_NULL(std::strstr(logs, "if(/Bloqueado/.test(e.message)){if(!document.hidden)timer=setTimeout(poll,60000);return}"));
+    TEST_ASSERT_NOT_NULL(std::strstr(logs, "if(/Bloqueado/.test(x.message)){if(!document.hidden)timer=setTimeout(poll,60000);return}"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "/api/state"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "\"tape\"in s"));  // CA5: no C: without the key
     // The mockup's order: title, Wi-Fi and microSD cards, the drives, the tape, the sources, the footer.

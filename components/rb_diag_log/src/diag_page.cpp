@@ -127,7 +127,7 @@ constexpr const char kPanel[] = RB_PAGE_HEAD("RetroBridge panel") RB_SHELL_CSS R
 const WIFI={connected:["Conectado","ok"],connecting:["Conectando","warn"],no_file:["Sin configurar","warn"],
 bad_file:["Configuraci\u00f3n inv\u00e1lida","warn"],failed:["Fall\u00f3 la conexi\u00f3n","warn"],no_network:["Sin red","warn"],bad_key:["Clave incorrecta","warn"]};
 const STAGE={unidades:"E2",fuentes:"E3",microsd:"E4",wifi:"E5"};
-let st=null,err="",timer=0;
+let st=null,err="",timer=0,busy=false;
 const view=()=>{const v=location.hash.slice(1);return STAGE[v]?v:"panel"};
 function card(lbl,icon,val,cls){const c=el("div","card"),h=el("div","lbl");h.append(ic(icon)," "+lbl);c.append(h,el("div","val "+cls,val));return c}
 function wifiWord(s){return WIFI[s.wifi]||[s.wifi,"warn"]}
@@ -158,10 +158,11 @@ if(v==="fuentes")root.append(sources(s));
 if(v==="microsd")root.append(card("microSD","i-folder",s.sd?"Disponible":"No disponible",s.sd?"ok":"err"));
 if(v==="wifi"){const w=wifiWord(s);root.append(card("Wi-Fi","i-wifi",w[0],w[1]))}}
 $("foot").textContent="RetroBridge \u00b7 "+s.package+" \u00b7 "+s.version}
-async function poll(){clearTimeout(timer);if(!tok)return;const g=gen;
-try{const j=await (await get("/api/state")).json();if(g!==gen)return;st=j;err=""}
-catch(e){if(!tok||g!==gen)return;st=null;err=e.message==="HTTP 503"?"Estado no disponible, reintentando":e.message}
-render();if(tok&&!document.hidden)timer=setTimeout(poll,2000)}
+async function poll(){clearTimeout(timer);if(!tok||busy)return;const g=gen;busy=true;let j=null,x=null;
+try{j=await (await get("/api/state")).json()}catch(e){x=e}finally{busy=false}
+if(g!==gen){if(tok)poll();return}if(!tok)return;
+if(x){st=null;err=x.message==="HTTP 503"?"Estado no disponible, reintentando":x.message}else{st=j;err=""}
+render();if(!document.hidden)timer=setTimeout(poll,2000)}
 function start(){st=null;err="";render();poll()}
 function wake(){poll()}
 window.addEventListener("hashchange",render);
@@ -185,7 +186,7 @@ const CATS=[["arranque","Arranque",e=>/^retrobridge:|reset reason|boot|arranque|
 ["datain","DATA IN",e=>/^data_in:|DATA.?IN/i.test(e.x)],["err","Errores",e=>e.l==="E"||e.l==="W"],
 ["cas","Casetera",e=>/^cassette:|\.cas\b|cinta|tape|motor/i.test(e.x)],["red","Wi-Fi/TNFS",e=>/^rb_wifi:|wi-?fi|tnfs/i.test(e.x)],
 ["otros","Otros",e=>!CATS.slice(0,7).some(c=>c[2](e))]];
-const on={};let next=0,all=[],paused=false,timer=0,stat="";
+const on={};let next=0,all=[],paused=false,timer=0,stat="",busy=false;
 for(const [k,n] of CATS){on[k]=true;const l=document.createElement("label"),c=document.createElement("input");
 c.type="checkbox";c.checked=true;c.onchange=()=>{on[k]=c.checked;redraw()};l.append(c," "+n);$("cats").append(l)}
 const shown=e=>e.gap||CATS.some(([k,,f])=>on[k]&&f(e));
@@ -194,12 +195,14 @@ function row(e){const s=document.createElement("span");s.className=e.gap?"gap":e
 function add(e){const last=all[all.length-1];if(e.l==="+"&&last&&!last.gap){last.x+=e.x;if(last.el)last.el.textContent=fmt(last)+"\n";return}
 all.push(e);if(all.length>8000)all.splice(0,1000);if(shown(e))$("out").append(row(e))}
 function redraw(){const o=$("out");o.textContent="";const f=document.createDocumentFragment();for(const e of all)if(shown(e))f.append(row(e));o.append(f)}
-async function poll(){clearTimeout(timer);if(paused||!tok)return;let more=false;const g=gen;
-try{const t=await (await get("/api/logs?since="+next)).text();if(g!==gen)return;const ls=t.split("\n");const h=ls.shift()||"";
+async function poll(){clearTimeout(timer);if(paused||!tok||busy)return;const g=gen;busy=true;let t="",x=null;
+try{t=await (await get("/api/logs?since="+next)).text()}catch(e){x=e}finally{busy=false}
+if(g!==gen){if(tok)poll();return}if(!tok)return;let more=false;
+if(x){$("msg").textContent=x.message;if(/Bloqueado/.test(x.message)){if(!document.hidden)timer=setTimeout(poll,60000);return}}
+else{const ls=t.split("\n");const h=ls.shift()||"";
 const m=/next=(\d+).*lost=(\d+)/.exec(h);if(m){if(+m[2]>0)add({gap:"--- "+m[2]+" l\u00edneas perdidas (b\u00fafer lleno) ---"});next=+m[1]}
 let n=0;for(const l of ls){if(!l)continue;const p=l.split("\t");if(p.length<4)continue;add({s:+p[0],t:+p[1],l:p[2],x:p.slice(3).join("\t")});n++}
 more=n>=32;$("msg").textContent="";if($("follow").checked)window.scrollTo(0,document.body.scrollHeight)}
-catch(e){if(!tok||g!==gen)return;$("msg").textContent=e.message;if(/Bloqueado/.test(e.message)){if(!document.hidden)timer=setTimeout(poll,60000);return}}
 if(!document.hidden)timer=setTimeout(poll,more?50:1500)}
 async function status(){if(!tok)return;try{const s=await (await get("/api/status")).json();
 stat="encendida "+(s.uptime_ms/1000).toFixed(0)+" s \u00b7 Wi-Fi "+s.wifi+" \u00b7 b\u00fafer "+(s.next-s.oldest)+"/"+s.capacity+

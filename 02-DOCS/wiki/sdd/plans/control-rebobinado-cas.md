@@ -147,3 +147,17 @@ Física (solo con autorización del día, paquete `menu-sio-cinta`): CA1 y confi
 
 - **Rama** para T1–T6 (por ejemplo `feat/rebobinado-cas`, desde `main` `13de91c`). No se crea sin tu decisión.
 - Aprobar este plan.
+
+## Cierre (2026-12-07)
+
+- PR #136 aprobado y fusionado por el responsable: `main` `a07e417`. T0–T7 hechas.
+- Aceptación funcional T7 en el 65XE (`docs/mediciones/rebobinado-cas-t7-2026-12-06.md`): P1 (apagar no
+  rebobina); CA1 con `02cef36` (corte a mitad → `R` → ` C: REBOBINADA` → carga entera); CA3, CA5 y CA6 por
+  pruebas de host. Evidencia de T6: `02-DOCS/wiki/ftd/control-rebobinado-cas.md`.
+- Hallado en T7 y arreglado en la misma PR: el baud de UART2 compartido no se reponía tras el disco
+  (`02cef36`). No resuelve #126 (fallo en una primera carga), que está
+  cerrada desde el 2026-11-30.
+- Abierto, fuera de esta spec: BOOT ERROR al final de la cinta con `Aztec Challenge (1983)`, sin `R`; es un
+  caso distinto de #126; coincide
+  con el traspaso tras la carga, abierto desde la PR #124. La cola FreeRTOS de la capa común pasa a
+  `panel-control-web` E2.

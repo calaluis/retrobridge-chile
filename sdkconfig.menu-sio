@@ -16,3 +16,10 @@ CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 CONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# panel-control-web E0: the diag-web of menu-sio-cinta, now in both menu packages.
+# diag-web: the read-only log panel over Wi-Fi. Off at run time until /sd/retrobridge-diag.txt holds a token.
+CONFIG_RB_DIAG_WEB=y
+# The hook formats each line once more: room for it in the event task, which logs the IP event.
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3584
+# The name the router lists for the FujiNet, to find its address without the console.
+CONFIG_LWIP_LOCAL_HOSTNAME="retrobridge"

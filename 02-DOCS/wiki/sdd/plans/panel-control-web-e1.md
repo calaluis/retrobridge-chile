@@ -388,6 +388,21 @@ DRAM estática +1 440 B (≤ +2 048), IRAM +0 B (119 267), imagen +3 800 B. Sin 
 filtro y orden del menú; página de 20 por cursor; `sd_mb` y `rssi` en `/api/state`. Panel de 3 lentes, ronda 1: 414,
 503 sin estado o con error a mitad de carpeta, 400 para una ruta que el redactor cambiaría. CI 47887247632 en verde.
 
+**Hecho T3e (2026-12-07, `970df35` + `a3a7a61` + `a7a5cc3`):** vistas de solo lectura: rutas `#microsd/…` y
+`#fuentes/<n>/…`, explorador con migas, «Subir» y «Más» por cursor, etiquetas ATR/XEX/CAS, textos por código,
+reintento (2 s; 10 s tras 504; nunca 400/404/414/507), carpeta olvidada al dejarla; capacidad de la microSD; señal
+Wi-Fi en palabras y barras sin SSID, IP ni MAC; cada vista nombra lo que falta y su etapa. Vista previa local con
+`/api/dir` simulado (páginas, 404, 504 y su reintento a ~10 s, volver a una carpeta la relee). Panel de 3 lentes,
+ronda 1 (errores pegados, caché sin invalidar, «Más» tras 503; 14 cadenas cerradas nuevas); seguridad sin hallazgos.
+CI 47924371737 y manual 47924421420 en verde (`f9c4bc3`). **Presupuesto frente a E0** (`size.txt`):
+
+| Paquete | Imagen | DRAM | IRAM | `.rodata` |
+|---|---|---|---|---|
+| `menu-sio` (E0 `2e7ba14`) | +34 672 B (tope 49 152) | +1 544 B (tope 2 048) | +0 | +25 740 B |
+| `menu-sio-cinta` (E0 `133e10c`) | +34 720 B (tope 49 152) | +1 544 B (tope 2 048) | +0 | +25 740 B |
+
+Heap y RAM interna se miden en T4 (`mem`, banco con autorización).
+
 **Hecho T3d (2026-12-07, `22b85e0` + `91efc05`):** `/api/dir` de fuentes TNFS: cliente propio por petición, plazo de
 3 s también en MOUNT (`DeadlinePort`), imágenes sin STAT, resto con STAT, 507 si los candidatos no caben en 1 KB,
 UMOUNT aunque venza el plazo, heap ≤ 6 KB por petición (`static_assert`). Límites conocidos: la primera búsqueda DNS

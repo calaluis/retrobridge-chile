@@ -917,6 +917,10 @@ void test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key(void)
     TEST_ASSERT_NULL(std::strstr(rb::diag::logsPage(), "/api/state"));
     TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "/api/logs"));
     TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "solo en la RAM"));
+    // T4: the title, the buttons, the filters and the status stay in view while the lines scroll (sticky under
+    // the 48 px header), and only the lines scroll.
+    assertInOrder(rb::diag::logsPage(), {".top{position:sticky;top:48px;", "<div class=\"top\"><h1>Registros</h1>",
+                                         "id=\"pause\"", "id=\"cats\"", "<div id=\"st\">sin conectar</div></div><pre id=\"out\">"});
 }
 
 // ---- T3e: the read-only views (plan revision 4, section 2.3) --------------------------------------------------

@@ -220,12 +220,14 @@ constexpr const char kLogs[] = RB_PAGE_HEAD("RetroBridge registros") RB_SHELL_CS
 #cats label{white-space:nowrap;margin-right:10px}#st{color:var(--mut);font-size:13px;margin:8px 0}
 pre{margin:0;padding:8px 0;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
 .E{color:var(--err)}.W{color:var(--warn)}.gap{color:var(--acc)}
-)CSS" "</style></head><body>" RB_SHELL_SPRITE R"HTML(<h1>Registros</h1>
+.top{position:sticky;top:48px;z-index:4;background:#fff;margin:-16px -20px 0;padding:16px 20px 0;border-bottom:1px solid var(--line)}
+@media (max-width:767px){.top{margin:-12px -12px 0;padding:12px 12px 0}}
+)CSS" "</style></head><body>" RB_SHELL_SPRITE R"HTML(<div class="top"><h1>Registros</h1>
 <p class="note">Los registros viven solo en la RAM de la FujiNet y desaparecen al reiniciar. Sin copia en la microSD.
 Solo lectura: esta p&aacute;gina no env&iacute;a &oacute;rdenes. La clave Wi-Fi, el nombre de la red, las MAC y las IP salen ocultas.</p>
 <div class="bar"><button id="pause" type="button">Pausar</button><button id="exp" type="button">Exportar .txt</button>
 <label><input id="follow" type="checkbox" checked> seguir</label><span id="msg" class="err"></span></div>
-<div id="cats"></div><div id="st">sin conectar</div><pre id="out"></pre>)HTML"
+<div id="cats"></div><div id="st">sin conectar</div></div><pre id="out"></pre>)HTML"
     RB_PAGE_END R"JS(
 const CATS=[["arranque","Arranque",e=>/^retrobridge:|reset reason|boot|arranque|app_main/i.test(e.x)],
 ["sio","SIO",e=>/^rb_sio_line:|^rb_menu_sio:|\bSIO\b/i.test(e.x)],["uart","UART2",e=>/uart/i.test(e.x)],

@@ -117,6 +117,9 @@ DirResult TnfsPageLister::list(rb::net_tnfs::TnfsClient& client, rb::net_tnfs::T
         const char* name = candidates_ + at;
         const std::size_t length = std::strlen(name);
         at += length + 1;
+        if ((root ? 0 : std::strlen(path)) + 1 + length > rb::net_tnfs::kMaxPath) {
+            continue;  // TNFS cannot name it: left out (header: known limits)
+        }
         char full[DirQuery::kMaxPath + 1 + DirQuery::kMaxName + 1];
         std::memcpy(full, path, root ? 0 : std::strlen(path));
         std::size_t n = root ? 0 : std::strlen(path);

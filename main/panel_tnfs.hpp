@@ -11,6 +11,10 @@
 // without STAT, as the menu shows it; any other listable name is STATed to know whether it is a folder (the
 // menu STATs every name). Those names wait in a fixed buffer of kCandidateBytes: a folder with more of them
 // gives TooLarge (507) rather than a page in the wrong order.
+//
+// Known limits (plan 2.3): a server that answers EAGAIN may add one sleep of the client (at most its wait, 2 s)
+// past the deadline; a subfolder whose full path would pass the 255 bytes of TNFS is left out, as it could not
+// be opened (nor entered: /api/dir takes paths of up to 128 bytes).
 
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +33,9 @@ public:
     }
     rb::core::Result<void> send(rb::core::Span<const uint8_t> datagram) override;
     rb::core::Result<std::size_t> receive(rb::core::Span<uint8_t> out, uint32_t timeoutUs) override;
+    // No deadline from now on: for the one UMOUNT datagram after the page, so the server's session ends even
+    // when the budget ran out (umountWithoutWaiting never waits for the answer).
+    void lift() noexcept { deadlineUs_ = UINT64_MAX; }
 
 private:
     rb::netsio::DatagramPort& inner_;

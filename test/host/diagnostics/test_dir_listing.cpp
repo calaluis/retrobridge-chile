@@ -348,6 +348,10 @@ void test_api_dir_answers_each_case_with_its_code_and_no_body_but_on_200(void)
     r = rig.get("src=2");
     TEST_ASSERT_EQUAL_INT(504, r.status);
     TEST_ASSERT_EQUAL_UINT(0, r.length);
+    rig.source.result = DirResult::TooLarge;  // T3d: too many possible subfolders for the panel
+    r = rig.get("src=2");
+    TEST_ASSERT_EQUAL_INT(507, r.status);
+    TEST_ASSERT_EQUAL_UINT(0, r.length);
     TEST_ASSERT_EQUAL_UINT(served, rig.api.requests());
 
     DiagApi::Request noWork{"/api/dir", "src=1", kToken, true, kLocalPeer, 1000};

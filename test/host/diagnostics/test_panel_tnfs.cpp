@@ -36,10 +36,31 @@ struct Clock final : rb::net_tnfs::TnfsClock {
     FakeClock& clock;
 };
 
+// Forgets every session of the server when the client sends its n-th READDIR: the session is lost in the
+// middle of a listing, as after a server restart, and the client lists the folder again from the start.
+struct Forgetful final : rb::netsio::DatagramPort {
+    explicit Forgetful(FakeTnfsServer& s) : server(s) {}
+    rb::core::Result<void> send(rb::core::Span<const uint8_t> datagram) override
+    {
+        if (datagram.size() > 3 && datagram.data()[3] == cmd::kReadDir && ++readDirs == forgetAt) {
+            server.forgetSession();
+        }
+        return server.send(datagram);
+    }
+    rb::core::Result<std::size_t> receive(rb::core::Span<uint8_t> out, uint32_t timeoutUs) override
+    {
+        return server.receive(out, timeoutUs);
+    }
+    FakeTnfsServer& server;
+    int readDirs = 0;
+    int forgetAt = 0;  // 0: never
+};
+
 struct Rig {
     FakeClock fake;
     Clock clock{fake};
     FakeTnfsServer server{fake};
+    Forgetful forgetful{server};
     uint64_t startUs = 0;
     uint64_t deadlineUs = 0;
     std::unique_ptr<DeadlinePort> port;
@@ -51,7 +72,7 @@ struct Rig {
     {
         startUs = fake.nowMicros();
         deadlineUs = startUs + TnfsPageLister::kBudgetUs;
-        port = std::make_unique<DeadlinePort>(server, clock, deadlineUs);
+        port = std::make_unique<DeadlinePort>(forgetful, clock, deadlineUs);
         client = std::make_unique<rb::net_tnfs::TnfsClient>(*port, clock);
         DirQuery q;
         std::snprintf(q.path, sizeof q.path, "%s", path);
@@ -137,6 +158,55 @@ void test_a_folder_with_too_many_possible_subfolders_is_too_large(void)
     TEST_ASSERT_TRUE(fits.page->more());
 }
 
+void test_the_candidate_buffer_holds_exactly_1024_bytes(void)
+{
+    // 64 names of 15 bytes, each with its NUL: 1024 bytes, the buffer full but not past it.
+    Rig full;
+    for (int i = 0; i < 64; ++i) {
+        char name[32];
+        std::snprintf(name, sizeof name, "/L/carpeta-num%04d", i);  // the name: 15 bytes
+        full.server.addDirectory(name);
+    }
+    TEST_ASSERT_TRUE(full.list("/L") == DirResult::Ok);
+    TEST_ASSERT_EQUAL_UINT32(64, full.page->total());
+    // One byte more (a 16-byte name among them): 1025 bytes.
+    full.server.addDirectory("/L/carpeta-num0063x");
+    full.server.remove("/L/carpeta-num0063");
+    TEST_ASSERT_TRUE(full.list("/L") == DirResult::TooLarge);
+}
+
+void test_a_session_lost_in_the_middle_lists_the_folder_once(void)
+{
+    // 50 possible folders (800 bytes of candidates): counted twice, they would not fit, and the page would hold
+    // the names of the first pass.
+    Rig rig;
+    for (int i = 0; i < 50; ++i) {
+        char name[32];
+        std::snprintf(name, sizeof name, "/R/carpeta-num%04d", i);  // 15 bytes
+        rig.server.addDirectory(name);
+    }
+    rig.server.addFile("/R/a.atr", FakeTnfsServer::Bytes(4));
+    rig.forgetful.forgetAt = 10;
+    TEST_ASSERT_TRUE(rig.list("/R") == DirResult::Ok);
+    TEST_ASSERT_TRUE(rig.forgetful.readDirs > 10);  // the loss happened, and the folder was read again
+    TEST_ASSERT_EQUAL_UINT32(51, rig.page->total());
+    TEST_ASSERT_EQUAL_STRING("carpeta-num0000", rig.page->entry(0).name);
+}
+
+void test_a_refused_stat_leaves_the_name_out_and_a_refused_listing_is_unavailable(void)
+{
+    Rig rig;
+    rig.server.addDirectory("/S/SUB");
+    rig.server.addFile("/S/a.atr", FakeTnfsServer::Bytes(4));
+    rig.server.reject(cmd::kStat, rb::net_tnfs::status::kNoEntry);  // the folder went away meanwhile
+    TEST_ASSERT_TRUE(rig.list("/S") == DirResult::Ok);
+    TEST_ASSERT_EQUAL_STRING("f:a.atr ", rig.names().c_str());
+    Rig malformed;
+    malformed.server.addFile("/a.atr", FakeTnfsServer::Bytes(4));
+    malformed.server.replyWith(cmd::kOpenDir, {});  // OK without a handle: a reply that makes no sense
+    TEST_ASSERT_TRUE(malformed.list("/") == DirResult::Unavailable);
+}
+
 void test_the_deadline_port_never_waits_past_the_deadline(void)
 {
     FakeClock fake;
@@ -150,6 +220,8 @@ void test_the_deadline_port_never_waits_past_the_deadline(void)
     TEST_ASSERT_EQUAL_UINT64(500000, fake.nowMicros());  // past it: no wait at all
     const uint8_t datagram[4] = {0, 0, 0, 0};
     TEST_ASSERT_FALSE(port.send(rb::core::Span<const uint8_t>(datagram, sizeof datagram)).ok());
+    port.lift();  // the UMOUNT after the page leaves even when the budget ran out
+    TEST_ASSERT_TRUE(port.send(rb::core::Span<const uint8_t>(datagram, sizeof datagram)).ok());
 }
 
 int main(void)
@@ -160,6 +232,9 @@ int main(void)
     RUN_TEST(test_a_missing_folder_is_not_found);
     RUN_TEST(test_a_silent_server_holds_the_task_no_longer_than_the_budget);
     RUN_TEST(test_a_folder_with_too_many_possible_subfolders_is_too_large);
+    RUN_TEST(test_the_candidate_buffer_holds_exactly_1024_bytes);
+    RUN_TEST(test_a_session_lost_in_the_middle_lists_the_folder_once);
+    RUN_TEST(test_a_refused_stat_leaves_the_name_out_and_a_refused_listing_is_unavailable);
     RUN_TEST(test_the_deadline_port_never_waits_past_the_deadline);
     return UNITY_END();
 }

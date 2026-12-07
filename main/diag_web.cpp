@@ -110,10 +110,45 @@ public:
 
 // One TNFS listing (T3d), on the heap only while it runs (plan 3): the explorer's own name lookup, socket and
 // client, never the menu's. Every wait of the client ends at `deadlineUs` (DeadlinePort).
+// The name lookup (lwIP getaddrinfo) is not bounded by the 3 s budget: with a DNS that does not answer it can
+// take tens of seconds. The explorer remembers the last answer (one source, ~60 B): an address for 60 s, a
+// failure for 30 s, so only the first page of a source may wait for DNS and a dead name does not hold the HTTP
+// task on every click. The HTTP task only.
+class CachedResolver final : public rb::host::NameResolver {
+public:
+    rb::core::Result<uint32_t> resolveIpv4(const char* name) override
+    {
+        const uint64_t now = nowUs();
+        if (used_ && std::strcmp(name_, name) == 0 && now - atUs_ < (ok_ ? 60000000u : 30000000u)) {
+            if (ok_) {
+                return ip_;
+            }
+            return rb::core::Failure{rb::core::ErrorCode::NotFound};
+        }
+        const rb::core::Result<uint32_t> got = system_.resolveIpv4(name);
+        if (std::strlen(name) < sizeof name_) {  // always so: the panel state holds the names
+            std::snprintf(name_, sizeof name_, "%s", name);
+            used_ = true;
+            ok_ = got.ok();
+            ip_ = ok_ ? got.value() : 0;
+            atUs_ = nowUs();
+        }
+        return got;
+    }
+
+private:
+    rb::host::SystemNameResolver system_;
+    char name_[rb::diag::PanelState::kSourceName] = {};
+    uint32_t ip_ = 0;
+    uint64_t atUs_ = 0;
+    bool used_ = false;
+    bool ok_ = false;
+};
+CachedResolver g_resolver;
+
 struct TnfsRequest {
     explicit TnfsRequest(uint64_t deadlineUs) noexcept : deadline(udp, clock, deadlineUs), client(deadline, clock) {}
-    rb::host::SystemNameResolver resolver;
-    rb::host::UdpTnfsPort udp{resolver};
+    rb::host::UdpTnfsPort udp{g_resolver};
     EspTnfsClock clock;
     rb::menusio::DeadlinePort deadline;
     rb::net_tnfs::TnfsClient client;
@@ -178,6 +213,7 @@ private:
         }
         const rb::diag::DirResult result = tnfs->lister.list(tnfs->client, tnfs->clock, deadline, path, page);
         if (tnfs->client.mounted()) {
+            tnfs->deadline.lift();                // past the budget too: the session must not stay open
             tnfs->client.umountWithoutWaiting();  // one datagram: the server's session ends
         }
         tnfs->udp.close();

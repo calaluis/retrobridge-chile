@@ -788,6 +788,7 @@ void test_api_state_without_a_state_is_503_and_empty(void)
     Redactor redactor;
     const auto state = someState(false);
     char out[4096];
+    const uint32_t before = api.requests();
     auto r = api.handle(stateRequest(nullptr, &redactor), someStatus(), out, sizeof out);
     TEST_ASSERT_EQUAL_INT(503, r.status);
     TEST_ASSERT_EQUAL_size_t(0, r.length);
@@ -795,10 +796,12 @@ void test_api_state_without_a_state_is_503_and_empty(void)
     TEST_ASSERT_EQUAL_INT(503, r.status);
     TEST_ASSERT_EQUAL_size_t(0, r.length);
     char small[64];  // the document does not fit: never a cut JSON
+    std::memset(small, 'x', sizeof small);
     r = api.handle(stateRequest(&state, &redactor), someStatus(), small, sizeof small);
     TEST_ASSERT_EQUAL_INT(503, r.status);
     TEST_ASSERT_EQUAL_size_t(0, r.length);
     TEST_ASSERT_EQUAL_CHAR('\0', small[0]);
+    TEST_ASSERT_EQUAL_UINT32(before, api.requests());  // a 503 is not a served request
     // The other paths never read the panel: /api/status with no state is still 200.
     TEST_ASSERT_EQUAL_INT(200, api.handle(apiRequest("/api/status"), someStatus(), out, sizeof out).status);
 }
@@ -808,6 +811,7 @@ void test_page_reads_state_with_text_content_and_builds_tape_only_from_the_key(v
     const char* page = rb::diag::logsPage();
     TEST_ASSERT_NOT_NULL(std::strstr(page, "/api/state"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "\"tape\"in s"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "async function state(){if(!tok)return;"));  // never asks without a token
     TEST_ASSERT_NULL(std::strstr(page, "innerHTML"));
     TEST_ASSERT_NULL(std::strstr(page, "outerHTML"));
     TEST_ASSERT_NULL(std::strstr(page, "insertAdjacentHTML"));

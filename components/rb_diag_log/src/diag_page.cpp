@@ -73,7 +73,7 @@ async function state(){if(!tok)return;try{const s=await (await get("/api/state")
 $("pst").textContent=s.package+" "+s.version+" · Wi-Fi "+s.wifi+" · microSD "+(s.sd?"sí":"no")+" · fuentes: "+s.sources.join(", ");
 const d=$("pdr");d.textContent="";for(const u of s.drives)d.append(txt("D"+u.n+": "+(u.present?u.name+(u.ro?" (solo lectura)":""):"vacía")));
 const c=$("pcs");c.textContent="";if("tape"in s){const t=s.tape;c.append(txt("C: "+(t.mounted?t.name+" · bloque "+t.segment+"/"+t.total:"sin cinta")))}}
-catch(e){$("pst").textContent="sin datos ("+e.message+")"}}
+catch(e){$("pst").textContent="sin datos ("+e.message+")";$("pdr").textContent="";$("pcs").textContent=""}}
 setInterval(status,5000);setInterval(state,2000);if(tok){poll();status();state()}
 </script></body></html>
 )HTML";

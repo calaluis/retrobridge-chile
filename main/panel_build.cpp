@@ -1,0 +1,56 @@
+#include "panel_build.hpp"
+
+#include <cstddef>
+#include <cstring>
+
+namespace rb::menusio {
+
+namespace {
+
+void copyName(char* to, std::size_t size, const char* from) noexcept
+{
+    std::size_t i = 0;
+    for (; from != nullptr && from[i] != '\0' && i + 1 < size; ++i) {
+        to[i] = from[i];
+    }
+    to[i] = '\0';
+}
+
+}  // namespace
+
+void buildPanel(rb::diag::PanelState& state, const rb::host::MenuController& menu, const PanelInputs& in) noexcept
+{
+    std::memset(&state, 0, sizeof state);  // padding too: PanelSlot::holds() compares bytes
+    copyName(state.package, sizeof state.package, in.package);
+    copyName(state.version, sizeof state.version, in.version);
+    state.sdPresent = in.sdPresent;
+    for (unsigned n = 1; n <= rb::diag::PanelState::kDrives; ++n) {
+        rb::diag::PanelState::Drive& d = state.drives[n - 1];
+        const char* name = menu.driveName(n);
+        d.present = name != nullptr;
+        d.writeProtected = menu.driveLocked(n);
+        copyName(d.name, sizeof d.name, name);
+    }
+    copyName(state.sources[0], sizeof state.sources[0], "SD");  // source 1, as the menu names it
+    state.sourceCount = 1;
+    if (in.sources != nullptr) {
+        for (unsigned n = 2; n <= rb::host::MenuSources::kMaxSources + 1 && state.sourceCount < rb::diag::PanelState::kSources;
+             ++n) {
+            const char* server = in.sources->name(n);
+            if (server != nullptr) {
+                copyName(state.sources[state.sourceCount], sizeof state.sources[0], server);
+                ++state.sourceCount;
+            }
+        }
+    }
+    state.hasTape = in.tapeOutput;
+    if (in.tapeOutput && in.tapeOnMenu) {
+        const char* tape = menu.tapeName();
+        state.tape.mounted = tape != nullptr;
+        copyName(state.tape.name, sizeof state.tape.name, tape);
+        state.tape.segment = in.tapeAt.segment;
+        state.tape.total = in.tapeAt.total;
+    }
+}
+
+}  // namespace rb::menusio

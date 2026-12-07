@@ -590,22 +590,28 @@ void test_the_end_is_published_only_after_uart2_drains_then_the_line_goes_back()
     TEST_ASSERT_TRUE(c.s.written == all);
 }
 
-// panel-control-web E1 (T3): every tick also tells where the tape is. One data record after the header: the
-// position counts up to the total, and reaches it once the tape has ended.
+// panel-control-web E1 (T3): every tick also tells where the tape is. Two data records: the position counts
+// up through the second, never back, and reaches the total once the tape has ended.
 void test_every_tick_publishes_the_tape_position()
 {
-    SharedChain c;
+    SharedChain c(fuji() + chunk("data", 0, {0x11, 0x22}) + chunk("data", 0, {0x33, 0x44}));
     (void)c.step();
     rb::host::TapeProgress::Position p = rb::menusio::tapePosition(c.progress);
     TEST_ASSERT_TRUE(p.total >= 1);
     TEST_ASSERT_EQUAL_UINT32(0, p.segment);
     const uint32_t total = p.total;
+    TEST_ASSERT_EQUAL_UINT32(2, total);
+    uint32_t last = 0;
+    bool sawMiddle = false;  // a segment past the first, before the end: the position moves while it plays
     for (int i = 0; i < 40000 && !c.ended(); ++i) {
         (void)c.step();
         p = rb::menusio::tapePosition(c.progress);
         TEST_ASSERT_EQUAL_UINT32(total, p.total);
-        TEST_ASSERT_TRUE(p.segment <= total);
+        TEST_ASSERT_TRUE(p.segment >= last && p.segment <= total);  // never back, never past the end
+        last = p.segment;
+        sawMiddle = sawMiddle || (p.segment > 0 && p.segment < total && !c.ended());
     }
+    TEST_ASSERT_TRUE(sawMiddle);
     TEST_ASSERT_TRUE(c.ended());
     TEST_ASSERT_EQUAL_UINT32(total, rb::menusio::tapePosition(c.progress).segment);
 }

@@ -240,7 +240,9 @@ set_tests_properties(test_menu_unidades PROPERTIES FIXTURES_REQUIRED menu_images
 rb_add_host_test(test_host_write menu/test_host_write.cpp
                  ${rb_root}/components/rb_menu/src/create_atr.cpp ${rb_root}/components/rb_menu/src/menu_catalog.cpp ${rb_root}/components/rb_menu/src/menu_image.cpp
                  ${rb_root}/components/rb_menu/src/menu_controller.cpp ${rb_root}/components/rb_menu/src/net_restore_queue.cpp ${rb_root}/components/rb_menu/src/drive_memory.cpp ${rb_root}/components/rb_menu/src/menu_sio_transport.cpp
-                 ${rb_root}/components/rb_menu/src/menu_sources.cpp ${rb_root}/components/rb_menu/src/tnfs_folder.cpp)
+                 ${rb_root}/components/rb_menu/src/menu_sources.cpp ${rb_root}/components/rb_menu/src/tnfs_folder.cpp
+                 ${rb_root}/main/panel_build.cpp)  # panel-control-web E1: the panel state from the menu
+target_include_directories(test_host_write PRIVATE ${rb_root}/main ${rb_root}/components/rb_diag_log/include)
 target_include_directories(test_host_write PRIVATE ${rb_root}/host/src ${rb_root}/components/rb_menu_tnfs/include ${rb_root}/components/rb_menu/include)
 target_compile_definitions(test_host_write PRIVATE RB_TEST_MENU_DIR="${rb_menu_images}"
                            RB_TEST_WRITE_DIR="${CMAKE_CURRENT_BINARY_DIR}/write-images")

@@ -57,6 +57,7 @@
 #include "tnfs_loader.hpp"
 #include "udp_tnfs_port.hpp"
 #include "diag_web.hpp"
+#include "panel_build.hpp"
 #include "wifi_station.hpp"
 
 namespace rb::menusio {
@@ -536,53 +537,22 @@ void logDataInDiag(rb::host::DataInChange change, const rb::host::DataInReadings
              readings.commandHigh ? "alto" : "bajo");
 }
 
-// panel-control-web E1 (T3): what the web panel shows, the menu's own state, read by the SIO task between two
-// frames (only g_progress and g_sdMounted are shared with other tasks, both atomic). About every 500 ms and only
-// while the panel's server listens; diagweb::publishPanel() skips a state the slot already holds. The state
-// lives on this task's stack (706 B of kTaskStack). CA5: menu-sio, without tape output, has no C: on the panel.
-void copyName(char* to, std::size_t size, const char* from)
-{
-    std::size_t i = 0;
-    for (; from != nullptr && from[i] != '\0' && i + 1 < size; ++i) {
-        to[i] = from[i];
-    }
-    to[i] = '\0';
-}
-
+// panel-control-web E1 (T3): what the web panel shows, built by buildPanel() (panel_build.cpp, tested on the
+// PC) from the menu's own state between two frames. Only g_progress and g_sdMounted are shared with other
+// tasks, both atomic. About every 500 ms and only while the panel's server listens; diagweb::publishPanel()
+// skips a state the slot already holds. The state lives on this task's stack (706 B of kTaskStack).
 __attribute__((noinline)) void publishPanelState()
 {
-    rb::diag::PanelState state{};
-    copyName(state.package, sizeof state.package, kTapeOutput ? "menu-sio-cinta" : "menu-sio");
-    copyName(state.version, sizeof state.version, esp_app_get_description()->version);
-    state.sdPresent = g_sdMounted.load(std::memory_order_relaxed);
-    const rb::host::MenuController& menu = g_station->controller();
-    for (unsigned n = 1; n <= rb::diag::PanelState::kDrives; ++n) {
-        rb::diag::PanelState::Drive& d = state.drives[n - 1];
-        const char* name = menu.driveName(n);
-        d.present = name != nullptr;
-        d.writeProtected = menu.driveLocked(n);
-        copyName(d.name, sizeof d.name, name);
-    }
-    copyName(state.sources[0], sizeof state.sources[0], "microSD");  // source 1, "SD" on the menu
-    state.sourceCount = 1;
-    if (g_sourcesApplied) {
-        for (unsigned n = 2; n <= 8 && state.sourceCount < rb::diag::PanelState::kSources; ++n) {
-            const char* server = g_sources.name(n);
-            if (server != nullptr) {
-                copyName(state.sources[state.sourceCount], sizeof state.sources[0], server);
-                ++state.sourceCount;
-            }
-        }
-    }
-    state.hasTape = kTapeOutput;
-    if (kTapeOutput && g_tapeApplied) {
-        const char* tape = menu.tapeName();
-        state.tape.mounted = tape != nullptr;
-        copyName(state.tape.name, sizeof state.tape.name, tape);
-        const rb::host::TapeProgress::Position at = rb::menusio::tapePosition(g_progress);
-        state.tape.segment = at.segment;
-        state.tape.total = at.total;
-    }
+    rb::diag::PanelState state;  // buildPanel() clears every byte
+    rb::menusio::PanelInputs in{};
+    in.package = kTapeOutput ? "menu-sio-cinta" : "menu-sio";
+    in.version = esp_app_get_description()->version;
+    in.sdPresent = g_sdMounted.load(std::memory_order_relaxed);
+    in.sources = g_sourcesApplied ? &g_sources : nullptr;
+    in.tapeOutput = kTapeOutput;  // CA5: menu-sio has no C: on the panel
+    in.tapeOnMenu = g_tapeApplied;
+    in.tapeAt = rb::menusio::tapePosition(g_progress);
+    rb::menusio::buildPanel(state, g_station->controller(), in);
     rb::menusio::diagweb::publishPanel(state);
 }
 

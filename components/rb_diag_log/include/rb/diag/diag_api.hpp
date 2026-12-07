@@ -4,6 +4,7 @@
 //   /logs                    the panel (HTML); no token needed, local network only
 //   /api/logs?since=N        the lines from seq N (text), token in the X-RB-Token header
 //   /api/status              counters and state (JSON), token in the X-RB-Token header
+//   /api/state               the panel state (JSON, panel-control-web E1), token in the X-RB-Token header
 // The service is off unless /sd/retrobridge-diag.txt holds a token (16..64 bytes of A-Z a-z 0-9 . _ ~ -).
 // Only private IPv4 peers are served. After kMaxFailures wrong tokens, every API call is refused for
 // kLockoutUs.
@@ -12,6 +13,8 @@
 #include <cstdint>
 
 #include "rb/diag/log_ring.hpp"
+#include "rb/diag/panel_state.hpp"
+#include "rb/diag/redactor.hpp"
 
 namespace rb::diag {
 
@@ -56,6 +59,10 @@ public:
         bool peerKnown;
         uint32_t peerIpv4;     // host byte order
         uint64_t nowUs;
+        // Read only for /api/state, after the same checks as /api/status. Either null: 503, empty body
+        // (no state read yet, or the seqlock gave up).
+        const PanelState* panel = nullptr;
+        const Redactor* redactor = nullptr;
     };
 
     struct Response {
@@ -91,7 +98,7 @@ private:
     uint32_t refused_ = 0;
 };
 
-// The panel: a static page whose script polls /api/logs and /api/status.
+// The panel: a static page whose script polls /api/logs, /api/status and /api/state.
 const char* logsPage() noexcept;
 
 }  // namespace rb::diag

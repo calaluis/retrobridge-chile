@@ -39,6 +39,9 @@ public:
     void begin() noexcept;
     void write(const PanelState& state) noexcept;
     void end() noexcept;
+    // The writer only: true when the last publish was exactly `state` (false before any). Relaxed loads of
+    // the writer's own stores: the SIO task skips a publish that would change nothing.
+    bool holds(const PanelState& state) const noexcept;
 
     // The reader: false before the first publish or after kReadAttempts torn or in-progress reads; `out` is
     // then not a state to use. `afterCopy` (tests only) runs between the copy and the sequence check.

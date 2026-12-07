@@ -30,6 +30,7 @@ class ProgressSink final : public rb::cassette::EndSink {
 public:
     explicit ProgressSink(rb::host::TapeProgress& progress) noexcept : progress_(progress) {}
     void publish(bool ended) noexcept override;
+    void position(uint32_t segment, uint32_t total) noexcept override;
 
 private:
     rb::host::TapeProgress& progress_;
@@ -37,5 +38,8 @@ private:
 
 // The SIO task's read of "the tape played to its end" (DataInReadings.tapeEnded), out of line too.
 bool tapeEnded(const rb::host::TapeProgress& progress) noexcept;
+
+// The web panel's read of where the tape is (panel-control-web E1, T3), out of line too.
+rb::host::TapeProgress::Position tapePosition(const rb::host::TapeProgress& progress) noexcept;
 
 }  // namespace rb::menusio

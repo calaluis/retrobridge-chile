@@ -148,6 +148,26 @@ void test_every_byte_travels_and_no_more(void)
     }
 }
 
+// T3: the SIO task publishes only a state the slot does not hold yet (holds() is the writer's own read).
+void test_the_writer_knows_what_the_slot_holds(void)
+{
+    PanelSlot slot;
+    PanelState zero{};
+    TEST_ASSERT_FALSE(slot.holds(zero));  // nothing published yet, not even an empty state
+    const PanelState a = named("A.ATR");
+    slot.publish(a);
+    TEST_ASSERT_TRUE(slot.holds(a));
+    PanelState b = a;
+    reinterpret_cast<unsigned char*>(&b)[sizeof b - 1] ^= 1;  // the last byte (the tail word)
+    TEST_ASSERT_FALSE(slot.holds(b));
+    b = a;
+    reinterpret_cast<unsigned char*>(&b)[0] ^= 1;
+    TEST_ASSERT_FALSE(slot.holds(b));
+    slot.publish(b);
+    TEST_ASSERT_TRUE(slot.holds(b));
+    TEST_ASSERT_FALSE(slot.holds(a));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -155,6 +175,7 @@ int main(void)
     RUN_TEST(test_a_torn_copy_is_retried_and_the_newer_state_read);
     RUN_TEST(test_four_torn_copies_give_up);
     RUN_TEST(test_every_byte_travels_and_no_more);
+    RUN_TEST(test_the_writer_knows_what_the_slot_holds);
     RUN_TEST(test_the_slot_is_lock_free_words_only);
     RUN_TEST(test_nothing_is_read_before_the_first_publish);
     RUN_TEST(test_a_published_state_reads_back_whole);

@@ -23,6 +23,7 @@
 #include "rb/diag/line_capture.hpp"
 #include "rb/diag/lock_stats.hpp"
 #include "rb/diag/log_ring.hpp"
+#include "rb/diag/panel_slot.hpp"
 #include "rb/diag/redactor.hpp"
 #include "wifi_station.hpp"
 
@@ -77,6 +78,11 @@ vprintf_like_t g_console = nullptr;
 std::atomic<TaskHandle_t> g_sioTask{nullptr};  // set once by the SIO task itself
 bool g_started = false;           // the network task only
 char g_out[4096];                 // the HTTP task only: one response at a time
+rb::diag::PanelSlot g_panel;      // panel-control-web E1: written by the SIO task only, read by the HTTP task
+rb::diag::PanelState g_panelRead; // the HTTP task only: the last copy read from g_panel
+std::atomic<bool> g_serving{false};  // set once the server listens; read by the SIO task
+
+void yieldToOthers() { taskYIELD(); }
 
 // The ring copy, apart from the console call, so its buffers are off the stack before the console runs.
 __attribute__((noinline)) void captureLine(const char* format, va_list args)
@@ -200,6 +206,10 @@ esp_err_t serve(httpd_req_t* req)
     request.token = hasToken ? token : nullptr;
     request.peerKnown = peerIpv4(req, request.peerIpv4);
     request.nowUs = nowUs();
+    if (std::strcmp(path, "/api/state") == 0) {  // read only when asked: at most kReadAttempts tries
+        request.panel = g_panel.read(g_panelRead, yieldToOthers) ? &g_panelRead : nullptr;
+        request.redactor = &g_redactor;
+    }
     const rb::diag::StatusInfo status = currentStatus();
     const rb::diag::DiagApi::Response response = g_api.handle(request, status, g_out, sizeof g_out);
     std::memset(token, 0, sizeof token);
@@ -271,7 +281,7 @@ void startServer() noexcept
     config.task_priority = tskIDLE_PRIORITY + 1;   // below rb_net, far below rb_sio_menu
     config.stack_size = 6144;
     config.max_open_sockets = 3;
-    config.max_uri_handlers = 3;
+    config.max_uri_handlers = 4;
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 5;
     config.send_wait_timeout = 5;
@@ -280,7 +290,7 @@ void startServer() noexcept
         ESP_LOGE(kTag, "diag web off: the HTTP server did not start");
         return;
     }
-    for (const char* path : {"/logs", "/api/logs", "/api/status"}) {  // GET only: any other method gets 405
+    for (const char* path : {"/logs", "/api/logs", "/api/status", "/api/state"}) {  // GET only: any other method gets 405
         httpd_uri_t uri{};
         uri.uri = path;
         uri.method = HTTP_GET;
@@ -289,8 +299,24 @@ void startServer() noexcept
             ESP_LOGE(kTag, "diag web: %s not registered", path);
         }
     }
+    g_serving.store(true, std::memory_order_release);
     ESP_LOGI(kTag, "diag web on: /logs on port 80, local network, token required (%u lines in RAM)",
              static_cast<unsigned>(CONFIG_RB_DIAG_WEB_LINES));
+}
+
+bool panelWanted() noexcept { return g_serving.load(std::memory_order_acquire); }
+
+void publishPanel(rb::diag::PanelState& state) noexcept
+{
+    const char* wifi = wifiName();
+    std::size_t i = 0;
+    for (; wifi[i] != '\0' && i + 1 < sizeof state.wifi; ++i) {
+        state.wifi[i] = wifi[i];
+    }
+    state.wifi[i] = '\0';
+    if (!g_panel.holds(state)) {
+        g_panel.publish(state);
+    }
 }
 
 }  // namespace rb::menusio::diagweb
@@ -302,6 +328,8 @@ void installCapture() noexcept {}
 void watchSioTask(void*) noexcept {}
 void addSecret(const char*, std::size_t) noexcept {}
 void startServer() noexcept {}
+bool panelWanted() noexcept { return false; }
+void publishPanel(rb::diag::PanelState&) noexcept {}
 }  // namespace rb::menusio::diagweb
 
 #endif

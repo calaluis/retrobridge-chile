@@ -11,6 +11,7 @@ void CassetteTick::tick(uint64_t nowUs) noexcept
     if (sink_ != nullptr) {
         // The outputs of this tick; never the discard outputs while the live line still holds tape bytes.
         sink_->publish(!returning_ && player_.ended(outputs_.bytes(), outputs_.wave()));
+        sink_->position(player_.segment(), player_.segmentCount());
     }
     if (lender_ != nullptr) {
         answer();

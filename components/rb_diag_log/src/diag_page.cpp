@@ -4,7 +4,7 @@ namespace rb::diag {
 
 namespace {
 
-// The panel. Its script only reads: GET /api/logs and /api/status with the token the person types (kept in
+// The panel. Its script only reads: GET /api/logs, /api/status and /api/state with the token the person types (kept in
 // sessionStorage, gone when the tab closes). Lines are shown with textContent, never as HTML.
 constexpr const char kPage[] = R"HTML(<!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -26,6 +26,7 @@ pre{margin:0;padding:8px 16px;font:12px/1.45 ui-monospace,Consolas,monospace;whi
 <span id="msg"></span></header>
 <section class="note">Los registros viven solo en la RAM de la FujiNet y desaparecen al reiniciar. Sin copia en la microSD.
 Solo lectura: esta página no envía órdenes. La clave Wi-Fi, el nombre de la red, las MAC y las IP salen ocultas.</section>
+<section id="estado"><b>Estado</b> <span id="pst">sin datos</span><div id="pdr"></div><div id="pcs"></div></section>
 <section id="cats"></section><section id="st">sin conectar</section>
 <pre id="out"></pre>
 <script>
@@ -62,12 +63,18 @@ stat="encendida "+(s.uptime_ms/1000).toFixed(0)+" s · Wi-Fi "+s.wifi+" · búfe
 " · descartadas "+s.dropped+" · cortadas "+s.truncated+" · captura máx "+s.max_capture_us+" µs ("+s.captures+" líneas) · tarea SIO máx "+
 s.sio_max_capture_us+" µs ("+s.sio_captures+") · cerrojo retenido máx "+s.lock_hold_max_us+" µs, espera máx "+s.lock_wait_max_us+
 " µs · RAM libre "+s.heap_free+" B (mín "+s.heap_min+")";$("st").textContent=stat}catch(_){}}
-$("go").onclick=()=>{tok=$("tok").value.trim();try{sessionStorage.setItem("rbtok",tok)}catch(_){}next=0;all=[];redraw();poll();status()};
+$("go").onclick=()=>{tok=$("tok").value.trim();try{sessionStorage.setItem("rbtok",tok)}catch(_){}next=0;all=[];redraw();poll();status();state()};
 $("pause").onclick=()=>{paused=!paused;$("pause").textContent=paused?"Seguir":"Pausar";if(!paused)poll()};
 $("exp").onclick=()=>{const head="# RetroBridge registros, exportado "+new Date().toISOString()+"\n# "+(stat||"sin estado")+"\n";
 const b=new Blob([head+all.map(fmt).join("\n")+"\n"],{type:"text/plain"});const a=document.createElement("a");
 a.href=URL.createObjectURL(b);a.download="retrobridge-registros-"+new Date().toISOString().replace(/[:.]/g,"-")+".txt";a.click();URL.revokeObjectURL(a.href)};
-setInterval(status,5000);if(tok){poll();status()}
+function txt(t,c){const e=document.createElement(c||"div");e.textContent=t;return e}
+async function state(){if(!tok)return;try{const s=await (await get("/api/state")).json();
+$("pst").textContent=s.package+" "+s.version+" · Wi-Fi "+s.wifi+" · microSD "+(s.sd?"sí":"no")+" · fuentes: "+s.sources.join(", ");
+const d=$("pdr");d.textContent="";for(const u of s.drives)d.append(txt("D"+u.n+": "+(u.present?u.name+(u.ro?" (solo lectura)":""):"vacía")));
+const c=$("pcs");c.textContent="";if("tape"in s){const t=s.tape;c.append(txt("C: "+(t.mounted?t.name+" · bloque "+t.segment+"/"+t.total:"sin cinta")))}}
+catch(e){$("pst").textContent="sin datos ("+e.message+")"}}
+setInterval(status,5000);setInterval(state,2000);if(tok){poll();status();state()}
 </script></body></html>
 )HTML";
 

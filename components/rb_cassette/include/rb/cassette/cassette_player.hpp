@@ -123,6 +123,7 @@ public:
     bool ended(const ByteOut& bytes, const WaveOut& wave) const noexcept;
     bool atEnd() const noexcept { return segment_ >= segments_.size(); }
     uint32_t segment() const noexcept { return segment_; }
+    uint32_t segmentCount() const noexcept { return static_cast<uint32_t>(segments_.size()); }
     PlayerPhase phase() const noexcept { return atEnd() ? PlayerPhase::End : phase_; }
     uint32_t fskRestarts() const noexcept { return fskRestarts_; }
     uint32_t fskUnderruns() const noexcept { return fskUnderruns_; }  // runs replayed: the signal ran dry

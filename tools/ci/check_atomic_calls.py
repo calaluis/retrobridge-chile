@@ -68,6 +68,8 @@ REQUIRED = {
 PROGRESS = {
     "rb::menusio::ProgressSink::publish(": "store",
     "rb::menusio::tapeEnded(": "load",
+    "rb::menusio::ProgressSink::position(": "store",
+    "rb::menusio::tapePosition(": "load",
 }
 # fix-cinta-data-in-65xe (review PR #124, H1): the take diagnostics, written by the cassette task and read
 # by the SIO task. "probe": EspDataIn's hardwareFree() counters (esp_data_in.cpp). "tick": the cassette

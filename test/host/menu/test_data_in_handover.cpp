@@ -566,6 +566,27 @@ void test_a_published_end_goes_back_to_false()
     TEST_ASSERT_FALSE(progress.ended());
 }
 
+// panel-control-web E1 (T3): where the tape is, for the web panel. One 32-bit word: segment and total
+// always come from the same tick; values above 0xffff are held at 0xffff.
+void test_tape_position_travels_as_one_word()
+{
+    rb::host::TapeProgress progress;
+    rb::host::TapeProgress::Position p = progress.position();
+    TEST_ASSERT_EQUAL_UINT32(0, p.segment);
+    TEST_ASSERT_EQUAL_UINT32(0, p.total);
+    progress.publishPosition(3, 9);
+    p = progress.position();
+    TEST_ASSERT_EQUAL_UINT32(3, p.segment);
+    TEST_ASSERT_EQUAL_UINT32(9, p.total);
+    progress.publishPosition(70000, 0x10000);
+    p = progress.position();
+    TEST_ASSERT_EQUAL_UINT32(0xffff, p.segment);
+    TEST_ASSERT_EQUAL_UINT32(0xffff, p.total);
+    progress.publish(true);  // the end and the position are apart
+    TEST_ASSERT_EQUAL_UINT32(0xffff, progress.position().segment);
+    TEST_ASSERT_TRUE(progress.ended());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -588,5 +609,6 @@ int main(void)
     RUN_TEST(test_the_sio_path_allocates_nothing);
     RUN_TEST(test_rule_3_waits_for_the_published_end);
     RUN_TEST(test_a_published_end_goes_back_to_false);
+    RUN_TEST(test_tape_position_travels_as_one_word);
     return UNITY_END();
 }

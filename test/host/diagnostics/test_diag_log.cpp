@@ -14,6 +14,7 @@
 #include "rb/diag/line_capture.hpp"
 #include "rb/diag/lock_stats.hpp"
 #include "rb/diag/log_ring.hpp"
+#include "rb/diag/panel_state.hpp"
 #include "rb/diag/redactor.hpp"
 #include "unity.h"
 
@@ -668,6 +669,151 @@ void test_api_page_and_unknown_paths(void)
     TEST_ASSERT_EQUAL_INT(404, api.handle(apiRequest("/"), someStatus(), out, sizeof out).status);
 }
 
+// ---- /api/state (panel-control-web E1, T3) ----------------------------------------------------------
+
+rb::diag::PanelState someState(bool tape)
+{
+    rb::diag::PanelState s{};
+    std::strcpy(s.package, "menu-sio");
+    std::strcpy(s.version, "1.2.3");
+    std::strcpy(s.wifi, "connected");
+    s.sdPresent = true;
+    std::strcpy(s.drives[0].name, "JUEGO.ATR");
+    s.drives[0].present = true;
+    s.sourceCount = 1;
+    std::strcpy(s.sources[0], "microSD");
+    s.hasTape = tape;
+    if (tape) {
+        std::strcpy(s.tape.name, "CINTA.CAS");
+        s.tape.mounted = true;
+        s.tape.segment = 3;
+        s.tape.total = 9;
+    }
+    return s;
+}
+
+DiagApi::Request stateRequest(const rb::diag::PanelState* panel, const Redactor* redactor, const char* token = kToken)
+{
+    DiagApi::Request r = apiRequest("/api/state", nullptr, token);
+    r.panel = panel;
+    r.redactor = redactor;
+    return r;
+}
+
+void test_api_state_needs_token_local_peer_and_honours_lockout(void)
+{
+    LogEntry slots[2];
+    TimedLock lock;
+    LogRing ring(slots, 2, lock);
+    DiagApi api(ring);
+    api.configure(kToken, std::strlen(kToken));
+    Redactor redactor;
+    const auto state = someState(false);
+    char out[4096];
+    auto r = api.handle(stateRequest(&state, &redactor, nullptr), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(401, r.status);
+    TEST_ASSERT_NULL(std::strstr(out, "JUEGO"));
+    r = api.handle(stateRequest(&state, &redactor, "abcdefgh1234567x"), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(401, r.status);
+    TEST_ASSERT_NULL(std::strstr(out, "JUEGO"));
+    auto far = stateRequest(&state, &redactor);
+    far.peerIpv4 = (8u << 24) | 8u;
+    TEST_ASSERT_EQUAL_INT(403, api.handle(far, someStatus(), out, sizeof out).status);
+    TEST_ASSERT_NULL(std::strstr(out, "JUEGO"));
+    far.peerKnown = false;
+    far.peerIpv4 = kLocalPeer;
+    TEST_ASSERT_EQUAL_INT(403, api.handle(far, someStatus(), out, sizeof out).status);
+    for (uint32_t i = 0; i < DiagApi::kMaxFailures; ++i) {
+        api.handle(stateRequest(&state, &redactor, "xxxxxxxxxxxxxxxx"), someStatus(), out, sizeof out);
+    }
+    r = api.handle(stateRequest(&state, &redactor), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(429, r.status);
+    TEST_ASSERT_NULL(std::strstr(out, "JUEGO"));
+    g_fakeNow += DiagApi::kLockoutUs + 1;
+    TEST_ASSERT_EQUAL_INT(200, api.handle(stateRequest(&state, &redactor), someStatus(), out, sizeof out).status);
+}
+
+void test_api_state_is_the_formatted_state_without_tape_in_menu_sio(void)
+{
+    LogEntry slots[2];
+    TimedLock lock;
+    LogRing ring(slots, 2, lock);
+    DiagApi api(ring);
+    api.configure(kToken, std::strlen(kToken));
+    Redactor redactor;
+    const auto state = someState(false);
+    char out[4096];
+    const uint32_t before = api.requests();
+    const auto r = api.handle(stateRequest(&state, &redactor), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(200, r.status);
+    TEST_ASSERT_EQUAL_STRING("application/json", r.type);
+    TEST_ASSERT_EQUAL_PTR(out, r.body);
+    char want[4096];
+    const std::size_t n = rb::diag::formatState(state, redactor, want, sizeof want);
+    TEST_ASSERT_TRUE(n > 0);
+    TEST_ASSERT_EQUAL_size_t(n, r.length);
+    TEST_ASSERT_EQUAL_STRING(want, out);
+    TEST_ASSERT_NULL(std::strstr(out, "\"tape\""));  // CA5: the key is absent, not null
+    TEST_ASSERT_NULL(std::strstr(out, kToken));
+    TEST_ASSERT_EQUAL_UINT32(before + 1, api.requests());
+}
+
+void test_api_state_with_tape_and_redacted_names(void)
+{
+    LogEntry slots[2];
+    TimedLock lock;
+    LogRing ring(slots, 2, lock);
+    DiagApi api(ring);
+    api.configure(kToken, std::strlen(kToken));
+    Redactor redactor;
+    redactor.addSecret("MiRedCasa", 9);
+    auto state = someState(true);
+    std::strcpy(state.drives[1].name, "MiRedCasa 10.0.0.7.ATR");
+    state.drives[1].present = true;
+    char out[4096];
+    const auto r = api.handle(stateRequest(&state, &redactor), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(200, r.status);
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"tape\":{\"name\":\"CINTA.CAS\""));
+    TEST_ASSERT_NULL(std::strstr(out, "MiRedCasa"));
+    TEST_ASSERT_NULL(std::strstr(out, "10.0.0.7"));
+}
+
+void test_api_state_without_a_state_is_503_and_empty(void)
+{
+    LogEntry slots[2];
+    TimedLock lock;
+    LogRing ring(slots, 2, lock);
+    DiagApi api(ring);
+    api.configure(kToken, std::strlen(kToken));
+    Redactor redactor;
+    const auto state = someState(false);
+    char out[4096];
+    auto r = api.handle(stateRequest(nullptr, &redactor), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(503, r.status);
+    TEST_ASSERT_EQUAL_size_t(0, r.length);
+    r = api.handle(stateRequest(&state, nullptr), someStatus(), out, sizeof out);
+    TEST_ASSERT_EQUAL_INT(503, r.status);
+    TEST_ASSERT_EQUAL_size_t(0, r.length);
+    char small[64];  // the document does not fit: never a cut JSON
+    r = api.handle(stateRequest(&state, &redactor), someStatus(), small, sizeof small);
+    TEST_ASSERT_EQUAL_INT(503, r.status);
+    TEST_ASSERT_EQUAL_size_t(0, r.length);
+    TEST_ASSERT_EQUAL_CHAR('\0', small[0]);
+    // The other paths never read the panel: /api/status with no state is still 200.
+    TEST_ASSERT_EQUAL_INT(200, api.handle(apiRequest("/api/status"), someStatus(), out, sizeof out).status);
+}
+
+void test_page_reads_state_with_text_content_and_builds_tape_only_from_the_key(void)
+{
+    const char* page = rb::diag::logsPage();
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "/api/state"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"tape\"in s"));
+    TEST_ASSERT_NULL(std::strstr(page, "innerHTML"));
+    TEST_ASSERT_NULL(std::strstr(page, "outerHTML"));
+    TEST_ASSERT_NULL(std::strstr(page, "insertAdjacentHTML"));
+    TEST_ASSERT_NULL(std::strstr(page, "document.write"));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -697,5 +843,10 @@ int main(void)
     RUN_TEST(test_api_logs_stop_before_overflowing_out);
     RUN_TEST(test_api_status_is_json_and_reads_nothing_else);
     RUN_TEST(test_api_page_and_unknown_paths);
+    RUN_TEST(test_api_state_needs_token_local_peer_and_honours_lockout);
+    RUN_TEST(test_api_state_is_the_formatted_state_without_tape_in_menu_sio);
+    RUN_TEST(test_api_state_with_tape_and_redacted_names);
+    RUN_TEST(test_api_state_without_a_state_is_503_and_empty);
+    RUN_TEST(test_page_reads_state_with_text_content_and_builds_tape_only_from_the_key);
     return UNITY_END();
 }

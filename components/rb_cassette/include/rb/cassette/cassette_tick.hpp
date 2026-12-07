@@ -60,6 +60,12 @@ protected:
 class EndSink {
 public:
     virtual void publish(bool ended) noexcept = 0;
+    // panel-control-web E1 (T3): where the tape is, every tick after publish(). For display only.
+    virtual void position(uint32_t segment, uint32_t total) noexcept
+    {
+        (void)segment;
+        (void)total;
+    }
 
 protected:
     ~EndSink() = default;

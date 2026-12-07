@@ -388,6 +388,7 @@ static void test_remounting_the_same_atr_keeps_it_writable(void)
     rig.step();  // the remount is an unmount, then a mount
     TEST_ASSERT_EQUAL_STRING("demo-uno.atr", rig.bay.mountedLocation(DriveNumber::from(2).value())->c_str());
     assert_drive_line(rig, 2, "D2 DEMO-UNO.ATR");  // no " SL"
+    TEST_ASSERT_FALSE(rig.controller->driveLocked(2));  // panel-control-web E1: what the web panel shows
     TEST_ASSERT_TRUE(rig.write(2, kWrite, 10, data, size) == StepOutcome::Completed);
     TEST_ASSERT_EQUAL('C', rig.writes.last.result);
 }
@@ -401,6 +402,10 @@ static void test_read_only_file_is_protected_marked_and_unchanged(void)
     WriteRig rig;
     rig.keys({K1, KB, K2});
     assert_drive_line(rig, 2, locked(2, "DEMO-UNO.ATR").c_str());
+    TEST_ASSERT_TRUE(rig.controller->driveLocked(2));  // panel-control-web E1: the same " SL" on the web panel
+    TEST_ASSERT_FALSE(rig.controller->driveLocked(5));  // an empty drive is never shown protected
+    TEST_ASSERT_FALSE(rig.controller->driveLocked(0));
+    TEST_ASSERT_FALSE(rig.controller->driveLocked(9));
 
     TEST_ASSERT_TRUE(rig.sio(2, kStatus, 0) == StepOutcome::Completed);
     TEST_ASSERT_EQUAL_HEX8(0xBF, rig.inner.sent(1).bytes[2]);  // [C][byte 0][byte 1]...

@@ -219,7 +219,8 @@ DiagApi::Response DiagApi::handle(const Request& request, const StatusInfo& stat
     const bool page = std::strcmp(path, "/logs") == 0;
     const bool logs = std::strcmp(path, "/api/logs") == 0;
     const bool state = std::strcmp(path, "/api/status") == 0;
-    if (!page && !logs && !state) {
+    const bool panel = std::strcmp(path, "/api/state") == 0;
+    if (!page && !logs && !state && !panel) {
         return reply(404, kText, "no existe\n");
     }
     if (!request.peerKnown || !isLocalIpv4(request.peerIpv4)) {
@@ -250,6 +251,19 @@ DiagApi::Response DiagApi::handle(const Request& request, const StatusInfo& stat
         }
         ++requests_;
         return Response{200, kText, out, formatLogs(since, out, cap)};
+    }
+    if (panel) {
+        const std::size_t n = request.panel != nullptr && request.redactor != nullptr
+                                  ? formatState(*request.panel, *request.redactor, out, cap)
+                                  : 0;
+        if (n == 0) {  // no state, or it does not fit: never a cut document
+            if (cap != 0) {
+                out[0] = '\0';
+            }
+            return Response{503, kJson, out, 0};
+        }
+        ++requests_;
+        return Response{200, kJson, out, n};
     }
     ++requests_;
     return Response{200, kJson, out, formatStatus(status, out, cap)};

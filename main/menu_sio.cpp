@@ -190,6 +190,7 @@ const rb::board::BoardProfile* g_board = nullptr;  // start(): the gates come fr
 const rb::esp::CassetteService* g_cassetteDiag = nullptr;  // diagnostics only (fix-cinta-data-in-65xe)
 EspTapeDeck* g_tape = nullptr;                     // finish() creates it; then the SIO task only
 bool g_tapeApplied = false;                        // SIO task only
+std::atomic<bool> g_sdMounted{false};              // finish() sets it; the web panel reads it (E1)
 rb::host::StartupFlags g_startup;                  // finish(): publishTape(), then publishPlan()
 rb::esp::EspMotorIn* g_motor = nullptr;            // finish(), before publishTape(); reads off without M3a
 // "The tape played to its end" (menu-cinta T9a.7, requirement 2): the cassette task publishes it every tick
@@ -535,6 +536,56 @@ void logDataInDiag(rb::host::DataInChange change, const rb::host::DataInReadings
              readings.commandHigh ? "alto" : "bajo");
 }
 
+// panel-control-web E1 (T3): what the web panel shows, the menu's own state, read by the SIO task between two
+// frames (only g_progress and g_sdMounted are shared with other tasks, both atomic). About every 500 ms and only
+// while the panel's server listens; diagweb::publishPanel() skips a state the slot already holds. The state
+// lives on this task's stack (706 B of kTaskStack). CA5: menu-sio, without tape output, has no C: on the panel.
+void copyName(char* to, std::size_t size, const char* from)
+{
+    std::size_t i = 0;
+    for (; from != nullptr && from[i] != '\0' && i + 1 < size; ++i) {
+        to[i] = from[i];
+    }
+    to[i] = '\0';
+}
+
+__attribute__((noinline)) void publishPanelState()
+{
+    rb::diag::PanelState state{};
+    copyName(state.package, sizeof state.package, kTapeOutput ? "menu-sio-cinta" : "menu-sio");
+    copyName(state.version, sizeof state.version, esp_app_get_description()->version);
+    state.sdPresent = g_sdMounted.load(std::memory_order_relaxed);
+    const rb::host::MenuController& menu = g_station->controller();
+    for (unsigned n = 1; n <= rb::diag::PanelState::kDrives; ++n) {
+        rb::diag::PanelState::Drive& d = state.drives[n - 1];
+        const char* name = menu.driveName(n);
+        d.present = name != nullptr;
+        d.writeProtected = menu.driveLocked(n);
+        copyName(d.name, sizeof d.name, name);
+    }
+    copyName(state.sources[0], sizeof state.sources[0], "microSD");  // source 1, "SD" on the menu
+    state.sourceCount = 1;
+    if (g_sourcesApplied) {
+        for (unsigned n = 2; n <= 8 && state.sourceCount < rb::diag::PanelState::kSources; ++n) {
+            const char* server = g_sources.name(n);
+            if (server != nullptr) {
+                copyName(state.sources[state.sourceCount], sizeof state.sources[0], server);
+                ++state.sourceCount;
+            }
+        }
+    }
+    state.hasTape = kTapeOutput;
+    if (kTapeOutput && g_tapeApplied) {
+        const char* tape = menu.tapeName();
+        state.tape.mounted = tape != nullptr;
+        copyName(state.tape.name, sizeof state.tape.name, tape);
+        const rb::host::TapeProgress::Position at = rb::menusio::tapePosition(g_progress);
+        state.tape.segment = at.segment;
+        state.tape.total = at.total;
+    }
+    rb::menusio::diagweb::publishPanel(state);
+}
+
 void sioTask(void*)
 {
     rb::menusio::diagweb::watchSioTask(xTaskGetCurrentTaskHandle());  // diag-web: this task's log captures are timed apart
@@ -589,6 +640,14 @@ void sioTask(void*)
         int64_t phaseStart = esp_timer_get_time();
         serviceDriveMemory(g_station->controller(), published.plan, planSeen, restoreLogged);
         notePhase(rb::menusio::LoopPhase::DriveMemory, phaseStart);
+        {
+            static int64_t panelAt = 0;
+            const int64_t now = esp_timer_get_time();
+            if (now - panelAt >= 500000 && rb::menusio::diagweb::panelWanted()) {
+                panelAt = now;
+                publishPanelState();
+            }
+        }
 
         phaseStart = esp_timer_get_time();
         const rb::sio::StepOutcome stepped = g_station->step();
@@ -1092,6 +1151,7 @@ void finish(bool sdMounted, const rb::hwdiag::BootRecord& boot, rb::esp::Cassett
             rb::esp::EspMotorIn& motor)
 {
     g_boot = boot;
+    g_sdMounted.store(sdMounted, std::memory_order_relaxed);
     if (g_station == nullptr) {
         return;  // start() failed: nothing is served
     }

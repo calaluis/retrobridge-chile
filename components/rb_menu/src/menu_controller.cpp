@@ -217,6 +217,11 @@ const char* MenuController::driveName(unsigned number) const noexcept
     return nullptr;
 }
 
+bool MenuController::driveLocked(unsigned number) const noexcept
+{
+    return driveName(number) != nullptr && shown_[number - 1].locked;
+}
+
 void MenuController::onColdReset() noexcept
 {
     coldResetPending_ = true;

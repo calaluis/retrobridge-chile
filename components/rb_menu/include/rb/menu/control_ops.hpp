@@ -51,6 +51,9 @@ public:
     ControlRequester& operator=(const ControlRequester&) = delete;
     virtual ControlResult request(ControlOp op, bool motorOn) noexcept = 0;
     virtual ControlResult poll() noexcept = 0;
+    // The package can do `op` (review of PR #136, H1): RewindTape only with the cassette given to the
+    // layer, which only a package with the tape output does (menu-sio-cinta). The menu shows R only then.
+    virtual bool available(ControlOp op) const noexcept = 0;
 
 protected:
     ControlRequester() = default;
@@ -127,6 +130,10 @@ public:
 
     ControlResult request(ControlOp op, bool motorOn) noexcept override;
     ControlResult poll() noexcept override;
+    bool available(ControlOp op) const noexcept override
+    {
+        return op == ControlOp::ReturnToMenu || tape_ != nullptr;
+    }
     void step() noexcept;
     void serve(ControlMailbox& box, bool motorOn) noexcept;
 

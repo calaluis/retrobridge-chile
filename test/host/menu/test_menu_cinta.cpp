@@ -1305,6 +1305,27 @@ void test_the_footer_shows_r_only_with_the_cassette()
     }
 }
 
+// CA5 in the real menu-sio (review of PR #136, H1): the package publishes a tape deck too (C: can hold a
+// tape), but it has no tape output, so the layer gets no cassette: no R in the footer, and R does nothing.
+void test_a_deck_without_the_rewind_capability_shows_no_r()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    FakeReturn back;
+    rb::host::ControlOps ops(nullptr, back);  // menu-sio: setTape() is never called
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    rig.controller->setControl(&ops);
+    mountTape(rig, KC);
+    const MenuReply before = rig.press(kPoll);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(rb::host::kMenuMainTemplate + rb::host::kMainFooter,
+                                  before.screen() + rb::host::kMainFooter, 2 * rb::host::kMenuLineWidth);
+    const MenuReply after = rig.press(KR);
+    TEST_ASSERT_EQUAL_UINT8(rb::host::kMenuActionShow, after.action());
+    TEST_ASSERT_EQUAL_MEMORY(before.screen(), after.screen(), rb::host::kMenuScreenSize);
+    TEST_ASSERT_EQUAL_INT(0, deck.rewinds);
+}
+
 // CA5: menu-sio has no cassette: R does nothing and says nothing.
 void test_r_without_a_cassette_does_nothing()
 {
@@ -1378,5 +1399,6 @@ int main(void)
     RUN_TEST(test_esc_and_break_wait_for_the_rewind);
     RUN_TEST(test_r_without_a_cassette_does_nothing);
     RUN_TEST(test_the_footer_shows_r_only_with_the_cassette);
+    RUN_TEST(test_a_deck_without_the_rewind_capability_shows_no_r);
     return UNITY_END();
 }

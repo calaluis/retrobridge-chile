@@ -573,7 +573,11 @@ void sioTask(void*)
         const rb::host::StartupFlags::Seen published = g_startup.read();
         if (!g_tapeApplied && published.tape) {  // before the drive memory: the restore of C: finds the deck
             g_station->controller().setTapeDeck(&g_tape->deck());
-            g_control->setTape(&g_tape->deck());  // R rewinds now, and the footer shows it (menu-sio-cinta)
+            if (kTapeOutput) {
+                // Review of PR #136 (H1): only the package whose tape leaves by DATA IN (menu-sio-cinta) can
+                // rewind; menu-sio has the deck for C: but no R, as in v1.0.0 (CA5).
+                g_control->setTape(&g_tape->deck());
+            }
             g_tapeApplied = true;
             ESP_LOGI(kTag, "cas: deck en el menu (puertas %s)", g_tape->deck().gatesOpen() ? "abiertas" : "cerradas");
             if (!g_tape->deck().gatesOpen()) {

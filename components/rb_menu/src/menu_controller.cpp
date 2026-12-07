@@ -510,8 +510,8 @@ void MenuController::onMain(int digit, uint8_t key)
 // no key comes; the cassette reads MOTOR again when it runs the rewind (plan §1).
 void MenuController::startRewind()
 {
-    if (control_ == nullptr || tape_ == nullptr) {
-        return;
+    if (control_ == nullptr || !control_->available(ControlOp::RewindTape)) {
+        return;  // menu-sio: a deck for C:, but no tape output, so no rewind (CA5, review of PR #136 H1)
     }
     const ControlResult result = control_->request(ControlOp::RewindTape, false);
     if (result == ControlResult::Pending) {
@@ -1195,8 +1195,8 @@ MenuReply MenuController::render(uint8_t action) const noexcept
     }
     reply.bytes[1] = kMenuLayoutMain;
     std::memcpy(screen, kMenuMainTemplate, kMenuScreenSize);
-    if (tape_ != nullptr && control_ != nullptr) {
-        // control-rebobinado-cas T3: the footer by package; with the cassette its second row shows R.
+    if (control_ != nullptr && control_->available(ControlOp::RewindTape)) {
+        // control-rebobinado-cas T3: the footer by package; with the rewind its second row shows R.
         std::memcpy(screen + kMainFooter + kMenuLineWidth, kMenuMainFooterTapeRow, kMenuLineWidth);
     }
     put(screen, kMainSources, kMenuLineWidth, "1  SD", false);

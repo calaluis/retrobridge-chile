@@ -257,7 +257,7 @@ async function status(){if(!tok)return;try{const s=await (await get("/api/status
 stat="encendida "+(s.uptime_ms/1000).toFixed(0)+" s \u00b7 Wi-Fi "+s.wifi+" \u00b7 b\u00fafer "+(s.next-s.oldest)+"/"+s.capacity+
 " \u00b7 descartadas "+s.dropped+" \u00b7 cortadas "+s.truncated+" \u00b7 captura m\u00e1x "+s.max_capture_us+" \u00b5s ("+s.captures+" l\u00edneas) \u00b7 tarea SIO m\u00e1x "+
 s.sio_max_capture_us+" \u00b5s ("+s.sio_captures+") \u00b7 cerrojo retenido m\u00e1x "+s.lock_hold_max_us+" \u00b5s, espera m\u00e1x "+s.lock_wait_max_us+
-" \u00b5s \u00b7 RAM libre "+s.heap_free+" B (m\u00edn "+s.heap_min+")";$("st").textContent=stat}catch(_){}}
+" \u00b5s \u00b7 RAM libre "+s.heap_free+" B (m\u00edn "+s.heap_min+")"+(s.http_stack_free_min?" \u00b7 pila HTTP libre m\u00edn "+s.http_stack_free_min+" B":"");$("st").textContent=stat}catch(_){}}
 $("pause").onclick=()=>{paused=!paused;$("pause").textContent=paused?"Seguir":"Pausar";if(!paused)poll()};
 $("exp").onclick=()=>{const head="# RetroBridge registros, exportado "+new Date().toISOString()+"\n# "+(stat||"sin estado")+"\n";
 const b=new Blob([head+all.map(fmt).join("\n")+"\n"],{type:"text/plain"});const a=document.createElement("a");

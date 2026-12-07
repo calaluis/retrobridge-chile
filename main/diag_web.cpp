@@ -90,6 +90,7 @@ bool g_started = false;           // the network task only
 char g_out[4096];                 // the HTTP task only: one response at a time
 rb::diag::PanelSlot g_panel;      // panel-control-web E1: written by the SIO task only, read by the HTTP task
 rb::diag::PanelState g_panelRead; // the HTTP task only: the last copy read from g_panel
+std::atomic<uint32_t> g_httpStackFreeMin{0};  // plan E1 section 3: written by the HTTP task, read by the summary
 std::atomic<bool> g_serving{false};  // set once the server listens; read by the SIO task
 
 void yieldToOthers() { taskYIELD(); }
@@ -308,7 +309,8 @@ rb::diag::StatusInfo currentStatus()
                                 g_capture.sioCaptures(),
                                 g_capture.sioMaxCaptureUs(),
                                 g_lock.holdMaxUs(),
-                                g_lock.waitMaxUs()};
+                                g_lock.waitMaxUs(),
+                                g_httpStackFreeMin.load(std::memory_order_relaxed)};
 }
 
 // Every 30 s, one line with every measure when one of the maxima, the drops or the cuts changed: the log (and
@@ -390,6 +392,8 @@ esp_err_t serve(httpd_req_t* req)
             request.redactor = &g_redactor;
         }
     }
+    // On the HTTP task: its stack's high-water mark so far (bytes in ESP-IDF), /api/dir with TNFS included.
+    g_httpStackFreeMin.store(static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)), std::memory_order_relaxed);
     const rb::diag::StatusInfo status = currentStatus();
     const rb::diag::DiagApi::Response response = g_api.handle(request, status, g_out, sizeof g_out);
     std::memset(token, 0, sizeof token);

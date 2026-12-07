@@ -97,7 +97,7 @@ DiagApi::Request apiRequest(const char* path, const char* query = nullptr, const
     return DiagApi::Request{path, query, token, true, kLocalPeer, g_fakeNow};
 }
 
-StatusInfo someStatus() { return StatusInfo{5000000, 120000, 90000, "connected", 7, 42, 3, 15, 4, 6}; }
+StatusInfo someStatus() { return StatusInfo{5000000, 120000, 90000, "connected", 7, 42, 3, 15, 4, 6, 2345}; }
 
 }  // namespace
 
@@ -645,7 +645,8 @@ void test_api_status_is_json_and_reads_nothing_else(void)
     TEST_ASSERT_NOT_NULL(std::strstr(out, "\"sio_captures\":3"));
     TEST_ASSERT_NOT_NULL(std::strstr(out, "\"sio_max_capture_us\":15"));
     TEST_ASSERT_NOT_NULL(std::strstr(out, "\"lock_hold_max_us\":4"));
-    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"lock_wait_max_us\":6"));
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"lock_wait_max_us\":6,"));
+    TEST_ASSERT_NOT_NULL(std::strstr(out, "\"http_stack_free_min\":2345,"));  // plan E1 section 3
     TEST_ASSERT_NOT_NULL(std::strstr(out, "\"heap_free\":120000"));
     TEST_ASSERT_EQUAL_CHAR('{', out[0]);
     TEST_ASSERT_EQUAL_CHAR('}', out[r.length - 1]);
@@ -918,6 +919,7 @@ void test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key(void)
     TEST_ASSERT_NOT_NULL(std::strstr(page, "aria-disabled"));
     // The logs viewer stands apart: it never reads the panel state.
     TEST_ASSERT_NULL(std::strstr(rb::diag::logsPage(), "/api/state"));
+    TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "pila HTTP libre m\\u00edn \"+s.http_stack_free_min+\" B\""));
     TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "/api/logs"));
     TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "solo en la RAM"));
     // T4: the title, the buttons, the filters and the status stay in view while the lines scroll (sticky under

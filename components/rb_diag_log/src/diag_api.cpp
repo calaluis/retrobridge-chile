@@ -197,10 +197,10 @@ std::size_t DiagApi::formatStatus(const StatusInfo& s, char* out, std::size_t ca
         ",\"wifi\":\"%s\",\"capacity\":%" PRIu32 ",\"next\":%" PRIu32 ",\"oldest\":%" PRIu32 ",\"dropped\":%" PRIu32
         ",\"truncated\":%" PRIu32 ",\"captures\":%" PRIu32 ",\"max_capture_us\":%" PRIu32 ",\"sio_captures\":%" PRIu32
         ",\"sio_max_capture_us\":%" PRIu32 ",\"lock_hold_max_us\":%" PRIu32 ",\"lock_wait_max_us\":%" PRIu32
-        ",\"requests\":%" PRIu32 ",\"refused\":%" PRIu32 "}",
+        ",\"http_stack_free_min\":%" PRIu32 ",\"requests\":%" PRIu32 ",\"refused\":%" PRIu32 "}",
         s.uptimeUs / 1000u, s.heapFree, s.heapMin, wifi, r.capacity, r.nextSeq, r.oldestSeq, r.dropped, r.truncated,
-        s.captures, s.maxCaptureUs, s.sioCaptures, s.sioMaxCaptureUs, s.lockHoldMaxUs, s.lockWaitMaxUs, requests_,
-        refused_);
+        s.captures, s.maxCaptureUs, s.sioCaptures, s.sioMaxCaptureUs, s.lockHoldMaxUs, s.lockWaitMaxUs,
+        s.httpStackFreeMin, requests_, refused_);
     if (n <= 0 || cap == 0) {
         return 0;
     }

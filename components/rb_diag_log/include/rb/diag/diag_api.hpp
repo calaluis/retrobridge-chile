@@ -40,6 +40,9 @@ struct StatusInfo {
     uint32_t sioMaxCaptureUs;
     uint32_t lockHoldMaxUs;    // the longest hold of the ring's critical section
     uint32_t lockWaitMaxUs;    // the longest wait to enter it
+    // Plan E1 section 3: the HTTP server task's stack never used so far (uxTaskGetStackHighWaterMark, bytes),
+    // read on that task before each answer; 0 until the first request.
+    uint32_t httpStackFreeMin = 0;
 };
 
 // One log line with every measure, for the periodic summary: the exported text keeps the evidence.

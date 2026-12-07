@@ -1,7 +1,7 @@
 ---
 author: Calaluis
 branch: feat/panel-web-e0
-status: in-review
+status: merged-partial
 ---
 # Panel web E0: diagnóstico web también en `menu-sio` (panel-control-web E0)
 
@@ -94,3 +94,13 @@ en los tres firmwares tras el reinicio por RTS del cable USB.
 
 Revisión independiente del PR #137; no se fusiona antes. Después, el plan de E1 con su presupuesto de memoria y
 la evaluación de IRAM. T2b solo tras una decisión escrita del responsable sobre R2, R6 y R7.
+
+## Cierre del incremento (2026-12-07)
+
+- PR #137 aprobado y fusionado por el responsable: `main` `2247901`. Revisión independiente N2 favorable condicionada,
+  con sus dos correcciones en `de7f0d5`.
+- **E0 no está completamente validado.** Validado en banco por USB: CA1, CA2, CA3 en la página `/logs` y memoria
+  (aceptada por el responsable en ese alcance). Sigue pendiente:
+  - T2b: CA11 y la comparación física SIO contra `a07e417`, solo tras una decisión escrita sobre R2, R6 y R7;
+  - CA3 de la exportación de registros (`/api/logs`, `/api/status`);
+  - la lectura de memoria en reposo de 5 min sin token.

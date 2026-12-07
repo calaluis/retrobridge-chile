@@ -61,9 +61,30 @@ Simulador local: 34 entradas, página 1 (1–20) y 2 (21–34), ida y vuelta; me
 al arrancar `internal` 74 571 B, `min8` 1 944 528 B, dentro de los topes. H1 en la placa (`48313fc`, `/logs`):
 pila HTTP libre mínima 2 672 B, tope ≥ 1 024 B.
 
+### Revisión N2: medidas finales (H3) y estado de H1–H5
+
+Implementación final `3e42a46` (CI 47942036552), frente a E0 (`2e7ba14` y `133e10c`):
+
+| Paquete | Imagen | Frente a E0 (tope 48 KiB = 49 152 B) | DRAM | IRAM |
+|---|---|---|---|---|
+| `menu-sio` | 1 275 296 B | +36 528 B | 117 059 B (+1 552) | 119 267 B (+0) |
+| `menu-sio-cinta` | 1 275 712 B | +36 576 B | 117 059 B (+1 552) | 119 267 B (+0) |
+
+| Memoria en la placa (`menu-sio`) | `internal` (≥ 74 000 al arrancar, ≥ 73 000 tras uso) | `min8` (≥ 1 920 000) |
+|---|---|---|
+| `fd28fe1` tras 50 exploraciones y el uso del responsable | 74 539 B | 1 937 496 B (`free8` vuelve a 1 956 239) |
+| `3e42a46` al arrancar | 74 571 B | 1 944 528 B |
+
+- H1: hecho (`da9ba10`), 2 672 B en la placa.
+- H2: la memoria se recupera tras las 50 exploraciones; falta el resumen de la consola del responsable.
+- H3: esta sección.
+- H4: falta la ubicación del archivo exportado para revisarlo sin IP, MAC, SSID ni clave.
+- H5: **pendiente expreso** por decisión del responsable (2026-12-07): sin recorrido en teléfono en E1.
+
 ### Pendiente fuera de E1
 
-- Recorrido en teléfono y UI-A11 con carga simultánea en el 65XE: no registrados por separado en este FTD.
+- Recorrido en teléfono (H5 de N2): pendiente expreso del responsable.
+- UI-A11 con carga simultánea en el 65XE, CA11 y validación SIO: pendientes, se mantienen.
 - `menu-sio-cinta` no se flasheó en E1 (regla: solo `menu-sio` antes de T9b).
 - El arranque informa «OtherWatchdog» tras el reinicio por USB, también en cargas anteriores; `panics 0`.
 

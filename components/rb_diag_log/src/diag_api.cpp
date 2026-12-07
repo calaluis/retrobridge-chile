@@ -303,6 +303,8 @@ DiagApi::Response DiagApi::handle(const Request& request, const StatusInfo& stat
             return empty(504);
         case DirResult::Unavailable:
             return empty(503);
+        case DirResult::TooLarge:
+            return empty(507);
         }
         const std::size_t n = formatDir(work.query, work.page, out, cap);
         if (n == 0) {

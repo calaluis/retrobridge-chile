@@ -19,7 +19,8 @@ if(CONFIG_RB_MENU_SIO)
          "cassette_ports.cpp"  # menu-cinta T9a.7: the atomics of the cassette ports, checked alone in CI
          "sio_disk_line.cpp"  # menu-cinta T9a.7b: the disk's park/resume over the menu's UART2
          "diag_web.cpp"  # diag-web: the log panel; empty without CONFIG_RB_DIAG_WEB
-         "panel_build.cpp")  # panel-control-web E1: the panel state from the menu (host-tested)
+         "panel_build.cpp"  # panel-control-web E1: the panel state from the menu (host-tested)
+         "panel_tnfs.cpp")  # panel-control-web E1 rev. 4: TNFS folders for the explorer (host-tested)
 endif()
 
 idf_component_register(

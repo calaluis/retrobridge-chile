@@ -51,6 +51,13 @@ public:
 
     // Starts a page for `query`; `tapes` lets .cas through. `redactor` may be null (no redaction check).
     void reset(const DirQuery& query, bool tapes, const Redactor* redactor) noexcept;
+    // Forgets the entries offered so far, keeping the query (a listing that starts over).
+    void restart() noexcept
+    {
+        count_ = 0;
+        total_ = 0;
+        later_ = 0;
+    }
     // One entry of the folder, in any order ("." and ".." are dropped by the filter).
     void offer(const char* name, std::size_t length, bool dir) noexcept;
 
@@ -77,8 +84,9 @@ private:
 int compareEntries(const char* a, bool aDir, const char* b, bool bDir) noexcept;
 
 // NoSource, NotFound: 404. NoResponse (a TNFS server that does not answer): 504. Unavailable (no panel state yet,
-// a read error in the middle of the folder, no memory): 503, try again.
-enum class DirResult { Ok, NoSource, NotFound, NoResponse, Unavailable };
+// a read error in the middle of the folder, no memory): 503, try again. TooLarge (a TNFS folder with more
+// possible subfolders than the lister can hold): 507.
+enum class DirResult { Ok, NoSource, NotFound, NoResponse, Unavailable, TooLarge };
 
 // The firmware's side: lists `path` of source `src` into `page` (offer() for each entry). Runs on the HTTP task.
 class DirSource {

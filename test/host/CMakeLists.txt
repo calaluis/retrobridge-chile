@@ -156,6 +156,10 @@ rb_add_host_test(test_panel_state diagnostics/test_panel_state.cpp)
 target_link_libraries(test_panel_state PRIVATE rb_diag_log)
 rb_add_host_test(test_dir_listing diagnostics/test_dir_listing.cpp)
 target_link_libraries(test_dir_listing PRIVATE rb_diag_log)
+# panel-control-web E1 rev. 4, T3d: TNFS folders for the explorer, against FakeTnfsServer.
+rb_add_host_test(test_panel_tnfs diagnostics/test_panel_tnfs.cpp ${rb_root}/main/panel_tnfs.cpp)
+target_include_directories(test_panel_tnfs PRIVATE ${rb_root}/main)
+target_link_libraries(test_panel_tnfs PRIVATE rb_diag_log rb_net_tnfs)
 rb_add_host_test(test_panel_slot diagnostics/test_panel_slot.cpp)
 target_link_libraries(test_panel_slot PRIVATE rb_diag_log)
 # The seqlock with two real threads: run under ThreadSanitizer in the CI.

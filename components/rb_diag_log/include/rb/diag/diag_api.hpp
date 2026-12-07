@@ -74,7 +74,7 @@ public:
     };
 
     struct Response {
-        int status;            // 200, 400, 401, 403, 404, 414, 429, 503 or 504
+        int status;            // 200, 400, 401, 403, 404, 414, 429, 503, 504 or 507
         const char* type;      // the Content-Type
         const char* body;      // `out`, or the static page for /logs
         std::size_t length;    // bytes of body

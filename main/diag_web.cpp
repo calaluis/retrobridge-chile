@@ -32,6 +32,9 @@
 #include "rb/diag/log_ring.hpp"
 #include "rb/diag/panel_slot.hpp"
 #include "rb/diag/redactor.hpp"
+#include "panel_tnfs.hpp"
+#include "rb/net_tnfs/tnfs_client.hpp"
+#include "udp_tnfs_port.hpp"
 #include "wifi_station.hpp"
 
 namespace rb::menusio::diagweb {
@@ -91,15 +94,46 @@ std::atomic<bool> g_serving{false};  // set once the server listens; read by the
 
 void yieldToOthers() { taskYIELD(); }
 
-// The explorer (E1 revision 4, plan 2.3): reads folders of the microSD from the HTTP task, only after the token
-// check (DiagApi calls it). FATFS serializes with its own lock; a folder is read once per page, in one pass,
-// and closed. Names only: no file is opened. TNFS sources (2..) come in T3d.
+// The TNFS client's clock on the HTTP task.
+class EspTnfsClock final : public rb::net_tnfs::TnfsClock {
+public:
+    uint64_t nowMicros() const override { return static_cast<uint64_t>(esp_timer_get_time()); }
+    void sleepUntil(uint64_t micros) override
+    {
+        const uint64_t now = nowMicros();
+        if (micros > now) {
+            const TickType_t ticks = pdMS_TO_TICKS((micros - now + 999) / 1000);
+            vTaskDelay(ticks > 0 ? ticks : 1);
+        }
+    }
+};
+
+// One TNFS listing (T3d), on the heap only while it runs (plan 3): the explorer's own name lookup, socket and
+// client, never the menu's. Every wait of the client ends at `deadlineUs` (DeadlinePort).
+struct TnfsRequest {
+    explicit TnfsRequest(uint64_t deadlineUs) noexcept : deadline(udp, clock, deadlineUs), client(deadline, clock) {}
+    rb::host::SystemNameResolver resolver;
+    rb::host::UdpTnfsPort udp{resolver};
+    EspTnfsClock clock;
+    rb::menusio::DeadlinePort deadline;
+    rb::net_tnfs::TnfsClient client;
+    rb::menusio::TnfsPageLister lister;
+};
+
+// The explorer (E1 revision 4, plan 2.3), from the HTTP task, only after the token check (DiagApi calls it).
+// Source 1, the microSD: FATFS serializes with its own lock; a folder is read once per page, in one pass, and
+// closed. Sources 2.., the TNFS servers of the menu, by the name the panel state holds (never one from the
+// request): READDIR and STAT within TnfsPageLister::kBudgetUs, then UMOUNT without waiting. Names only: no file
+// is opened anywhere.
 class PanelDirs final : public rb::diag::DirSource {
 public:
     rb::diag::DirResult list(unsigned src, const char* path, rb::diag::DirPage& page) noexcept override
     {
         if (!known) {
             return rb::diag::DirResult::Unavailable;  // no panel state yet: try again
+        }
+        if (src >= 2) {
+            return listTnfs(src, path, page);
         }
         if (src != 1 || !sdPresent) {
             return rb::diag::DirResult::NoSource;
@@ -118,8 +152,37 @@ public:
         closedir(dir);
         return failed ? rb::diag::DirResult::Unavailable : rb::diag::DirResult::Ok;
     }
-    bool known = false;      // the panel state of this request was read
+    bool known = false;      // the panel state of this request was read (g_panelRead)
     bool sdPresent = false;  // from it
+
+private:
+    static rb::diag::DirResult listTnfs(unsigned src, const char* path, rb::diag::DirPage& page) noexcept
+    {
+        const unsigned count = g_panelRead.sourceCount < rb::diag::PanelState::kSources
+                                   ? g_panelRead.sourceCount
+                                   : static_cast<unsigned>(rb::diag::PanelState::kSources);
+        if (src > count) {
+            return rb::diag::DirResult::NoSource;
+        }
+        const char* server = g_panelRead.sources[src - 1];
+        if (server[0] == '\0') {
+            return rb::diag::DirResult::NoSource;
+        }
+        const uint64_t deadline = nowUs() + rb::menusio::TnfsPageLister::kBudgetUs;
+        std::unique_ptr<TnfsRequest> tnfs(new (std::nothrow) TnfsRequest(deadline));
+        if (tnfs == nullptr) {
+            return rb::diag::DirResult::Unavailable;
+        }
+        if (!tnfs->udp.open(server).ok()) {  // the name does not resolve, or no socket
+            return rb::diag::DirResult::NoResponse;
+        }
+        const rb::diag::DirResult result = tnfs->lister.list(tnfs->client, tnfs->clock, deadline, path, page);
+        if (tnfs->client.mounted()) {
+            tnfs->client.umountWithoutWaiting();  // one datagram: the server's session ends
+        }
+        tnfs->udp.close();
+        return result;
+    }
 };
 PanelDirs g_dirs;  // the HTTP task only
 
@@ -128,6 +191,8 @@ struct DirRequest {
     char query[512];  // CONFIG_HTTPD_MAX_URI_LEN: a longer URI never reaches the handler
     rb::diag::DirWork work;
 };
+// Plan 3: at most 6 KB of heap per /api/dir request, both blocks together (a TNFS page holds both).
+static_assert(sizeof(DirRequest) + sizeof(TnfsRequest) <= 6144, "the explorer's heap budget (plan 3)");
 
 // The signal of the access point, for /api/state. Only the RSSI leaves this function: the record (SSID, BSSID)
 // is wiped before it returns.
@@ -242,6 +307,7 @@ const char* statusLine(int code)
     case 404: return "404 Not Found";
     case 414: return "414 URI Too Long";
     case 429: return "429 Too Many Requests";
+    case 507: return "507 Insufficient Storage";
     case 504: return "504 Gateway Timeout";
     default: return "503 Service Unavailable";
     }

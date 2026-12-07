@@ -131,11 +131,14 @@ Cinta en 1/347 por el `R` anterior, sin volver a montar.
   la carga, abierto desde la PR #124; no se atribuye a `R` ni se descarta un problema del archivo.
 - Intento 2 (`T7h.log`, SHA-256 `bda08990…`): un `.cas` corto que el responsable sabe que carga, sin reiniciar
   la FujiNet. Consola: cinta de un segmento FSK en curso; a los 138,8 s `65XE off` a mitad
-  (`cuts 1 (… motor 1 …)`, el corte por MOTOR); a los 141,5 s `65XE on`. Después, el responsable pulsó `R` y
-  cargó otra vez: **«Loaded completely»**.
-- Límites: la grabación solo cubre 160 s (ni `R` ni la segunda carga quedan en la consola) y, con un solo
-  segmento, `cas status` no puede mostrar el rebobinado por posición. El nombre del archivo tampoco quedó en
-  la consola. La evidencia de `R` → carga entera es la observación del responsable.
+  (`cuts 1 (… motor 1 …)`, el corte por MOTOR); a los 141,5 s `65XE on`; después, `R`.
+  (Corrección: un primer «Loaded completely» del responsable se anotó en `3e06567` antes de la carga tras `R`,
+  que aún no se había hecho.)
+- Paso 4, carga tras `R` (`T7i.log`, SHA-256 `31b32d3d…`): la cinta en `segment 1/1, fsk, motor on` hasta
+  ~210 s; luego `gap, motor off, cuts 2 (… motor 2 …)`: el Atari apagó MOTOR al terminar. Resultado en
+  pantalla: **el juego cargó entero** (el responsable).
+- Límites: la grabación de `T7h` solo cubre 160 s (el `R` no queda en la consola) y, con un solo segmento,
+  `cas status` no puede mostrar el rebobinado por posición. El nombre del archivo no quedó en la consola.
 
 ## Evidencia (fuera del repo)
 

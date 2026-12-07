@@ -56,6 +56,9 @@ public:
     }
     void eject() noexcept override { ++ejects; }
     bool gatesOpen() const noexcept override { return gates; }
+    // control-rebobinado-cas T1: the menu does not rewind yet (the key comes with T3).
+    bool rewind() noexcept override { return false; }
+    rb::host::RewindState pollRewind() noexcept override { return rb::host::RewindState::Idle; }
 
     TapeState result = TapeState::Ready;
     int pendingFor = 1;

@@ -21,6 +21,17 @@ enum class TapeState : uint8_t {
     Unconfirmed,
 };
 
+// control-rebobinado-cas T1: the result of a rewind. Rewound only when the cassette said it rewound
+// the tape on C:; the tape on C: never changes with a rewind.
+enum class RewindState : uint8_t {
+    Idle,     // no rewind in progress, or its result was already handed out
+    Pending,  // asked, the cassette has not answered yet
+    Rewound,  // the tape on C: is back at its beginning
+    NoTape,   // the cassette holds no tape
+    MotorOn,  // MOTOR was on when the cassette ran it: the tape plays and stays where it is
+    Failed,   // no reply in time, another tape named, or a reply that confirms nothing
+};
+
 class TapeDeck {
 public:
     TapeDeck(const TapeDeck&) = delete;
@@ -37,6 +48,11 @@ public:
     // True if this package may play a tape (M3a and H4 approved): without them a tape can be
     // put on C: but never plays (AC8).
     virtual bool gatesOpen() const noexcept = 0;
+    // Asks for the tape on C: to go back to its beginning, mounted as it is. False: busy (a load,
+    // an eject or a rewind in flight, or a result not yet handed out), nothing asked.
+    virtual bool rewind() noexcept = 0;
+    // The result of the rewind rewind() asked, handed out once; Idle when there is none.
+    virtual RewindState pollRewind() noexcept = 0;
 
 protected:
     TapeDeck() = default;

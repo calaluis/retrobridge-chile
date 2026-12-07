@@ -390,6 +390,10 @@ DRAM estática +1 440 B (≤ +2 048), IRAM +0 B (119 267), imagen +3 800 B. Sin 
 filtro y orden del menú; página de 20 por cursor; `sd_mb` y `rssi` en `/api/state`. Panel de 3 lentes, ronda 1: 414,
 503 sin estado o con error a mitad de carpeta, 400 para una ruta que el redactor cambiaría. CI 47887247632 en verde.
 
+**Hecho T4 (2026-12-07, `f9c4bc3`, `91ea143`, `2ab0818`):** banco USB con flash autorizado en cada carga; recorrido del
+responsable aceptado; `internal` ≥ 74 575 B y `min8` ≥ 1 935 004 B en todas las medidas; `/logs` anclado y `C:` en
+ambos paquetes por pedido del responsable. Evidencia en `02-DOCS/wiki/ftd/panel-control-web-e1.md`.
+
 **Hecho T3e (2026-12-07, `970df35` + `a3a7a61` + `a7a5cc3`):** vistas de solo lectura: rutas `#microsd/…` y
 `#fuentes/<n>/…`, explorador con migas, «Subir» y «Más» por cursor, etiquetas ATR/XEX/CAS, textos por código,
 reintento (2 s; 10 s tras 504; nunca 400/404/414/507), carpeta olvidada al dejarla; capacidad de la microSD; señal

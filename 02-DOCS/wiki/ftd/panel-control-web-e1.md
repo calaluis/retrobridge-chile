@@ -76,11 +76,14 @@ Implementación final `3e42a46` (CI 47942036552), frente a E0 (`2e7ba14` y `133e
 | `3e42a46` al arrancar | 74 571 B | 1 944 528 B |
 
 - H1: hecho (`da9ba10`), 2 672 B en la placa.
-- H2: la memoria se recupera tras las 50 exploraciones; falta el resumen de la consola del responsable.
+- H2: hecho en `3e42a46` (2026-12-07). El responsable corrió 50 `/api/dir` desde la consola del navegador con su
+  sesión: `{200: 50}`. Medida por USB sin reiniciar, después: `free8` 1 956 223 B (al arrancar 1 956 263: se
+  recupera), `min8` 1 928 780 B (≥ 1 920 000), `internal` 74 527 B (≥ 73 000). Los avisos `runtime.lastError` de
+  la consola vienen de una extensión del navegador, no del panel.
 - H3: esta sección.
-- H4: en Descargas no hay exportación de E1. La última (`retrobridge-registros-2026-11-30T23-56-02-081Z.txt`,
-  anterior a E1) da 0 IPv4 y 0 MAC por patrón, con `<oculto>` y `x.x.x.x`; no acredita E1. Pendiente: el
-  responsable exporta de nuevo desde `/logs` de `3e42a46` y se repite el conteo (solo cuentas, sin mostrar líneas).
+- H4: hecho (CA3). Exportación de `3e42a46`: `retrobridge-registros-2026-12-07T23-37-54-487Z.txt`, 37 líneas.
+  Conteo por patrón: 0 IPv4, 0 MAC; la red sale `<oculto>`, la clave solo como longitud, las IP como `x.x.x.x`
+  (4). Su línea de estado: pila HTTP libre mín 2 576 B (≥ 1 024).
 - H5: **pendiente expreso** por decisión del responsable (2026-12-07): sin recorrido en teléfono en E1.
 
 ### Pendiente fuera de E1

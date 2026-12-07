@@ -77,7 +77,10 @@ Cinta en 1/347 por el `R` anterior, sin volver a montar.
   las dos con `cuts 0` y una ráfaga SIO del Atari. La única carga desde un montaje nuevo (sin `R`) pasó
   esos segmentos y recorrió la cinta entera (346/347).
 - En el código, `CassettePlayer::rewind` deja el reproductor como `load` (segmento, fase, velocidad), salvo los
-  contadores FSK. Esa diferencia no explica el fallo por sí sola; falta una carga de control sin `R`.
+  contadores FSK. Esa diferencia no explica el fallo por sí sola.
+- **Control (observación del responsable, sin registro de consola hoy):** desmontando y volviendo a montar el
+  `.cas`, sin `R`, la carga también da BOOT ERROR. El fallo no depende de `R`: es el fallo de carga anterior
+  (#126), fuera de esta spec. La cláusula de CA1 «el juego carga entero» queda bloqueada por ese fallo.
 - Un intento no es una tasa y no atribuye causa. El cuadro (BOOT ERROR temprano, `cuts 0`, ráfaga SIO) se parece
   al registrado con `23fa062` (#126, rama sin fusionar), que ocurrió sin rebobinar.
 - **P1 confirmada dos veces:** apagar el 65XE no rebobina (346/347 y 11/347).

@@ -898,7 +898,7 @@ void test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key(void)
     TEST_ASSERT_NOT_NULL(std::strstr(page, "async function poll(){clearTimeout(timer);if(!tok||busy)return;const g=gen;busy=true;"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "if(g!==gen){if(tok)poll();return}if(!tok)return;"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "timer=setTimeout(poll,2000)}"));
-    TEST_ASSERT_NOT_NULL(std::strstr(page, "function start(){st=null;err=\"\";render();poll()}"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "function start(){st=null;err=\"\";ex=null;render();poll()}"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "a.classList.toggle(\"on\",k===v)"));  // UI-A2: the active entry
     const char* logs = rb::diag::logsPage();
     TEST_ASSERT_NOT_NULL(std::strstr(logs, "async function poll(){clearTimeout(timer);if(paused||!tok||busy)return;const g=gen;busy=true;"));
@@ -917,6 +917,46 @@ void test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key(void)
     TEST_ASSERT_NULL(std::strstr(rb::diag::logsPage(), "/api/state"));
     TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "/api/logs"));
     TEST_ASSERT_NOT_NULL(std::strstr(rb::diag::logsPage(), "solo en la RAM"));
+}
+
+// ---- T3e: the read-only views (plan revision 4, section 2.3) --------------------------------------------------
+void test_the_views_explore_folders_read_only(void)
+{
+    const char* page = rb::diag::panelPage();
+    // Routes: #microsd/a/b and #fuentes/<n>/a/b, each part percent-encoded; the folder is asked of /api/dir.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"/api/dir?src=\"+src+\"&path=\"+encodeURIComponent("));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "parts.map(x=>\"/\"+encodeURIComponent(x))"));
+    // "Mas" asks for the page after the last entry (the cursor), never an offset.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "q+=\"&after=\"+encodeURIComponent((l.dir?\"d:\":\"f:\")+l.name)"));
+    TEST_ASSERT_NULL(std::strstr(page, "from="));
+    // An answer for a folder left behind, or after logout, is dropped.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(g!==gen||ex!==e)return;"));
+    // Each error code has its own words.
+    for (const char* words : {"400:\"Ruta no v\\u00e1lida\"", "404:\"Carpeta no encontrada\"", "414:\"Ruta demasiado larga\"",
+                              "503:\"No disponible, reintentando\"", "504:\"El servidor no responde\"",
+                              "507:\"Carpeta con demasiadas subcarpetas para el panel\""}) {
+        TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(page, words), words);
+    }
+    assertInOrder(page, {"\"\\u2191 Subir\"", "\"M\\u00e1s\""});
+    // Wi-Fi: words and bars from the RSSI; never the network name, IP or MAC.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "r>=-55?[\"Excelente\",4]:r>=-67?[\"Buena\",3]:r>=-75?[\"Regular\",2]:[\"D\\u00e9bil\",1]"));
+    for (const char* banned : {"ssid", "s.ip", "s.mac"}) {
+        TEST_ASSERT_NULL_MESSAGE(std::strstr(page, banned), banned);
+    }
+    // Each view names only what is still missing, with its stage.
+    for (const char* later : {"Montar y expulsar llegan en E2.", "llegan en E3.", "Subir y borrar archivos llegan en E4.",
+                              "Cambiar la red llega en E5."}) {
+        TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(page, later), later);
+    }
+    // Read-only: no buttons but the shell's (menu, Entrar); no write method.
+    std::size_t buttons = 0;
+    for (const char* at = page; (at = std::strstr(at, "<button")) != nullptr; ++at) {
+        ++buttons;
+    }
+    TEST_ASSERT_EQUAL_size_t(2, buttons);
+    for (const char* banned : {"method:", "POST", "PUT", "DELETE"}) {
+        TEST_ASSERT_NULL_MESSAGE(std::strstr(page, banned), banned);
+    }
 }
 
 int main(void)
@@ -956,5 +996,6 @@ int main(void)
     RUN_TEST(test_both_pages_share_the_shell_of_the_mockup);
     RUN_TEST(test_no_page_has_html_sinks_external_resources_or_the_token);
     RUN_TEST(test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key);
+    RUN_TEST(test_the_views_explore_folders_read_only);
     return UNITY_END();
 }

@@ -122,25 +122,63 @@ constexpr const char kPanel[] = RB_PAGE_HEAD("RetroBridge panel") RB_SHELL_CSS R
 .ro{display:block;color:var(--warn);font-size:12px}.full .dv{text-align:left}
 .rows .row{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}.rows .row:first-child{border-top:0}
 .val{margin-top:4px}
+.go{display:flex;align-items:center;gap:8px;flex:1;color:inherit;text-decoration:none}.go:hover .fn,.go:focus .fn{text-decoration:underline}
+.fn{flex:1;overflow-wrap:anywhere}.tag{font-size:11px;font-weight:600;padding:1px 6px;border:1px solid var(--line);border-radius:6px;color:var(--mut)}
+.crumbs{margin:4px 0 8px;overflow-wrap:anywhere}.crumbs a,.up,.more{color:var(--acc)}.up,.more{display:inline-block;margin:4px 0 8px}
+.bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px;vertical-align:middle}.bars i{width:4px;background:var(--line);border-radius:1px}
+.bars i:nth-child(1){height:25%}.bars i:nth-child(2){height:50%}.bars i:nth-child(3){height:75%}.bars i:nth-child(4){height:100%}.bars i.on{background:var(--ok)}
 )CSS" "</style></head><body>" RB_SHELL_SPRITE R"HTML(<div id="view"></div><footer id="foot">RetroBridge</footer>)HTML"
     RB_PAGE_END R"JS(
 const WIFI={connected:["Conectado","ok"],connecting:["Conectando","warn"],no_file:["Sin configurar","warn"],
 bad_file:["Configuraci\u00f3n inv\u00e1lida","warn"],failed:["Fall\u00f3 la conexi\u00f3n","warn"],no_network:["Sin red","warn"],bad_key:["Clave incorrecta","warn"]};
 const STAGE={unidades:"E2",fuentes:"E3",microsd:"E4",wifi:"E5"};
-let st=null,err="",timer=0,busy=false;
-const view=()=>{const v=location.hash.slice(1);return STAGE[v]?v:"panel"};
+const LATER={unidades:"Montar y expulsar llegan en E2.",fuentes:"Agregar, editar y borrar fuentes llegan en E3.",
+microsd:"Subir y borrar archivos llegan en E4.",wifi:"Cambiar la red llega en E5."};
+const ERR={400:"Ruta no v\u00e1lida",404:"Carpeta no encontrada",414:"Ruta demasiado larga",
+503:"No disponible, reintentando",504:"El servidor no responde",507:"Carpeta con demasiadas subcarpetas para el panel"};
+let st=null,err="",timer=0,busy=false,ex=null;
+function route(){const p=location.hash.slice(1).split("/"),v=STAGE[p[0]]?p[0]:"panel";let src=0,path=[];
+if(v==="microsd"){src=1;path=p.slice(1)}else if(v==="fuentes"&&p.length>1){src=parseInt(p[1],10)||0;path=p.slice(2)}
+path=path.map(x=>{try{return decodeURIComponent(x)}catch(_){return ""}}).filter(x=>x);return{v,src,path}}
+function link(v,parts){return "#"+v+parts.map(x=>"/"+encodeURIComponent(x)).join("")}
 function card(lbl,icon,val,cls){const c=el("div","card"),h=el("div","lbl");h.append(ic(icon)," "+lbl);c.append(h,el("div","val "+cls,val));return c}
 function wifiWord(s){return WIFI[s.wifi]||[s.wifi,"warn"]}
+function kind(n){const m=/\.(atr|xex|cas)$/i.exec(n);return m?m[1].toUpperCase():""}
 function drive(d,full){const c=el("div","card drv"+(full?" full":"")),l=el("span","dn");l.append(ic("i-disc"),el("b",null,"D"+d.n+":"));
-const v=el("span","dv",d.present?d.name:"Vac\u00eda");if(d.present&&d.ro)v.append(el("span","ro","solo lectura"));c.append(l,v);return c}
+const v=el("span","dv",d.present?d.name:"Vac\u00eda");if(d.present&&full&&kind(d.name))v.append(" ",el("span","tag",kind(d.name)));
+if(d.present&&d.ro)v.append(el("span","ro","solo lectura"));c.append(l,v);return c}
 function tapeCard(t){const c=el("div","card drv"),l=el("span","dn");l.append(ic("i-tape"),el("b",null,"C:"));
 const v=el("span","dv",t.mounted?t.name:"Vac\u00eda");if(t.mounted&&t.total>0)v.append(el("span","ro","bloque "+Math.min(t.segment+1,t.total)+"/"+t.total));
 c.append(l,v);return c}
-function sources(s){const c=el("div","card rows");s.sources.forEach((n,i)=>{const r=el("div","row");
-if(i===0)r.append(el("span",null,n));else{const t=el("div");t.append(el("div",null,n),el("div","lbl","Servidor TNFS"));r.append(ic("i-server"),t)}
+function sources(s,links){const c=el("div","card rows");s.sources.forEach((n,i)=>{const r=el("div","row");let w=r;
+if(links){const a=el("a","go");a.href=i===0?"#microsd":link("fuentes",[String(i+1)]);r.append(a);w=a}
+if(i===0)w.append(ic("i-folder"),el("span",null,n));else{const t=el("div");t.append(el("div",null,n),el("div","lbl","Servidor TNFS"));w.append(ic("i-server"),t)}
 c.append(r)});return c}
-function stage(v){return el("p","note","Solo lectura. Las acciones llegan en "+STAGE[v]+".")}
-function render(){const v=view(),root=$("view");root.textContent="";
+function signal(r){return r>=-55?["Excelente",4]:r>=-67?["Buena",3]:r>=-75?["Regular",2]:["D\u00e9bil",1]}
+function bars(n){const b=el("span","bars");b.setAttribute("aria-hidden","true");for(let i=1;i<=4;i++)b.append(el("i",i<=n?"on":null));return b}
+function gb(mb){return (mb/1024).toFixed(1).replace(".",",")+" GB"}
+async function explore(src,path,more){const key=src+"|"+path.join("/");
+if(more){if(!ex||ex.key!==key||ex.loading||!ex.more)return;ex.loading=true;render()}
+else ex={key,entries:[],total:0,more:false,err:"",retry:false,at:0,loading:true};
+const e=ex,g=gen;let q="/api/dir?src="+src+"&path="+encodeURIComponent("/"+path.join("/"));
+if(more&&e.entries.length){const l=e.entries[e.entries.length-1];q+="&after="+encodeURIComponent((l.dir?"d:":"f:")+l.name)}
+try{const j=await (await get(q)).json();if(g!==gen||ex!==e)return;e.entries=e.entries.concat(j.entries);e.total=j.total;e.more=j.more;e.err=""}
+catch(x){if(g!==gen||ex!==e)return;const m=/^HTTP (\d+)$/.exec(x.message);e.err=m?(ERR[m[1]]||x.message):x.message;e.retry=!!m&&m[1]==="503"}
+e.loading=false;e.at=Date.now();render()}
+function explorer(root,r,label){const key=r.src+"|"+r.path.join("/");
+if(!ex||ex.key!==key||(ex.retry&&!ex.loading&&Date.now()-ex.at>=2000))explore(r.src,r.path,false);
+const base=r.src===1?["microsd",[]]:["fuentes",[String(r.src)]],e=ex;
+const crumbs=el("nav","crumbs");crumbs.setAttribute("aria-label","Ruta");const a0=el("a",null,label);a0.href=link(base[0],base[1]);crumbs.append(a0);
+r.path.forEach((p,i)=>{crumbs.append(" \u203a ");const a=el("a",null,p);a.href=link(base[0],base[1].concat(r.path.slice(0,i+1)));crumbs.append(a)});
+root.append(crumbs);if(r.path.length){const up=el("a","up","\u2191 Subir");up.href=link(base[0],base[1].concat(r.path.slice(0,-1)));root.append(up)}
+const c=el("div","card rows");
+for(const x of e.entries){const row=el("div","row");
+if(x.dir){const a=el("a","go");a.href=link(base[0],base[1].concat(r.path,[x.name]));a.append(ic("i-folder"),el("span","fn",x.name));row.append(a)}
+else{const k=kind(x.name);row.append(ic(k==="CAS"?"i-tape":"i-disc"),el("span","fn",x.name),el("span","tag",k))}c.append(row)}
+if(!e.entries.length&&!e.loading&&!e.err)c.append(el("p","note","Carpeta vac\u00eda"));if(c.firstChild)root.append(c);
+root.append(el("p","note",e.loading?"Cargando\u2026":e.err?e.err:e.entries.length+" de "+e.total));
+if(e.more&&!e.loading&&!e.err){const m=el("a","more","M\u00e1s");m.href="#";m.onclick=ev=>{ev.preventDefault();explore(r.src,r.path,true)};root.append(m)}}
+function render(){const r=route(),v=r.v,root=$("view");root.textContent="";
 for(const a of nav.querySelectorAll("a[data-v]")){const k=a.dataset.v,off=!st&&!!STAGE[k];
 a.classList.toggle("on",k===v);if(off){a.setAttribute("aria-disabled","true");a.title="Sin datos de la FujiNet"}else{a.removeAttribute("aria-disabled");a.removeAttribute("title")}}
 const titles={panel:"Panel de control",unidades:"Unidades",fuentes:"Fuentes",microsd:"microSD",wifi:"Wi-Fi"};
@@ -151,19 +189,26 @@ if(v==="panel"){const g=el("div","grid"),w=wifiWord(s);
 g.append(card("Wi-Fi","i-wifi",w[0],w[1]),card("microSD","i-folder",s.sd?"Disponible":"No disponible",s.sd?"ok":"err"));root.append(g);
 root.append(el("h2",null,"Unidades virtuales"));const d=el("div","grid");for(const x of s.drives)d.append(drive(x,false));root.append(d);
 if("tape"in s){root.append(el("h2",null,"Cinta C:"));root.append(tapeCard(s.tape))}
-root.append(el("h2",null,"Fuentes disponibles"));root.append(sources(s))}
-else{root.append(stage(v));
+root.append(el("h2",null,"Fuentes disponibles"));root.append(sources(s,false))}
+else{root.append(el("p","note","Solo lectura. "+LATER[v]));
 if(v==="unidades"){const d=el("div","grid");for(const x of s.drives)d.append(drive(x,true));root.append(d);if("tape"in s){root.append(el("h2",null,"Cinta C:"));root.append(tapeCard(s.tape))}}
-if(v==="fuentes")root.append(sources(s));
-if(v==="microsd")root.append(card("microSD","i-folder",s.sd?"Disponible":"No disponible",s.sd?"ok":"err"));
-if(v==="wifi"){const w=wifiWord(s);root.append(card("Wi-Fi","i-wifi",w[0],w[1]))}}
+if(v==="fuentes"){if(!r.src)root.append(sources(s,true));
+else if(r.src<2||r.src>s.sources.length)root.append(el("p","note","Esa fuente no existe"));
+else{root.append(el("h2",null,s.sources[r.src-1]));explorer(root,r,s.sources[r.src-1])}}
+if(v==="microsd"){const g=el("div","grid");g.append(card("Estado","i-folder",s.sd?"Disponible":"No disponible",s.sd?"ok":"err"));
+if(s.sd&&s.sd_mb)g.append(card("Capacidad","i-folder",gb(s.sd_mb),""));root.append(g);
+if(s.sd){root.append(el("h2",null,"Archivos"));explorer(root,r,"SD")}}
+if(v==="wifi"){const w=wifiWord(s),g=el("div","grid");g.append(card("Estado","i-wifi",w[0],w[1]));
+const c=card("Se\u00f1al","i-wifi","rssi"in s?signal(s.rssi)[0]+" \u00b7 "+s.rssi+" dBm":"Sin dato","");
+if("rssi"in s)c.lastChild.prepend(bars(signal(s.rssi)[1])," ");g.append(c);root.append(g);
+root.append(el("p","note","El nombre de la red, la IP y la MAC no se muestran."))}}
 $("foot").textContent="RetroBridge \u00b7 "+s.package+" \u00b7 "+s.version}
 async function poll(){clearTimeout(timer);if(!tok||busy)return;const g=gen;busy=true;let j=null,x=null;
 try{j=await (await get("/api/state")).json()}catch(e){x=e}finally{busy=false}
 if(g!==gen){if(tok)poll();return}if(!tok)return;
 if(x){st=null;err=x.message==="HTTP 503"?"Estado no disponible, reintentando":x.message}else{st=j;err=""}
 render();if(!document.hidden)timer=setTimeout(poll,2000)}
-function start(){st=null;err="";render();poll()}
+function start(){st=null;err="";ex=null;render();poll()}
 function wake(){poll()}
 window.addEventListener("hashchange",render);
 )JS" RB_SHELL_JS "</script></body></html>\n";

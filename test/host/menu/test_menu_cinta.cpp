@@ -11,6 +11,7 @@
 
 #include "menu_tnfs_rig.hpp"
 #include "rb/menu/cas_tape_deck.hpp"
+#include "rb/menu/control_ops.hpp"
 #include "rb/menu/tape_deck.hpp"
 #include "rb/sio/sio_checksum.hpp"
 #include "rb/sio/sio_codes.hpp"
@@ -56,9 +57,34 @@ public:
     }
     void eject() noexcept override { ++ejects; }
     bool gatesOpen() const noexcept override { return gates; }
-    // control-rebobinado-cas T1: the menu does not rewind yet (the key comes with T3).
-    bool rewind() noexcept override { return false; }
-    rb::host::RewindState pollRewind() noexcept override { return rb::host::RewindState::Idle; }
+    // control-rebobinado-cas T3: rewind() takes the request (unless busy); pollRewind() hands out
+    // rewindSteps in order, then Idle. A fixed array: key() is checked for allocations.
+    bool rewind() noexcept override
+    {
+        ++rewinds;
+        if (rewindBusy) {
+            return false;
+        }
+        rewindNext = 0;
+        return true;
+    }
+    rb::host::RewindState pollRewind() noexcept override
+    {
+        return rewindNext < rewindCount ? rewindSteps[rewindNext++] : rb::host::RewindState::Idle;
+    }
+    void rewindsTo(std::initializer_list<rb::host::RewindState> steps)
+    {
+        rewindCount = 0;
+        for (rb::host::RewindState step : steps) {
+            rewindSteps[rewindCount++] = step;
+        }
+    }
+
+    rb::host::RewindState rewindSteps[4] = {};
+    unsigned rewindCount = 0;
+    unsigned rewindNext = 0;
+    bool rewindBusy = false;
+    int rewinds = 0;
 
     TapeState result = TapeState::Ready;
     int pendingFor = 1;
@@ -1148,6 +1174,152 @@ void test_the_main_screen_has_the_tape_help_line()
     TEST_ASSERT_EQUAL_UINT(rb::host::kMainHelp + 40, rb::host::kMainFooter);
 }
 
+// ---- control-rebobinado-cas T3: R rewinds the tape on C: ----
+
+constexpr uint8_t KR = 0x28;  // R on the Atari keyboard
+
+struct FakeReturn final : rb::host::MenuReturn {
+    void returnToMenu() noexcept override { ++returns; }
+    int returns = 0;
+};
+
+using rb::host::RewindState;
+
+// CA1: R with a tape on C:: REBOBINANDO while the cassette works, C: REBOBINADA only once it confirms;
+// the C: line and D1-D8 do not change.
+void test_r_rewinds_the_tape_on_c()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    FakeReturn back;
+    rb::host::ControlOps ops(&deck, back);
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    rig.controller->setControl(&ops);
+    mountTape(rig, KC);
+    deck.rewindsTo({RewindState::Pending, RewindState::Pending, RewindState::Rewound});
+    const MenuReply waiting = rig.press(KR);
+    TEST_ASSERT_EQUAL_UINT8(rb::host::kMenuActionWait, waiting.action());
+    assert_line(waiting, kMainMessage, " REBOBINANDO...");
+    const MenuReply done = rig.settle(kPoll);
+    assert_line(done, kMainMessage, " C: REBOBINADA");
+    assert_line(done, rb::host::kMainTape, tapeLine("KARATE.CAS").c_str());
+    TEST_ASSERT_EQUAL_INT(1, deck.rewinds);
+    TEST_ASSERT_EQUAL_INT(1, deck.accepted);  // no new mount: the same tape
+    for (unsigned n = 1; n <= 8; ++n) {
+        TEST_ASSERT_NULL(rig.controller->driveName(n));
+    }
+    TEST_ASSERT_TRUE(rig.events.has("C: name=KARATE.CAS rewound"));
+}
+
+// CA2, CA3: what the cassette answers is what the screen says; never REBOBINADA without its confirmation.
+void test_r_says_what_the_cassette_answered()
+{
+    struct Case {
+        RewindState answer;
+        const char* text;
+    };
+    const Case cases[] = {
+        {RewindState::NoTape, " SIN CINTA EN C:"},
+        {RewindState::MotorOn, " CINTA EN USO"},
+        {RewindState::Failed, " NO SE PUDO REBOBINAR"},
+    };
+    for (const Case& c : cases) {
+        Rig rig;
+        FakeTapeDeck deck;
+        FakeReturn back;
+        rb::host::ControlOps ops(&deck, back);
+        rig.start();
+        rig.controller->setTapeDeck(&deck);
+        rig.controller->setControl(&ops);
+        mountTape(rig, KC);
+        deck.rewindsTo({RewindState::Pending, c.answer});
+        assert_line(rig.settle(KR), kMainMessage, c.text);
+        assert_line(rig.press(kPoll), rb::host::kMainTape, tapeLine("KARATE.CAS").c_str());
+    }
+}
+
+// A load or another operation in flight: the cassette is busy, nothing is asked.
+void test_r_with_the_cassette_busy_says_so()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    FakeReturn back;
+    rb::host::ControlOps ops(&deck, back);
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    rig.controller->setControl(&ops);
+    mountTape(rig, KC);
+    deck.rewindBusy = true;
+    assert_line(rig.settle(KR), kMainMessage, " CASETERA OCUPADA, REPITE EN UN RATO");
+}
+
+// Esc and Break do not drop a rewind the cassette already has: the menu waits for its answer.
+void test_esc_and_break_wait_for_the_rewind()
+{
+    Rig rig;
+    FakeTapeDeck deck;
+    FakeReturn back;
+    rb::host::ControlOps ops(&deck, back);
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    rig.controller->setControl(&ops);
+    mountTape(rig, KC);
+    // request() and key()'s own poll take the first two; Esc and Break one each.
+    deck.rewindsTo({RewindState::Pending, RewindState::Pending, RewindState::Pending, RewindState::Rewound});
+    TEST_ASSERT_EQUAL_UINT8(rb::host::kMenuActionWait, rig.press(KR).action());
+    TEST_ASSERT_EQUAL_UINT8(rb::host::kMenuActionWait, rig.press(KESC).action());
+    const MenuReply afterBreak = rig.press(rb::host::kMenuBreakKey);  // takes the answer, Rewound
+    assert_line(afterBreak, kMainMessage, " C: REBOBINADA");
+    TEST_ASSERT_FALSE(rig.events.has("load cancelled"));
+}
+
+// Footer by package: with the cassette the second footer row shows R (kMenuMainFooterTapeRow); the
+// first row is the template's. Without it (menu-sio) the footer is the template's, untouched.
+void test_the_footer_shows_r_only_with_the_cassette()
+{
+    const unsigned row2 = rb::host::kMainFooter + rb::host::kMenuLineWidth;
+    {
+        Rig rig;
+        FakeTapeDeck deck;
+        FakeReturn back;
+        rb::host::ControlOps ops(&deck, back);
+        rig.start();
+        rig.controller->setTapeDeck(&deck);
+        rig.controller->setControl(&ops);
+        const MenuReply reply = rig.press(kPoll);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(rb::host::kMenuMainTemplate + rb::host::kMainFooter,
+                                      reply.screen() + rb::host::kMainFooter, rb::host::kMenuLineWidth);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(rb::host::kMenuMainFooterTapeRow, reply.screen() + row2,
+                                      rb::host::kMenuLineWidth);
+    }
+    {
+        Rig rig;
+        FakeReturn back;
+        rb::host::ControlOps ops(nullptr, back);
+        rig.start();
+        rig.controller->setControl(&ops);
+        const MenuReply reply = rig.press(kPoll);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(rb::host::kMenuMainTemplate + rb::host::kMainFooter,
+                                      reply.screen() + rb::host::kMainFooter, 2 * rb::host::kMenuLineWidth);
+    }
+}
+
+// CA5: menu-sio has no cassette: R does nothing and says nothing.
+void test_r_without_a_cassette_does_nothing()
+{
+    Rig rig;
+    FakeReturn back;
+    rb::host::ControlOps ops(nullptr, back);
+    rig.start();
+    rig.controller->setControl(&ops);
+    const MenuReply before = rig.press(kPoll);
+    const MenuReply after = rig.press(KR);
+    TEST_ASSERT_EQUAL_UINT8(rb::host::kMenuActionShow, after.action());
+    TEST_ASSERT_EQUAL_MEMORY(before.screen(), after.screen(), rb::host::kMenuScreenSize);
+    TEST_ASSERT_FALSE(rig.events.has("rewound"));
+}
+
 int main(void)
 {
     writeFolder();
@@ -1200,5 +1372,11 @@ int main(void)
     RUN_TEST(test_no_cassette_refuses_a_tnfs_tape);
     RUN_TEST(test_esc_while_the_cassette_reads_a_tnfs_tape_frees_its_slot);
     RUN_TEST(test_the_slot_of_a_tnfs_tape_is_freed_when_it_leaves_c);
+    RUN_TEST(test_r_rewinds_the_tape_on_c);
+    RUN_TEST(test_r_says_what_the_cassette_answered);
+    RUN_TEST(test_r_with_the_cassette_busy_says_so);
+    RUN_TEST(test_esc_and_break_wait_for_the_rewind);
+    RUN_TEST(test_r_without_a_cassette_does_nothing);
+    RUN_TEST(test_the_footer_shows_r_only_with_the_cassette);
     return UNITY_END();
 }

@@ -191,6 +191,15 @@ def main_footer() -> bytes:
     return b"".join(row + bytes(LINE_WIDTH - len(row)) for row in rows)
 
 
+def main_footer_tape_row() -> bytes:
+    # control-rebobinado-cas T3: the second footer row with R, for a package with the cassette
+    # (menu-sio-cinta). The controller puts it in place of the template's row; the program keeps the
+    # footer of menu-sio, which shows until the host answers.
+    row = footer_key("A", " ARRANCAR ") + footer_key("U", " DESMONTAR ") + footer_key("R", " REBOBINAR")
+    assert len(row) == LINE_WIDTH, len(row)
+    return row
+
+
 def list_footer() -> bytes:
     # menu-navegacion: RETURN confirms the marked row; left and right change the page.
     row = (footer_key("A-T", " ELEGIR") + footer_key("RET", " OK") + footer_key("<>", " PAG")
@@ -926,6 +935,7 @@ def render_include(block: bytes, labels: dict) -> str:
               f"constexpr unsigned char kMenuTextCommand = 0x{TEXT_COMMAND:02X};"]
     lines += c_array("kMenuMainTemplate", main_template())
     lines += c_array("kMenuListTemplate", list_template())
+    lines += c_array("kMenuMainFooterTapeRow", main_footer_tape_row())
     lines += c_array("kMenuBlock", disk)
     return "\n".join(lines) + "\n"
 

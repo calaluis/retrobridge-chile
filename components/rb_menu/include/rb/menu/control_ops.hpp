@@ -41,6 +41,20 @@ enum class ControlResult : uint8_t {
     Failed,       // not confirmed: no reply in time, or a reply that confirms nothing
 };
 
+// What the Atari menu asks through (MenuController::setControl): only a header, so the menu does not
+// link ControlOps itself. ControlOps implements it.
+class ControlRequester {
+public:
+    ControlRequester(const ControlRequester&) = delete;
+    ControlRequester& operator=(const ControlRequester&) = delete;
+    virtual ControlResult request(ControlOp op, bool motorOn) noexcept = 0;
+    virtual ControlResult poll() noexcept = 0;
+
+protected:
+    ControlRequester() = default;
+    ~ControlRequester() = default;
+};
+
 // What ReturnToMenu acts on (MenuStation on the ESP32).
 class MenuReturn {
 public:
@@ -98,15 +112,15 @@ private:
     uint32_t next_ = 1;
 };
 
-class ControlOps {
+class ControlOps final : public ControlRequester {
 public:
     // `tape` null: a package without the cassette (menu-sio).
     ControlOps(TapeDeck* tape, MenuReturn& menu) noexcept : tape_(tape), menu_(menu) {}
     ControlOps(const ControlOps&) = delete;
     ControlOps& operator=(const ControlOps&) = delete;
 
-    ControlResult request(ControlOp op, bool motorOn) noexcept;
-    ControlResult poll() noexcept;
+    ControlResult request(ControlOp op, bool motorOn) noexcept override;
+    ControlResult poll() noexcept override;
     void serve(ControlMailbox& box, bool motorOn) noexcept;
 
 private:

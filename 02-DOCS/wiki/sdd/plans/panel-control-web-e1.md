@@ -30,13 +30,32 @@ escritura en NVS o microSD.
   - fuentes: cuántas y sus nombres (máx. `MenuSources::kMaxName`);
   - Wi-Fi conectada o no (**sin** nombre de red, IP ni MAC); microSD presente o no;
   - paquete (`menu-sio` o `menu-sio-cinta`), versión (commit) y capacidades (casetera sí o no).
-- **Publicación sin bloqueo (seqlock):** la tarea SIO escribe la foto solo cuando cambia la versión del menú o de la
-  cinta, y sube un contador atómico antes y después. El servidor copia y reintenta si el contador cambió. La tarea
-  SIO nunca espera al servidor ni desactiva interrupciones.
+- **Publicación sin bloqueo (seqlock sin carreras de datos):** `PanelSlot`, en el componente puro.
+  - **Carga útil atómica, no solo el contador.** `PanelState` se serializa a un búfer fijo de palabras
+    `std::atomic<uint32_t>` (~180 palabras). Toda lectura y escritura de la carga es atómica (`relaxed`), así que no
+    hay *data race* ni comportamiento indefinido en C++, aunque el lector vea una mezcla: la mezcla se descarta.
+  - **Escritor (solo la tarea SIO, uno solo):** `seq.store(s+1, relaxed)`; `atomic_thread_fence(release)`;
+    palabras con `store(relaxed)`; `seq.store(s+2, release)`. Serializa en una variable local (pila de la tarea SIO
+    o `.bss`), sin `new`, `malloc`, colas, cerrojos, secciones críticas ni espera. Coste acotado: ~180 almacenes.
+    Solo publica cuando cambia la versión del menú o de la cinta.
+  - **Lector (solo la tarea del servidor):** `s1 = seq.load(acquire)`; si es impar, reintenta; palabras con
+    `load(relaxed)` a una copia local; `atomic_thread_fence(acquire)`; `s2 = seq.load(relaxed)`; válida si
+    `s1 == s2`. **Máximo 4 intentos**, sin espera activa larga entre ellos (`taskYIELD` en placa); si fallan los
+    4, `/api/state` responde 503 sin cuerpo, nunca una foto mezclada.
+  - Un solo escritor por diseño: la función de publicar se llama solo desde la tarea SIO (comentario y prueba).
+  - **Lock-free en ESP32:** solo `std::atomic<uint32_t>` (nada de 64 bits). El GCC de Xtensa no lo declara
+    *always lock-free*, así que lo comprueba `tools/ci/check_atomic_calls.py check` sobre el objeto (sin
+    `__atomic_*`, `__sync_*` ni secciones críticas), con su control negativo `probe`, como ya se hace con
+    `cutlog` y `capture`.
 - **`formatState(PanelState, out, cap)`:** JSON acotado, con prueba de que cabe en `g_out` (4096 B).
-- **Ruta nueva `GET /api/state`** con el mismo token `X-RB-Token` y las mismas reglas que `/api/status`
-  (red privada, bloqueo tras fallos). `max_uri_handlers` 3 → 4.
-- **Página `/logs`:** una sección «Estado» que consulta `/api/state`. En `menu-sio` no hay sección Cinta (CA5).
+- **Ruta nueva `GET /api/state`**, por `DiagApi::handle` (el mismo camino que `/api/status`): token
+  `X-RB-Token` obligatorio (sin token o incorrecto: 401 y cuerpo vacío), solo red privada, bloqueo tras fallos,
+  solo GET (otros métodos: 405), las mismas cabeceras (`no-store`, `nosniff`, CSP). Ni el token ni los datos de
+  red entran en la respuesta ni en el registro. `max_uri_handlers` 3 → 4.
+- **Página `/logs`:** una sección «Estado» que consulta `/api/state`.
+- **CA5, sección Cinta oculta en `menu-sio`:** en ese paquete `PanelState` no lleva `C:` y el JSON no tiene la
+  clave `tape` (no `null`, ausente); la página solo crea la sección Cinta si la clave existe. Capacidad decidida
+  por `CONFIG_RB_MENU_SIO_TAPE_OUTPUT` al compilar, no por la página.
 
 ## 3. Presupuesto de memoria (contra E0 `873ab4a`, banco USB)
 
@@ -74,8 +93,16 @@ Sin token, el servidor sigue sin escuchar.
 
 - **Host (TDD):** `PanelState` y `formatState`: JSON válido; cabe en 4096 B con 8 nombres y 8 fuentes al máximo;
   nombres con comillas o controles escapados; sin `C:` cuando no hay casetera (CA5); ninguna cadena de red (CA3).
-- **Host:** el seqlock: una lectura durante una escritura reintenta y nunca da una foto mezclada.
-- **Host:** `/api/state` con token incorrecto o ausente responde 401 y nada (CA2), igual que `/api/status`.
+- **Host, concurrencia con TSan:** prueba `test_panel_slot_concurrency` en el trabajo TSan que ya existe en la CI
+  (Clang, `RB_TSAN=ON`, `halt_on_error=1`, comprobación de `__tsan_init`): un hilo escritor publica fotos con
+  firma (todas sus palabras derivadas de un número) y un hilo lector lee miles de veces; TSan sin avisos, y toda
+  foto aceptada es coherente. Más pruebas deterministas: con `seq` impar o cambiado, el lector rechaza; tras 4
+  fallos, la ruta da 503.
+- **Objeto ESP32:** `check_atomic_calls.py check --expect panel` sobre el objeto de `PanelSlot` en la CI.
+- **Host, autenticación y privacidad de `/api/state`:** sin token, con token incorrecto, fuera de red privada,
+  durante el bloqueo y con otro método: misma respuesta que `/api/status` (CA2). El JSON con nombres de prueba que
+  imitan una IP, una MAC o el nombre de la red los redacta igual que el registro (CA3).
+- **Host, CA5:** sin casetera, el JSON no tiene `tape`; con casetera, sí.
 - **CI:** compilación, tres paquetes en verde, `size.txt` con la diferencia anotada y la comprobación de IRAM.
 - **Placa (T4, banco USB, solo con autorización):** CA4 frente a la consola del menú (`sio status`, `cas status`);
   CA2; CA3 en la página **y** en `/api/state` y `/api/logs`; `mem` según §3.
@@ -83,7 +110,9 @@ Sin token, el servidor sigue sin escuchar.
 
 ## 6. Riesgos
 
-- **Foto incoherente** (el servidor lee mientras la tarea SIO escribe): seqlock con prueba de host.
+- **Foto incoherente o UB** (el servidor lee mientras la tarea SIO escribe): carga útil atómica, vallas
+  `release`/`acquire`, prueba TSan y comprobación del objeto ESP32.
+- **Lector que no termina:** máximo 4 intentos y 503.
 - **Coste en la tarea SIO:** copiar ~700 B solo cuando cambia la versión. Se mide el paso SIO más lento
   (`SIO diag resumen`) en T4 frente a E0.
 - **Filtración de datos de red:** `PanelState` no tiene campos de red; prueba de host y CA3 en placa.
@@ -94,8 +123,8 @@ Sin token, el servidor sigue sin escuchar.
 |---|---|---|---|---|---|
 | T0 | Comprobación de IRAM en la CI (falla si sube > 128 B) | — | 1 | CI verde en la base; roja con un `IRAM_ATTR` de prueba local | — |
 | T1 | `PanelState` + `formatState` (componente puro) | CA3, CA5 | 1 | pruebas de host rojas → verdes | — |
-| T2 | Seqlock de publicación | CA11 (diseño) | 2 | prueba de host de lectura durante escritura | T1 |
-| T3 | Tarea SIO publica; ruta `/api/state`; sección en la página | CA2, CA4 | 2 | host + CI + `size.txt` dentro de §3 | T1, T2 |
+| T2 | `PanelSlot`: seqlock con carga atómica, 4 intentos | CA11 (diseño) | 2 | TSan sin avisos en la CI; pruebas deterministas; `check_atomic_calls` del objeto ESP32 con `probe` | T1 |
+| T3 | Tarea SIO publica; `/api/state` por `DiagApi`; sección en la página; Cinta solo con `tape` | CA2, CA3, CA4, CA5 | 2 | pruebas de host de autenticación y privacidad + CI + `size.txt` dentro de §3 | T1, T2 |
 | T4 | Banco USB: CA2–CA5 y `mem` (flash con autorización) | CA2–CA5 | — | tabla en el FTD frente a E0 | T3 |
 | T5 | FTD y PR | — | 0 | revisión independiente | T4 |
 
@@ -103,7 +132,10 @@ Sin token, el servidor sigue sin escuchar.
 
 - Spec E1 ↔ T1, T3; CA4 ↔ T3, T4; CA5 ↔ T1, T4; CA2 ↔ T3, T4; CA3 ↔ T1, T4 (incluida la exportación, pendiente de E0).
 - Condición del responsable (presupuesto e IRAM) ↔ §3, T0, T3, T4.
+- Concurrencia (sin UB, lock-free, sin bloqueo ni asignación en la tarea SIO, lector acotado) ↔ §2, T2, pruebas TSan y objeto ESP32.
 - Restricciones: solo lectura, sin GPIO, sin puertas, rama propia, flash solo con autorización ↔ §1, §4, T4.
+- Pendientes de E0 (T2b: CA11 y SIO en el 65XE; CA3 de la exportación; reposo sin token) se conservan; CA3 de la
+  exportación se cubre en T4 con `/api/logs`.
 
 ## 9. Decisiones para el responsable
 

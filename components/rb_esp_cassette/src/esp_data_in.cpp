@@ -115,6 +115,7 @@ bool EspDataIn::attachShared(const rb::board::CassetteOutputAssignment& pins, st
     shared_ = true;
     txRing_ = txRing;
     baud_ = 0;  // unknown (the disk's rate): the first setBaud() sets it
+    rateOnUart_ = false;
     ESP_LOGI(kTag, "DATA IN on GPIO%d: shared UART2 (TX ring %u), FSK by RMT", pin_, static_cast<unsigned>(txRing));
     return true;
 }
@@ -186,6 +187,9 @@ EspDataIn::GiveBack EspDataIn::giveBack() noexcept
         faulted_ = false;
         ESP_LOGI(kTag, "DATA IN back on UART2 (GPIO%d), checked in the GPIO matrix", pin_);
     }
+    if (shared_) {
+        rateOnUart_ = false;  // the disk resumes at its own rate: the next tape puts its rate back
+    }
     return txEmpty() ? GiveBack::Uart : GiveBack::Busy;
 }
 
@@ -213,7 +217,7 @@ bool EspDataIn::setBaud(uint32_t baud)
     if (!enabled() || faulted_ || baud == 0) {
         return false;
     }
-    if (baud == baud_) {
+    if (baud == baud_ && rateOnUart_) {
         return true;
     }
     if (!txEmpty()) {
@@ -223,7 +227,19 @@ bool EspDataIn::setBaud(uint32_t baud)
         return false;
     }
     baud_ = baud;
+    rateOnUart_ = true;
     return true;
+}
+
+bool EspDataIn::applyRate() noexcept
+{
+    if (rateOnUart_) {
+        return true;
+    }
+    if (baud_ == 0) {
+        return false;  // no rate asked yet: nothing to send at
+    }
+    return setBaud(baud_);  // a tape that goes on after the disk had the line (MOTOR off, then on)
 }
 
 bool EspDataIn::send(rb::core::Span<const uint8_t> bytes)
@@ -233,6 +249,9 @@ bool EspDataIn::send(rb::core::Span<const uint8_t> bytes)
     }
     if (bytes.size() == 0) {
         return true;
+    }
+    if (shared_ && !applyRate()) {
+        return false;  // the disk's rate is still on UART2: not one byte at it
     }
     if (shared_ && !sharedRoom(bytes.size())) {
         return false;  // busy, nothing taken: the player keeps the bytes for a later tick

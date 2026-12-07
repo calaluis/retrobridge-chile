@@ -294,6 +294,32 @@ void test_give_back_is_busy_while_bytes_go_out()
     TEST_ASSERT_EQUAL(GiveBack::Uart, g_dataIn->giveBack());
 }
 
+// T7 of control-rebobinado-cas (65XE, 2026-12-06): the first load after boot worked, every later one gave
+// BOOT ERROR until a reset. Between tapes the disk has the line back and sets UART2 to 19200 (EspSioUart::
+// resume); the cassette still believed 600 was on UART2, so the next setBaud(600) changed nothing.
+void disk_takes_the_line_back()
+{
+    TEST_ASSERT_EQUAL(GiveBack::Uart, g_dataIn->giveBack());
+    TEST_ASSERT_EQUAL(ESP_OK, uart_set_baudrate(UART_NUM_2, 19200));  // the disk's resume()
+}
+
+void test_the_next_tape_sets_its_rate_again_after_the_disk_had_the_line()
+{
+    shared(2048);
+    disk_takes_the_line_back();
+    TEST_ASSERT_TRUE(g_dataIn->setBaud(600));  // load() or rewind(): the player asks for 600 again
+    TEST_ASSERT_EQUAL_INT(600, fake_idf::state().uartBaud);
+}
+
+void test_a_tape_that_goes_on_after_the_disk_had_the_line_sends_at_its_rate()
+{
+    shared(2048);
+    disk_takes_the_line_back();
+    const uint8_t bytes[4] = {0x55, 0x55, 0x55, 0x55};
+    TEST_ASSERT_TRUE(g_dataIn->send(rb::core::Span<const uint8_t>(bytes, 4)));  // MOTOR back on: no setBaud()
+    TEST_ASSERT_EQUAL_INT(600, fake_idf::state().uartBaud);
+}
+
 void test_give_back_routes_the_pin_to_uart2_and_checks_the_matrix()
 {
     shared(2048);
@@ -649,5 +675,7 @@ int main(void)
     RUN_TEST(test_pump_does_not_hand_the_pin_to_the_rmt_while_the_ring_holds_bytes);
     RUN_TEST(test_exclusive_mode_waits_for_its_own_ring);
     RUN_TEST(test_without_a_ring_drained_is_unchanged);
+    RUN_TEST(test_the_next_tape_sets_its_rate_again_after_the_disk_had_the_line);
+    RUN_TEST(test_a_tape_that_goes_on_after_the_disk_had_the_line_sends_at_its_rate);
     return UNITY_END();
 }

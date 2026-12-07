@@ -38,14 +38,18 @@ Consola en `T7b.log`, con `cas status` cada 10 s (solo lectura). Tiempos en segu
 - **P1 confirmada:** tras apagar y encender el 65XE, la cinta sigue en 346/347.
 - Primera prueba: `R` devolvió la cinta a 1/347 desde el final (346/347), con ` C: REBOBINADA` en pantalla.
 
-## Repetición: cinta cortada a mitad de carga (`T7c.log`)
+## Repetición: carga tras el primer `R` (`T7c.log`)
+
+La carga empezó desde la cinta rebobinada por el primer `R` (1/347).
 
 | t (s) | Consola | Lectura |
 |---|---|---|
 | 0,2 | `segment 1/347, gap, motor off, cuts 0` | cinta al inicio |
 | 23,5 | `menu_mount D1=empty (tape boot)` | arranque desde la cinta |
-| 30 → 80 | `segment 1/347` … `8/347`, `motor on`, `cuts 0` | carga en curso |
-| 81,4 | `65XE off … D1 back to the menu, D1-D8 kept` | **carga cortada** |
+| 30 → 70 | `segment 1/347` … `6/347`, `motor on`, `cuts 0` | carga en curso |
+| 74,6 | `SIO diag: paso ignored` n=2…26 en ~1 s | ráfaga SIO del Atari |
+| ~80 | `segment 8/347` | **en pantalla: BOOT ERROR → SELF TEST** (el responsable) |
+| 81,4 | `65XE off … D1 back to the menu, D1-D8 kept` | 65XE apagado por el responsable |
 | 83,7 | `65XE on` | menú |
 | 90,3 | `segment 11/347, gap, motor off, cuts 0` | P1 otra vez: la cinta sigue a mitad |
 | (después) | `cas status` → `segment 1/347, gap, motor off, cuts 0` | **`R`: la cinta vuelve al inicio** |
@@ -55,8 +59,13 @@ Consola en `T7b.log`, con `cas status` cada 10 s (solo lectura). Tiempos en segu
 
 ## Resultado final
 
-- **CA1 confirmada en el 65XE:** cinta cortada en 11/347 → `R` → ` C: REBOBINADA` y 1/347, mismo `.cas` montado.
+- **CA1, en parte.** Cumple: cinta a mitad (11/347) → `R` → ` C: REBOBINADA` y 1/347, con el mismo `.cas`.
+  **No cumple todavía:** «al encender con START+OPTION y pulsar una tecla, el juego carga entero». La única
+  carga tras un `R` dio BOOT ERROR → SELF TEST en el segmento 8, con `cuts 0` y una ráfaga SIO del Atari.
+- Un intento no es una tasa y no atribuye causa. El cuadro (BOOT ERROR temprano, `cuts 0`, ráfaga SIO) se parece
+  al registrado con `23fa062` (#126, rama sin fusionar), que ocurrió sin rebobinar.
 - **P1 confirmada dos veces:** apagar el 65XE no rebobina (346/347 y 11/347).
+- Aparte: a los 62,9 s el servidor web de diagnóstico respondió 404 a una petición `/`.
 - Sin pánicos ni cortes FSK (`cuts 0`) en toda la carga.
 
 ## Evidencia (fuera del repo)

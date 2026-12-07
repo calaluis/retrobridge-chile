@@ -57,7 +57,9 @@ Revisión N2, pedidos del responsable: el explorador de fuentes y de la microSD 
 «Página k · a–b de N»; una página = una tanda de `/api/dir`, se guarda solo la página visible) en vez de acumular
 con «Más» (446 `.cas` en una carpeta); el menú lateral queda anclado bajo la cabecera. `/logs` no pagina (el
 responsable: no tiene sentido ahí); las líneas que el navegador descarta (tope 8000) salen también de la pantalla.
-Simulador local: 34 entradas, página 1 (1–20) y 2 (21–34), ida y vuelta; menú visible al desplazar. Placa: pendiente.
+Simulador local: 34 entradas, página 1 (1–20) y 2 (21–34), ida y vuelta; menú visible al desplazar. Placa (`3e42a46`, 2026-12-07): aceptado por el responsable («la paginación funciona»);
+al arrancar `internal` 74 571 B, `min8` 1 944 528 B, dentro de los topes. H1 en la placa (`48313fc`, `/logs`):
+pila HTTP libre mínima 2 672 B, tope ≥ 1 024 B.
 
 ### Pendiente fuera de E1
 

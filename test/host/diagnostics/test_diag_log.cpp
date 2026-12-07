@@ -860,8 +860,9 @@ void test_both_pages_share_the_shell_of_the_mockup(void)
         TEST_ASSERT_NOT_NULL(std::strstr(page, "Bloqueado 60 s"));
         TEST_ASSERT_NOT_NULL(std::strstr(page, "Token incorrecto"));
         TEST_ASSERT_NOT_NULL(std::strstr(page, "visibilitychange"));
-        // UI-A5: "Sin conexion" within 6 s = 5 s without an answer + the 1 s tick of conn().
-        TEST_ASSERT_NOT_NULL(std::strstr(page, "Date.now()-lastOk<5000;"));  // terminated: 50000 would not match
+        // UI-A5: "Sin conexion" within 6 s = 5 s without an answer + the 1 s tick of conn(); while a folder of a
+        // TNFS server is being read (up to 10 s, T4 calibration) the server is busy, not gone: 12 s then.
+        TEST_ASSERT_NOT_NULL(std::strstr(page, "(Date.now()-lastOk<5000||waitSince>0&&Date.now()-waitSince<12000);"));
         TEST_ASSERT_NOT_NULL(std::strstr(page, "setInterval(conn,1000);"));
         // Every API call carries the token in the header (never in the URL), and only through get().
         TEST_ASSERT_NOT_NULL(std::strstr(page, "fetch(p,{headers:{\"X-RB-Token\":tok},cache:\"no-store\"})"));
@@ -940,6 +941,9 @@ void test_the_views_explore_folders_read_only(void)
     TEST_ASSERT_NULL(std::strstr(page, "from="));
     // An answer for a folder left behind, or after logout, is dropped.
     TEST_ASSERT_NOT_NULL(std::strstr(page, "if(g!==gen||ex!==e)return;"));
+    // A folder read marks the wait (the server is busy) and clears it on every outcome.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "waitSince=Date.now();try{const j=await (await get(q)).json();"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "waitSince=0;e.loading=false;e.at=Date.now();render()}"));
     // Each error code has its own words.
     for (const char* words : {"400:\"Ruta no v\\u00e1lida\"", "404:\"Carpeta no encontrada\"", "414:\"Ruta demasiado larga\"",
                               "503:\"No disponible, reintentando\"", "504:\"El servidor no responde\"",

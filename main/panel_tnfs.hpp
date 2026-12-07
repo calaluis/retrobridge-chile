@@ -46,7 +46,9 @@ private:
 class TnfsPageLister {
 public:
     static constexpr std::size_t kCandidateBytes = 1024;
-    static constexpr uint64_t kBudgetUs = 3000000;
+    // T4 calibration (owner, 2026-12-07): TNFS gives one name per READDIR, so a page costs one round trip per
+    // entry of the folder. A folder of 457 .cas took more than 3 s over Wi-Fi; 10 s covers about 1000 entries.
+    static constexpr uint64_t kBudgetUs = 10000000;
 
     // Lists `path` (absolute, validated by parseDirQuery) into `page`, until `deadlineUs` on `clock`.
     // Ok; NotFound (the server refused the folder); NoResponse (no answer in time); TooLarge.

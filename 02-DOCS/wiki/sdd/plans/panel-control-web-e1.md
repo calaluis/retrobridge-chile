@@ -253,7 +253,8 @@ entradas (una pantalla del menú), con «Más». Una imagen se ve con su tipo; n
   memoria fija (sin offset: una carpeta que cambia no repite ni salta nombres).
 - Códigos sin cuerpo: 400, 401, 403, 404 (fuente o carpeta), 414 (consulta > 512 B), 429, 503 (sin estado,
   sin memoria, error de lectura), 504 (TNFS no responde), 507 (TNFS: posibles subcarpetas > 1 KB de nombres).
-- Fuente que no responde (TNFS) en 3 s: 504 sin cuerpo; la página dice «El servidor no responde».
+- Fuente que no responde (TNFS) en 10 s (calibrado en T4; antes 3 s): 504 sin cuerpo; la página dice «El servidor no
+  responde». TNFS da un nombre por READDIR: una página cuesta un viaje por entrada de la carpeta.
 - Una exploración a la vez (el servidor HTTP tiene una sola tarea). TNFS: cliente propio, creado por petición en el
   heap y liberado al terminar (MOUNT, OPENDIR/READDIR, UMOUNT), sin tocar el cliente del menú.
 - microSD: `opendir`/`readdir` desde la tarea del servidor. No se llama a `f_getfree` (puede recorrer la FAT y
@@ -363,7 +364,7 @@ Sin token, el servidor sigue sin escuchar.
   mientras se lee una carpeta. Se mide en T4 (`SIO diag resumen`) y en UI-A11. Si empeora, se para.
 - **Revisión 4, salir de la raíz o listar secretos:** validación de `path`, filtro del menú y pruebas de host.
 - **Revisión 4, TNFS:** un segundo cliente abre otra sesión en el servidor; se cierra siempre (también en error).
-  Plazo de 3 s para no dejar colgada la tarea HTTP.
+  Plazo de 10 s para no dejar colgada la tarea HTTP (calibrado en T4: 457 `.cas` pasaban de 3 s por Wi-Fi).
 
 ## 7. Tareas
 
@@ -455,6 +456,9 @@ queda con 70 % libre). Decisión del responsable en §9.
 - Confirmar (surgió en T3): las fuentes TNFS salen en `/api/state` con su nombre de servidor, como en el menú del
   65XE. El redactor oculta IPv4, MAC y secretos, pero no un nombre de host (p. ej. `nas.local`). Solo lo ve un cliente
   de la red privada con token.
+- **Revisión N2 (2026-12-07):** el plazo de TNFS pasa de 3 s a 10 s a pedido del responsable («¿se podrá calibrar?»):
+  `Juegos_Calaluis/Roms_CAS` (457 `.cas`) daba 504; desde el PC lista en 1,4 s, por Wi-Fi más de 3 s. Mientras una
+  carpeta se lee, la página no marca «Sin conexión» (hasta 12 s) y avisa que puede tardar hasta 10 s.
 - **T4, 2026-12-07 (decidido):** `/logs` deja anclados título, botones, filtros y estado. `C:` en ambos paquetes
   con bloque y MOTOR, y en `menu-sio` «No se reproduce en este paquete» («Mostrar C: con aviso»). E1 sigue
   siendo de solo lectura: rebobinar, montar y expulsar quedan en E2 («Solo monitoreo ahora»).

@@ -82,8 +82,8 @@ nav.open{transform:none}main{padding:12px}}
 // 1 s tick of conn() "Sin conexion" shows within 6 s (UI-A5). Back on the tab, the same 5 s of grace (plan 2.1).
 // gen changes on every logout: a poll that was in flight then drops its answer and does not reschedule.
 #define RB_SHELL_JS R"JS(
-let lastOk=0,gen=0;
-function conn(){const ok=!!tok&&Date.now()-lastOk<5000;$("conn").className=ok?"ok":"";$("connt").textContent=ok?"Conectado":"Sin conexi\u00f3n"}
+let lastOk=0,gen=0,waitSince=0;
+function conn(){const ok=!!tok&&(Date.now()-lastOk<5000||waitSince>0&&Date.now()-waitSince<12000);$("conn").className=ok?"ok":"";$("connt").textContent=ok?"Conectado":"Sin conexi\u00f3n"}
 async function get(p){let r;try{r=await fetch(p,{headers:{"X-RB-Token":tok},cache:"no-store"})}catch(_){throw new Error("La FujiNet no responde")}
 lastOk=Date.now();conn();
 if(r.status===401){logout("Token incorrecto");throw new Error("token")}
@@ -163,10 +163,10 @@ if(more){if(!ex||ex.key!==key||ex.loading||!ex.more)return;ex.loading=true;ex.er
 else ex={key,entries:[],total:0,more:false,err:"",wait:0,at:0,loading:true};
 const e=ex,g=gen;let q="/api/dir?src="+src+"&path="+encodeURIComponent("/"+path.join("/"));
 if(more&&e.entries.length){const l=e.entries[e.entries.length-1];q+="&after="+encodeURIComponent((l.dir?"d:":"f:")+l.name)}
-try{const j=await (await get(q)).json();if(g!==gen||ex!==e)return;e.entries=e.entries.concat(j.entries);e.total=j.total;e.more=j.more;e.err="";e.wait=0}
+waitSince=Date.now();try{const j=await (await get(q)).json();if(g!==gen||ex!==e)return;e.entries=e.entries.concat(j.entries);e.total=j.total;e.more=j.more;e.err="";e.wait=0}
 catch(x){if(g!==gen||ex!==e)return;const m=/^HTTP (\d+)$/.exec(x.message),c=m?m[1]:"";e.err=ERR[c]||x.message;
 e.wait=more||/^(400|404|414|507)$/.test(c)?0:c==="504"?10000:2000}
-e.loading=false;e.at=Date.now();render()}
+waitSince=0;e.loading=false;e.at=Date.now();render()}
 function explorer(root,r,label){const key=r.src+"|"+r.path.join("/");
 seen=true;if(!ex||ex.key!==key||(ex.wait&&!ex.loading&&Date.now()-ex.at>=ex.wait))explore(r.src,r.path,false);
 const base=r.src===1?["microsd",[]]:["fuentes",[String(r.src)]],e=ex;
@@ -178,7 +178,7 @@ for(const x of e.entries){const row=el("div","row");
 if(x.dir){const a=el("a","go");a.href=link(base[0],base[1].concat(r.path,[x.name]));a.append(ic("i-folder"),el("span","fn",x.name));row.append(a)}
 else{const k=kind(x.name);row.append(ic(k==="CAS"?"i-tape":"i-disc"),el("span","fn",x.name),el("span","tag",k))}c.append(row)}
 if(!e.entries.length&&!e.loading&&!e.err)c.append(el("p","note","Carpeta vac\u00eda"));if(c.firstChild)root.append(c);
-root.append(el("p","note",e.loading?"Cargando\u2026":e.err?e.err:e.entries.length+" de "+e.total));
+root.append(el("p","note",e.loading?(r.src>1?"Cargando\u2026 una carpeta grande del servidor puede tardar hasta 10 s":"Cargando\u2026"):e.err?e.err:e.entries.length+" de "+e.total));
 if(e.more&&!e.loading){const m=el("a","more","M\u00e1s");m.href="#";m.onclick=ev=>{ev.preventDefault();explore(r.src,r.path,true)};root.append(m)}}
 function render(){const r=route(),v=r.v,root=$("view");root.textContent="";seen=false;
 for(const a of nav.querySelectorAll("a[data-v]")){const k=a.dataset.v,off=!st&&!!STAGE[k];

@@ -69,6 +69,9 @@ status: approved
 - `ControlMailbox`: puro, de tamaño fijo (4 pedidos), sin asignación (ADR-011). Cada pedido lleva un número; el
   resultado se guarda con ese número para que quien pidió lo recoja. En el ESP32, una cola de FreeRTOS en `main`
   implementa el mismo contrato. `InlineDriveMailbox` no sirve (sin sincronización, ADR-014).
+  **Aplazado a E2 (revisión del PR #136):** esta spec no crea la cola FreeRTOS. Sus únicos llamadores (menú, ButtonA,
+  consola `menu`) ya corren en la tarea SIO o llegan por una bandera atómica, y llaman a `ControlOps` directamente.
+  La cola llega con `panel-control-web` E2, el primer llamador desde otra tarea.
 - En esta spec solo se conectan el menú y el ButtonA/consola actuales. Web y botones nuevos llegan con sus specs.
 
 ### 2.4 Menú (`MenuController`, `menu_program.inc`)
@@ -127,7 +130,7 @@ Física (solo con autorización del día, paquete `menu-sio-cinta`): CA1 y confi
 | T2 | `ControlOps` + `ControlMailbox` puros, prueba de MOTOR entre solicitud y ejecución | CA2, CA3, CA5, CA6 | 1 | `test_control_ops` en verde | T0, T1 | no |
 | T3 | Tecla `R` y textos en el menú | CA1, CA2, CA4, CA5 | 2 | pruebas nuevas de `test_menu_cinta` en verde | T1, T2 | no |
 | T4 | ButtonA y consola por la capa común | no regresión | 2 | `test_menu_station` en verde sin cambiar sus expectativas | T2 | no |
-| T5 | Cableado ESP32 (`esp_tape_deck`, cola FreeRTOS, `menu_sio.cpp`) | CA1, CA6 | 2 | revisión de código; CI ESP-IDF de ambos paquetes en verde | T1–T4 | no |
+| T5 | Cableado ESP32 (`esp_tape_deck`, `menu_sio.cpp`; cola FreeRTOS aplazada a E2) | CA1, CA6 | 2 | revisión de código; CI ESP-IDF de ambos paquetes en verde | T1–T4 | no |
 | T6 | `ctest` completo, `firmware_package.py verify` y FTD/evidencia | todos | 0 | `ctest` 100 %; ambos paquetes verificados | T5 | no |
 | T7 | Prueba en el 65XE (CA1 + P1) | CA1 | — | solo con autorización del día; registro en `docs/mediciones/` | T6 | no |
 

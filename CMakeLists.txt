@@ -13,4 +13,17 @@ endif()
 # Build only main and the components it requires, not every ESP-IDF component.
 idf_build_set_property(MINIMAL_BUILD ON)
 
+# Review of PR #136 (H2): the version is the commit, as the package check requires ("versión = commit
+# fijado"), not ESP-IDF's `git describe --tags`, which since the release tag gives v1.0.0-N-g<hash>.
+# Tags are ignored; "-dirty" stays, so a build from a changed tree is still refused.
+find_package(Git QUIET)
+if(GIT_FOUND AND NOT DEFINED PROJECT_VER)
+    execute_process(COMMAND ${GIT_EXECUTABLE} describe --always --dirty --exclude=*
+                    WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR} OUTPUT_VARIABLE rb_git_version
+                    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE rb_git_rc)
+    if(rb_git_rc EQUAL 0 AND rb_git_version)
+        set(PROJECT_VER "${rb_git_version}")
+    endif()
+endif()
+
 project(retrobridge)

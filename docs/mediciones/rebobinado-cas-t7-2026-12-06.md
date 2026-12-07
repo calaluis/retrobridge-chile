@@ -36,12 +36,31 @@ Consola en `T7b.log`, con `cas status` cada 10 s (solo lectura). Tiempos en segu
 ## Resultado
 
 - **P1 confirmada:** tras apagar y encender el 65XE, la cinta sigue en 346/347.
-- **CA1, en parte:** `R` devolvió la cinta a 1/347 con el mismo `.cas` montado y la pantalla mostró
-  ` C: REBOBINADA`. Falta: la cinta estaba al final (346/347), no cortada a mitad.
+- Primera prueba: `R` devolvió la cinta a 1/347 desde el final (346/347), con ` C: REBOBINADA` en pantalla.
+
+## Repetición: cinta cortada a mitad de carga (`T7c.log`)
+
+| t (s) | Consola | Lectura |
+|---|---|---|
+| 0,2 | `segment 1/347, gap, motor off, cuts 0` | cinta al inicio |
+| 23,5 | `menu_mount D1=empty (tape boot)` | arranque desde la cinta |
+| 30 → 80 | `segment 1/347` … `8/347`, `motor on`, `cuts 0` | carga en curso |
+| 81,4 | `65XE off … D1 back to the menu, D1-D8 kept` | **carga cortada** |
+| 83,7 | `65XE on` | menú |
+| 90,3 | `segment 11/347, gap, motor off, cuts 0` | P1 otra vez: la cinta sigue a mitad |
+| (después) | `cas status` → `segment 1/347, gap, motor off, cuts 0` | **`R`: la cinta vuelve al inicio** |
+
+- Pantalla: ` C: REBOBINADA` (el responsable, en la sesión). La grabación se detuvo a los 94 s, antes de la
+  siguiente consulta; la posición tras `R` se leyó con una consulta `cas status` aparte, sin reiniciar la placa.
+
+## Resultado final
+
+- **CA1 confirmada en el 65XE:** cinta cortada en 11/347 → `R` → ` C: REBOBINADA` y 1/347, mismo `.cas` montado.
+- **P1 confirmada dos veces:** apagar el 65XE no rebobina (346/347 y 11/347).
 - Sin pánicos ni cortes FSK (`cuts 0`) en toda la carga.
 
 ## Evidencia (fuera del repo)
 
 `D:\GitHub\Respaldos\FujiNet-RB-menu-sio-cinta-4decf82\`: `artifact.zip`, `pkg\`, `write.log`, `verify.log`,
-`T7.log` (primer intento, USB desconectado a los 90 s), `T7b.log`, `MANIFEST.sha256`. Los registros filtran
+`T7.log` (primer intento, USB desconectado a los 90 s), `T7b.log`, `T7c.log` (SHA-256 `d8063ca2…`), `MANIFEST.sha256`. Los registros filtran
 cualquier línea con datos de red.

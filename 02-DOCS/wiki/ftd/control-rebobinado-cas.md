@@ -1,7 +1,7 @@
 ---
 author: Calaluis
 branch: feat/rebobinado-cas
-status: in-review
+status: done
 ---
 # Rebobinar la cinta de `C:` desde el menú (control-rebobinado-cas, T6)
 
@@ -46,3 +46,15 @@ Fuera: flashear, COM3, el 65XE (T7), puertas H4/M3a/DATA-IN, GPIO, NVS, la cola 
 
 T7 con autorización expresa del responsable: flashear menu-sio-cinta, cortar una cinta a mitad, pulsar `R`,
 ver `C: REBOBINADA` y confirmar P1 (apagar no rebobina).
+
+## Cierre (2026-12-07)
+
+- PR #136 aprobado y fusionado por el responsable: `main` `a07e417`. T0–T7 hechas.
+- Aceptación funcional T7 en el 65XE (`docs/mediciones/rebobinado-cas-t7-2026-12-06.md`): P1 (apagar no
+  rebobina); CA1 con `02cef36` (corte a mitad → `R` → ` C: REBOBINADA` → carga entera); CA3, CA5 y CA6 por
+  pruebas de host. Evidencia de T6: `02-DOCS/wiki/ftd/control-rebobinado-cas.md`.
+- Hallado en T7 y arreglado en la misma PR: el baud de UART2 compartido no se reponía tras el disco
+  (`02cef36`). No cierra #126 (fallo en una primera carga).
+- Abierto, fuera de esta spec: BOOT ERROR al final de la cinta con `Aztec Challenge (1983)`, sin `R`; coincide
+  con el traspaso tras la carga, abierto desde la PR #124. La cola FreeRTOS de la capa común pasa a
+  `panel-control-web` E2.

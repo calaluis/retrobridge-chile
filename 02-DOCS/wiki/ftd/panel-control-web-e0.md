@@ -14,15 +14,15 @@ Evidencia de T0–T1 del plan `02-DOCS/wiki/sdd/plans/panel-control-web-e0.md`. 
 
 Dentro: los tres ajustes del diag-web en `sdkconfig.menu-sio` (común a los dos paquetes del menú).
 
-Fuera: código, GPIO, puertas H4/M3a/DATA-IN, NVS, flashear, el 65XE.
+Fuera: código, GPIO, puertas H4/M3a/DATA-IN, NVS y el 65XE (T2b).
 
 ## Checklist
 
 - [x] T0 prueba roja, luego verde con T1 — prueba: `tools/tests/test_sdkconfig_diag_web.py` (3 pruebas), commit `2e7ba14`.
 - [x] T1 CI ESP-IDF y tres paquetes en verde — prueba: CI run 47747906185 sobre `2e7ba14`, 6/6 success (revisión independiente del PR #137).
 - [x] T1 diferencia de `size.txt` — prueba: tabla de abajo.
-- [ ] T2 banco por USB, sin el 65XE (opción (b) del responsable, 2026-12-07) — CA1, CA2, CA3 y `mem` (heap
-  total y RAM interna) en `a07e417`, E0 sin token y E0 con token. FujiNet solo por USB, SIO desconectado.
+- [x] T2 banco por USB, sin el 65XE (opción (b) del responsable, 2026-12-07) — prueba: «T2, banco por USB» abajo.
+  CA1, CA2 y CA3 (el responsable) y `mem` en `a07e417`, E0 sin token y E0 con token; vuelta a `menu-sio-cinta`.
 - [ ] T2b CA11 y comparación física SIO contra `a07e417` — pendiente: requiere una decisión escrita del
   responsable sobre R2, R6 y R7 (§0 de `docs/hardware/procedimiento-demo-menu-sio.md`; revisión del PR #137, H1).
 - [ ] T3 FTD con evidencia de T2.
@@ -50,7 +50,36 @@ sube artefactos. E0: run 47747906185, artefacto 16029105587.
 - Son datos estáticos. Las pilas (servidor 6 KB, eventos 3584 B) se reservan al ejecutar: las mide `mem` en T2.
 - IRAM casi sin cambio, pero ya al 91 %: vigilar antes de E1.
 
+### T2, banco por USB (2026-12-07)
+
+Autorizado por el responsable («Yes, I authorize»). FujiNet solo por USB, cable SIO desconectado, 65XE apagado,
+misma microSD. Paquetes con digest igual al de la CI y `firmware_package.py verify` «todas las comprobaciones OK»:
+`menu-sio` `a07e417` (artefacto 16055957358), `menu-sio` `873ab4a` (16057752105, run 47816123539) y
+`menu-sio-cinta` `a07e417` (16056131771). `write_flash` y `verify_flash` 3/3 en cada uno, a 115200, sin
+`erase_flash`, NVS sin tocar. Panics 0 en todos los arranques. El motivo de arranque «OtherWatchdog» aparece igual
+en los tres firmwares tras el reinicio por RTS del cable USB.
+
+| `mem` (bytes) | `a07e417` | E0 sin token | E0 con token |
+|---|---|---|---|
+| `free8` (heap total), arranque | 1 998 623 | 1 968 023 | 1 959 019 |
+| `min8`, arranque | 1 983 916 | 1 954 000 | 1 945 904 |
+| `internal` (RAM interna), arranque | 115 659 | 85 183 | 76 647 |
+| tras uso | 1 998 611 / 1 980 536 / 115 627 (5 min en reposo) | — | 1 957 739 / 1 933 884 / 76 279 (tras las pruebas de `/logs`) |
+
+- RAM interna: −30 476 B sin token (el anillo y los datos estáticos, que ocupan aunque el servidor esté apagado;
+  `.bss` +24 880 en `size.txt`) y −39 012 B con token (el servidor en marcha, ~8,5 KB más).
+- `largest8` 1 867 776 en todas las medidas.
+- Sin token: el arranque dice `diag web off: no /sd/retrobridge-diag.txt`; `Test-NetConnection` al puerto 80
+  (el responsable): `PingSucceeded True`, `TcpTestSucceeded False` (CA2). La lectura en reposo de 5 min sin token
+  se perdió: el USB se desconectó durante esa lectura.
+- Con token: `diag web on: /logs on port 80, local network, token required (160 lines in RAM)`. El responsable:
+  CA1 acceso correcto con token válido; CA2 acceso rechazado con token incorrecto; CA3 sin datos sensibles.
+- Vuelta: `menu-sio-cinta` `a07e417`, `App version: a07e417`, `cas: deck en el menu`, `diag web on`.
+- Registros (fuera del repo, filtrados de datos de red): `D:\GitHub\Respaldos\FujiNet-RB-menu-sio-a07e417\T2.log`
+  (SHA-256 `c04d1dbe…`), `…-menu-sio-873ab4a\T2.log` (`221a0164…`), `…-menu-sio-873ab4a\T2-sin-token.log`
+  (`3646654f…`), `…-menu-sio-cinta-a07e417oot.log` (`580a1bc3…`).
+
 ## Next step
 
-Verificar la CI de `9432006` y del HEAD del PR; después, pedir autorización para los flasheos de T2 por USB
-(`menu-sio` `a07e417`, `menu-sio` E0, vuelta a `menu-sio-cinta` `a07e417`).
+T3 (revisión del PR #137). Pendiente aparte: T2b, CA11 y la comparación física SIO contra `a07e417`, solo tras una
+decisión escrita del responsable sobre R2, R6 y R7. Los números de RAM los decide el responsable antes de E1.

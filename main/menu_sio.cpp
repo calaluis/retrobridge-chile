@@ -551,8 +551,10 @@ __attribute__((noinline)) void publishPanelState()
     in.sdPresent = g_sdMounted.load(std::memory_order_relaxed);
     in.sdMb = g_sdMb.load(std::memory_order_relaxed);
     in.sources = g_sourcesApplied ? &g_sources : nullptr;
-    in.tapeOutput = kTapeOutput;  // CA5: menu-sio has no C: on the panel
-    in.tapeOnMenu = g_tapeApplied;
+    in.tapeOutput = kTapeOutput;
+    in.tapeOnMenu = g_tapeApplied;  // CA5 (owner, T4): C: in both packages; menu-sio says it does not play
+    in.tapePlays = g_tape != nullptr && g_tape->deck().gatesOpen();
+    in.motorOn = g_motor != nullptr && g_motor->on();  // the same read as the SIO diag lines
     in.tapeAt = rb::menusio::tapePosition(g_progress);
     rb::menusio::buildPanel(state, g_station->controller(), in);
     rb::menusio::diagweb::publishPanel(state);

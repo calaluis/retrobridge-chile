@@ -121,7 +121,7 @@ constexpr const char kPanel[] = RB_PAGE_HEAD("RetroBridge panel") RB_SHELL_CSS R
 .dn{display:flex;align-items:center;gap:8px}.dv{color:var(--mut);font-size:13px;text-align:right;overflow-wrap:anywhere}
 .ro{display:block;color:var(--warn);font-size:12px}.full .dv{text-align:left}
 .rows .row{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}.rows .row:first-child{border-top:0}
-.val{margin-top:4px}
+.val{margin-top:4px}.mot{display:block;font-size:12px;color:var(--mut)}.mot.on{color:var(--ok);font-weight:600}
 .go{display:flex;align-items:center;gap:8px;flex:1;color:inherit;text-decoration:none}.go:hover .fn,.go:focus .fn{text-decoration:underline}
 .fn{flex:1;overflow-wrap:anywhere}.tag{font-size:11px;font-weight:600;padding:1px 6px;border:1px solid var(--line);border-radius:6px;color:var(--mut)}
 .crumbs{margin:4px 0 8px;overflow-wrap:anywhere}.crumbs a,.up,.more{color:var(--acc)}.up,.more{display:inline-block;margin:4px 0 8px}
@@ -132,7 +132,7 @@ constexpr const char kPanel[] = RB_PAGE_HEAD("RetroBridge panel") RB_SHELL_CSS R
 const WIFI={connected:["Conectado","ok"],connecting:["Conectando","warn"],no_file:["Sin configurar","warn"],
 bad_file:["Configuraci\u00f3n inv\u00e1lida","warn"],failed:["Fall\u00f3 la conexi\u00f3n","warn"],no_network:["Sin red","warn"],bad_key:["Clave incorrecta","warn"]};
 const STAGE={unidades:"E2",fuentes:"E3",microsd:"E4",wifi:"E5"};
-const LATER={unidades:"Montar y expulsar llegan en E2.",fuentes:"Agregar, editar y borrar fuentes llegan en E3.",
+const LATER={unidades:"Montar, expulsar y rebobinar llegan en E2.",fuentes:"Agregar, editar y borrar fuentes llegan en E3.",
 microsd:"Subir y borrar archivos llegan en E4.",wifi:"Cambiar la red llega en E5."};
 const ERR={400:"Ruta no v\u00e1lida",404:"Carpeta no encontrada",414:"Ruta demasiado larga",
 503:"No disponible, reintentando",504:"El servidor no responde",507:"Carpeta con demasiadas subcarpetas para el panel"};
@@ -149,7 +149,8 @@ const v=el("span","dv",d.present?d.name:"Vac\u00eda");if(d.present&&full&&kind(d
 if(d.present&&d.ro)v.append(el("span","ro","solo lectura"));c.append(l,v);return c}
 function tapeCard(t){const c=el("div","card drv"),l=el("span","dn");l.append(ic("i-tape"),el("b",null,"C:"));
 const v=el("span","dv",t.mounted?t.name:"Vac\u00eda");if(t.mounted&&t.total>0)v.append(el("span","ro","bloque "+Math.min(t.segment+1,t.total)+"/"+t.total));
-c.append(l,v);return c}
+v.append(el("span","mot"+(t.motor?" on":""),"MOTOR "+(t.motor?"encendido":"apagado")));
+if(!t.plays)v.append(el("span","ro","No se reproduce en este paquete"));c.append(l,v);return c}
 function sources(s,links){const c=el("div","card rows");s.sources.forEach((n,i)=>{const r=el("div","row");let w=r;
 if(links){const a=el("a","go");a.href=i===0?"#microsd":link("fuentes",[String(i+1)]);r.append(a);w=a}
 if(i===0)w.append(ic("i-folder"),el("span",null,n));else{const t=el("div");t.append(el("div",null,n),el("div","lbl","Servidor TNFS"));w.append(ic("i-server"),t)}

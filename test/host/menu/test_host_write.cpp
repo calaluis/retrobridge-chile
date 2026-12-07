@@ -434,13 +434,24 @@ static void assert_panel_matches_the_menu(WriteRig& rig)
         TEST_ASSERT_NOT_NULL(rig.sources.name(i + 2));
         TEST_ASSERT_EQUAL_STRING(rig.sources.name(i + 2), state.sources[i + 1]);  // the menu's order, source 8 too
     }
-    TEST_ASSERT_FALSE(state.hasTape);  // CA5: no C: in menu-sio
+    TEST_ASSERT_FALSE(state.hasTape);  // no deck on the menu yet: no C:
     TEST_ASSERT_EQUAL_UINT32(0, state.tape.segment);
+    in.tapeOnMenu = true;  // menu-sio (CA5, owner in T4): C: shown, never playing, the MOTOR as read
+    in.tapePlays = true;   // even with the gates open, menu-sio has no tape output
+    in.motorOn = true;
+    rb::menusio::buildPanel(state, *rig.controller, in);
+    TEST_ASSERT_TRUE(state.hasTape);
+    TEST_ASSERT_FALSE(state.tapeCapable);
+    TEST_ASSERT_FALSE(state.tape.plays);
+    TEST_ASSERT_TRUE(state.tape.motor);
+    in.motorOn = false;
     in.tapeOutput = true;  // menu-sio-cinta: C:, empty until a tape is mounted; the position as read
-    in.tapeOnMenu = true;
     in.sources = nullptr;  // before the network task's list: only the microSD
     rb::menusio::buildPanel(state, *rig.controller, in);
     TEST_ASSERT_TRUE(state.hasTape);
+    TEST_ASSERT_TRUE(state.tapeCapable);
+    TEST_ASSERT_TRUE(state.tape.plays);
+    TEST_ASSERT_FALSE(state.tape.motor);
     TEST_ASSERT_FALSE(state.tape.mounted);
     TEST_ASSERT_EQUAL_STRING("", state.tape.name);
     TEST_ASSERT_EQUAL_UINT32(2, state.tape.segment);

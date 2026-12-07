@@ -37,10 +37,13 @@ PanelState sample(bool tape)
     s.sourceCount = 2;
     put(s.sources[0], sizeof s.sources[0], "microSD");
     put(s.sources[1], sizeof s.sources[1], "tnfs casa");
+    s.tapeCapable = tape;
     s.hasTape = tape;
     if (tape) {
         put(s.tape.name, sizeof s.tape.name, "180 (1986).cas");
         s.tape.mounted = true;
+        s.tape.plays = true;
+        s.tape.motor = true;
         s.tape.segment = 12;
         s.tape.total = 347;
     }
@@ -90,12 +93,30 @@ void test_state_is_json_with_drives_sources_and_capabilities(void)
     TEST_ASSERT_NOT_NULL(std::strstr(j.c_str(), "\"tape_capable\":false"));
 }
 
-// CA5: without a tape deck the key is absent, not null, so the page builds no Cinta section.
+// Without a deck on the menu the key is absent, not null, so the page builds no Cinta section.
 void test_menu_sio_has_no_tape_key(void)
 {
     Redactor r;
     const std::string j = format(sample(false), r);
     TEST_ASSERT_NULL(std::strstr(j.c_str(), "\"tape\""));
+}
+
+// CA5 as changed by the owner in T4: menu-sio shows C: too, saying it does not play, with the MOTOR as read.
+void test_menu_sio_shows_its_tape_that_does_not_play(void)
+{
+    Redactor r;
+    PanelState s = sample(false);
+    s.hasTape = true;
+    put(s.tape.name, sizeof s.tape.name, "KARATE.CAS");
+    s.tape.mounted = true;
+    s.tape.motor = true;
+    s.tape.segment = 0;
+    s.tape.total = 12;
+    const std::string j = format(s, r);
+    TEST_ASSERT_TRUE_MESSAGE(looksLikeJson(j), j.c_str());
+    TEST_ASSERT_NOT_NULL(std::strstr(
+        j.c_str(),
+        "\"tape_capable\":false,\"tape\":{\"name\":\"KARATE.CAS\",\"mounted\":true,\"plays\":false,\"motor\":true,\"segment\":0,\"total\":12}"));
 }
 
 void test_menu_sio_cinta_shows_the_tape(void)
@@ -105,7 +126,7 @@ void test_menu_sio_cinta_shows_the_tape(void)
     TEST_ASSERT_TRUE_MESSAGE(looksLikeJson(j), j.c_str());
     TEST_ASSERT_NOT_NULL(std::strstr(j.c_str(), "\"tape_capable\":true"));
     TEST_ASSERT_NOT_NULL(
-        std::strstr(j.c_str(), "\"tape\":{\"name\":\"180 (1986).cas\",\"mounted\":true,\"segment\":12,\"total\":347}"));
+        std::strstr(j.c_str(), "\"tape\":{\"name\":\"180 (1986).cas\",\"mounted\":true,\"plays\":true,\"motor\":true,\"segment\":12,\"total\":347}"));
 }
 
 // The redactor turns control bytes into a space (as in the log); bytes above 0x7e become '?'.
@@ -287,6 +308,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_state_is_json_with_drives_sources_and_capabilities);
     RUN_TEST(test_menu_sio_has_no_tape_key);
+    RUN_TEST(test_menu_sio_shows_its_tape_that_does_not_play);
     RUN_TEST(test_menu_sio_cinta_shows_the_tape);
     RUN_TEST(test_quotes_backslashes_and_odd_bytes_stay_inside_their_string);
     RUN_TEST(test_network_looking_names_are_redacted);

@@ -76,12 +76,16 @@ std::size_t formatState(const PanelState& s, const Redactor& redactor, char* out
         o.string(redactor, s.sources[i], sizeof s.sources[i]);
     }
     o.raw("],\"tape_capable\":");
-    o.boolean(s.hasTape);
+    o.boolean(s.tapeCapable);
     if (s.hasTape) {
         o.raw(",\"tape\":{\"name\":");
         o.string(redactor, s.tape.name, sizeof s.tape.name);
         o.raw(",\"mounted\":");
         o.boolean(s.tape.mounted);
+        o.raw(",\"plays\":");
+        o.boolean(s.tape.plays);
+        o.raw(",\"motor\":");
+        o.boolean(s.tape.motor);
         o.raw(",\"segment\":");
         o.number(s.tape.segment);
         o.raw(",\"total\":");

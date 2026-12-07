@@ -906,7 +906,10 @@ void test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key(void)
     // 429 on /logs: retry after the 60 s lock instead of stopping for good.
     TEST_ASSERT_NOT_NULL(std::strstr(logs, "if(/Bloqueado/.test(x.message)){if(!document.hidden)timer=setTimeout(poll,60000);return}"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "/api/state"));
-    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"tape\"in s"));  // CA5: no C: without the key
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"tape\"in s"));  // no C: without the key (no deck on the menu)
+    // CA5 (owner, T4): C: with its block, the MOTOR as read and, in menu-sio, that it does not play. No action.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"MOTOR \"+(t.motor?\"encendido\":\"apagado\")"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(!t.plays)v.append(el(\"span\",\"ro\",\"No se reproduce en este paquete\"));"));
     // The mockup's order: title, Wi-Fi and microSD cards, the drives, the tape, the sources, the footer.
     assertInOrder(page, {"Panel de control", "\"Wi-Fi\"", "\"microSD\"", "Unidades virtuales", "Cinta C:",
                          "Fuentes disponibles", "\"RetroBridge \\u00b7 \""});
@@ -973,7 +976,7 @@ void test_the_views_explore_folders_read_only(void)
         TEST_ASSERT_NULL_MESSAGE(std::strstr(page, banned), banned);
     }
     // Each view names only what is still missing, with its stage.
-    for (const char* later : {"Montar y expulsar llegan en E2.", "llegan en E3.", "Subir y borrar archivos llegan en E4.",
+    for (const char* later : {"Montar, expulsar y rebobinar llegan en E2.", "llegan en E3.", "Subir y borrar archivos llegan en E4.",
                               "Cambiar la red llega en E5."}) {
         TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(page, later), later);
     }

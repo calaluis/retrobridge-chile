@@ -64,9 +64,11 @@ cerrojo) y de los servidores TNFS (con su propio cliente). Nunca abre un archivo
   solo GET (otros métodos: 405), las mismas cabeceras (`no-store`, `nosniff`, CSP). Ni el token ni los datos de
   red entran en la respuesta ni en el registro. `max_uri_handlers` 3 → 4.
 - **Páginas:** ver §2.1. `/logs` vuelve a ser solo el visor de registros; el estado vive en el panel `/`.
-- **CA5, sección Cinta oculta en `menu-sio`:** en ese paquete `PanelState` no lleva `C:` y el JSON no tiene la
-  clave `tape` (no `null`, ausente); la página solo crea la sección Cinta si la clave existe. Capacidad decidida
-  por `CONFIG_RB_MENU_SIO_TAPE_OUTPUT` al compilar, no por la página.
+- **CA5, cambiado en T4 por el responsable:** `C:` sale en ambos paquetes cuando la casetera llega al menú
+  (`menu-sio-cinta` la muestra vacía desde antes). `tape` trae además `plays` (la casetera maneja DATA IN: solo
+  `menu-sio-cinta` con sus puertas abiertas) y `motor` (la línea MOTOR leída en GPIO36, la misma lectura de las
+  líneas de diagnóstico del SIO). `tape_capable` sigue diciendo si el paquete reproduce cintas. Sin `tape`
+  (sin casetera en el menú) no hay sección Cinta. Nada de esto escribe GPIO ni amplía H4 o M3a.
 
 ### 2.1 Páginas, navegación y diseño (revisión 3: el mockup del responsable)
 
@@ -449,3 +451,6 @@ queda con 70 % libre). Decisión del responsable en §9.
 - Confirmar (surgió en T3): las fuentes TNFS salen en `/api/state` con su nombre de servidor, como en el menú del
   65XE. El redactor oculta IPv4, MAC y secretos, pero no un nombre de host (p. ej. `nas.local`). Solo lo ve un cliente
   de la red privada con token.
+- **T4, 2026-12-07 (decidido):** `/logs` deja anclados título, botones, filtros y estado. `C:` en ambos paquetes
+  con bloque y MOTOR, y en `menu-sio` «No se reproduce en este paquete» («Mostrar C: con aviso»). E1 sigue
+  siendo de solo lectura: rebobinar, montar y expulsar quedan en E2 («Solo monitoreo ahora»).

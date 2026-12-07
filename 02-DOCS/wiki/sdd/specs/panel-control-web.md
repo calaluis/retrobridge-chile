@@ -97,7 +97,9 @@ autorización: solo USB; luego en el 65XE, midiendo la tarea SIO como en diag-we
 - **CA2 (E0–E5)** — Dado un token incorrecto o ausente, la página no muestra nada y ninguna acción se aplica.
 - **CA3 (E0–E5)** — Página, registros y exportación no contienen clave, MAC, SSID ni IP.
 - **CA4 (E1)** — La página muestra D1–D8, `C:` y las fuentes con los mismos nombres que el menú del 65XE.
-- **CA5 (E1)** — En `menu-sio`, la sección Cinta no aparece.
+- **CA5 (E1, cambiado por el responsable en T4, 2026-12-07)** — `C:` aparece en ambos paquetes con su nombre,
+  el bloque y el estado del MOTOR leído. En `menu-sio` dice «No se reproduce en este paquete»: ni la página ni el
+  firmware cambian DATA IN ni ningún GPIO. Sin acciones en E1: rebobinar, montar y expulsar siguen en E2.
 - **CA6 (E2)** — Cuando se monta una ATR en D2 desde la web, entonces al volver al menú del 65XE D2 la muestra y
   sigue tras apagar y encender.
 - **CA7 (E2)** — El botón «Rebobinar» deja `C: REBOBINADA` en el menú (misma operación que la tecla `R`).

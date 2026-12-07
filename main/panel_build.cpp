@@ -44,10 +44,13 @@ void buildPanel(rb::diag::PanelState& state, const rb::host::MenuController& men
             }
         }
     }
-    state.hasTape = in.tapeOutput;
-    if (in.tapeOutput && in.tapeOnMenu) {
+    state.tapeCapable = in.tapeOutput;
+    state.hasTape = in.tapeOutput || in.tapeOnMenu;  // menu-sio-cinta: C: even before its deck, empty
+    if (in.tapeOnMenu) {
         const char* tape = menu.tapeName();
         state.tape.mounted = tape != nullptr;
+        state.tape.plays = in.tapeOutput && in.tapePlays;
+        state.tape.motor = in.motorOn;
         copyName(state.tape.name, sizeof state.tape.name, tape);
         state.tape.segment = in.tapeAt.segment;
         state.tape.total = in.tapeAt.total;

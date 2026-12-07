@@ -1,7 +1,7 @@
 #pragma once
 
 // panel-control-web E1 (T3): the web panel's state, built from the menu's own objects (CA4: the same names as
-// the 65XE menu; CA5: no C: without tape output). No ESP-IDF: the host tests build it. The SIO task calls it
+// the 65XE menu; CA5, as changed by the owner in T4: C: in both packages, menu-sio saying it does not play). No ESP-IDF: the host tests build it. The SIO task calls it
 // between two frames; it reads only objects that task owns, and the tape position the caller read already.
 
 #include "rb/diag/panel_state.hpp"
@@ -17,8 +17,10 @@ struct PanelInputs {
     bool sdPresent;
     uint32_t sdMb;                             // capacity of the card in MiB (0: unknown)
     const rb::host::MenuSources* sources;      // null until the network task's list is applied
-    bool tapeOutput;                           // the package has C: (CONFIG_RB_MENU_SIO_TAPE_OUTPUT)
-    bool tapeOnMenu;                           // the deck reached the menu (C: can hold a tape)
+    bool tapeOutput;                           // the package plays tapes (CONFIG_RB_MENU_SIO_TAPE_OUTPUT)
+    bool tapeOnMenu;                           // the deck reached the menu (C: can hold a tape), either package
+    bool tapePlays;                            // the deck's gates are open (DATA IN driven)
+    bool motorOn;                              // the MOTOR line, as read
     rb::host::TapeProgress::Position tapeAt;   // read by the caller (tapePosition())
 };
 

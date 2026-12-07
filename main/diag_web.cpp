@@ -6,6 +6,7 @@
 
 #include <dirent.h>
 
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <atomic>
@@ -97,6 +98,9 @@ class PanelDirs final : public rb::diag::DirSource {
 public:
     rb::diag::DirResult list(unsigned src, const char* path, rb::diag::DirPage& page) noexcept override
     {
+        if (!known) {
+            return rb::diag::DirResult::Unavailable;  // no panel state yet: try again
+        }
         if (src != 1 || !sdPresent) {
             return rb::diag::DirResult::NoSource;
         }
@@ -106,13 +110,16 @@ public:
         if (dir == nullptr) {
             return rb::diag::DirResult::NotFound;
         }
+        errno = 0;
         while (const dirent* entry = readdir(dir)) {
             page.offer(entry->d_name, std::strlen(entry->d_name), entry->d_type == DT_DIR);
         }
+        const bool failed = errno != 0;  // readdir gives null at the end and on an error; only the error sets errno
         closedir(dir);
-        return rb::diag::DirResult::Ok;
+        return failed ? rb::diag::DirResult::Unavailable : rb::diag::DirResult::Ok;
     }
-    bool sdPresent = false;  // from the panel state of this request
+    bool known = false;      // the panel state of this request was read
+    bool sdPresent = false;  // from it
 };
 PanelDirs g_dirs;  // the HTTP task only
 
@@ -233,6 +240,7 @@ const char* statusLine(int code)
     case 401: return "401 Unauthorized";
     case 403: return "403 Forbidden";
     case 404: return "404 Not Found";
+    case 414: return "414 URI Too Long";
     case 429: return "429 Too Many Requests";
     case 504: return "504 Gateway Timeout";
     default: return "503 Service Unavailable";
@@ -269,10 +277,12 @@ esp_err_t serve(httpd_req_t* req)
         dir.reset(new (std::nothrow) DirRequest);
         if (dir != nullptr) {
             const bool known = g_panel.read(g_panelRead, yieldToOthers);
+            g_dirs.known = known;
             g_dirs.sdPresent = known && g_panelRead.sdPresent;
             request.tapes = known && g_panelRead.hasTape;
-            request.query = httpd_req_get_url_query_str(req, dir->query, sizeof dir->query) == ESP_OK ? dir->query
-                                                                                                     : nullptr;
+            const esp_err_t got = httpd_req_get_url_query_str(req, dir->query, sizeof dir->query);
+            request.query = got == ESP_OK ? dir->query : nullptr;
+            request.queryTooLong = got == ESP_ERR_HTTPD_RESULT_TRUNC;
             request.dirWork = &dir->work;
             request.dirSource = &g_dirs;
             request.redactor = &g_redactor;

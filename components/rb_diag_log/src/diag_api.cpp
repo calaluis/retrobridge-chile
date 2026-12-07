@@ -277,9 +277,20 @@ DiagApi::Response DiagApi::handle(const Request& request, const StatusInfo& stat
         if (request.dirWork == nullptr || request.dirSource == nullptr) {
             return empty(503);
         }
+        if (request.queryTooLong) {
+            return empty(414);
+        }
         DirWork& work = *request.dirWork;
         if (!parseDirQuery(request.query, work.query)) {
             return empty(400);
+        }
+        if (request.redactor != nullptr) {  // a folder the listing would hide is not opened by its path either
+            char clean[DirQuery::kMaxPath + 1];
+            const std::size_t length = std::strlen(work.query.path);
+            if (request.redactor->apply(work.query.path, length, clean, sizeof clean) != length ||
+                std::memcmp(clean, work.query.path, length) != 0) {
+                return empty(400);
+            }
         }
         work.page.reset(work.query, request.tapes, request.redactor);
         switch (request.dirSource->list(work.query.src, work.query.path, work.page)) {
@@ -290,6 +301,8 @@ DiagApi::Response DiagApi::handle(const Request& request, const StatusInfo& stat
             return empty(404);
         case DirResult::NoResponse:
             return empty(504);
+        case DirResult::Unavailable:
+            return empty(503);
         }
         const std::size_t n = formatDir(work.query, work.page, out, cap);
         if (n == 0) {

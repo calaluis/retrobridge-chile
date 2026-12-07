@@ -124,6 +124,8 @@ void test_the_query_takes_source_path_and_cursor_decoded(void)
     TEST_ASSERT_EQUAL_STRING("KARATE 2.ATR", q.after);
     TEST_ASSERT_TRUE(parse("src=9&path=/A/B&after=d:SUB", q));
     TEST_ASSERT_TRUE(q.afterDir);
+    TEST_ASSERT_TRUE(parse("src=1&after=f:CINTA.CAS", q));  // a page may end on a tape (menu-sio-cinta)
+    TEST_ASSERT_EQUAL_STRING("CINTA.CAS", q.after);
 }
 
 void test_the_query_refuses_anything_that_could_leave_the_folder_or_is_malformed(void)
@@ -133,7 +135,7 @@ void test_the_query_refuses_anything_that_could_leave_the_folder_or_is_malformed
                             "src=1&path=//A", "src=1&path=/A//B", "src=1&path=/A%5CB", "src=1&path=/A%00B",
                             "src=1&path=/A%zz", "src=1&path=/A%2", "src=1&path=/%C3%B1", "src=1&path=/A&path=/B",
                             "src=1&after=x:A.ATR", "src=1&after=f:", "src=1&after=f:A.TXT", "src=1&after=d:.git",
-                            "src=1&after=f:A.ATR&after=f:B.ATR"}) {
+                            "src=1&after=f:A.ATR&after=f:B.ATR", "srcx=1", "sr=1", "src1=1"}) {
         TEST_ASSERT_FALSE_MESSAGE(parses(bad), bad);
     }
     std::string path = "src=1&path=/" + std::string(DirQuery::kMaxPath, 'A');  // 129 bytes with the '/'
@@ -159,6 +161,9 @@ void test_only_folders_and_images_are_listed_never_configuration_files(void)
     TEST_ASSERT_TRUE(listableName("JUEGOS", 6, true, false));
     TEST_ASSERT_FALSE(listableName(".git", 4, true, false));
     TEST_ASSERT_FALSE(listableName("A\xc3\xb1.ATR", 7, false, false));
+    TEST_ASSERT_FALSE(listableName("A\x7f.ATR", 6, false, false));
+    TEST_ASSERT_FALSE(listableName("A\x1f.ATR", 6, false, false));
+    TEST_ASSERT_TRUE(listableName("A~ .ATR", 7, false, false));
     TEST_ASSERT_FALSE(listableName("A\\B.ATR", 7, false, false));
     const std::string longest = std::string(DirQuery::kMaxName - 4, 'A') + ".ATR";
     TEST_ASSERT_TRUE(listableName(longest.c_str(), longest.size(), false, false));
@@ -207,7 +212,7 @@ void test_a_folder_is_walked_page_by_page_in_order_without_repeats_or_gaps(void)
     });
     TEST_ASSERT_EQUAL_UINT(79, expected.size());
     TEST_ASSERT_EQUAL_UINT(79, total);
-    TEST_ASSERT_EQUAL_UINT(3, pages);  // 32 + 32 + 15
+    TEST_ASSERT_EQUAL_UINT(4, pages);  // 20 + 20 + 20 + 19
     TEST_ASSERT_TRUE(seen == expected);
     TEST_ASSERT_EQUAL_STRING("DIR1", seen.front().first.c_str());
 }
@@ -364,6 +369,39 @@ void test_api_dir_lists_tapes_only_when_the_package_has_one(void)
     TEST_ASSERT_NOT_NULL(std::strstr(rig.api.handle(r, rb::diag::StatusInfo{}, rig.out, sizeof rig.out).body, "CINTA"));
 }
 
+void test_api_dir_applies_the_redactor_to_names_and_to_the_path(void)
+{
+    Rig rig;
+    TEST_ASSERT_TRUE(rig.redactor.addSecret("clavesecreta1234", 16));
+    rig.source.entries = {{"192.168.1.20.atr", false}, {"clavesecreta1234.atr", false}, {"OK.ATR", false}};
+    const DiagApi::Response r = rig.get("src=1");
+    TEST_ASSERT_EQUAL_INT(200, r.status);
+    TEST_ASSERT_NULL(std::strstr(r.body, "192"));
+    TEST_ASSERT_NULL(std::strstr(r.body, "clave"));
+    TEST_ASSERT_NOT_NULL(std::strstr(r.body, "\"total\":1"));
+    const unsigned calls = rig.source.calls;
+    TEST_ASSERT_EQUAL_INT(400, rig.get("src=1&path=/clavesecreta1234").status);
+    TEST_ASSERT_EQUAL_INT(400, rig.get("src=1&path=/10.0.0.1").status);
+    TEST_ASSERT_EQUAL_UINT(calls, rig.source.calls);
+}
+
+void test_api_dir_tells_a_long_query_and_a_retry_from_a_bad_request(void)
+{
+    Rig rig;
+    DiagApi::Request r{"/api/dir", nullptr, kToken, true, kLocalPeer, 1000};
+    r.dirSource = &rig.source;
+    r.dirWork = rig.work.get();
+    r.queryTooLong = true;
+    TEST_ASSERT_EQUAL_INT(414, rig.api.handle(r, rb::diag::StatusInfo{}, rig.out, sizeof rig.out).status);
+    r.token = "malo-malo-malo-malo";
+    TEST_ASSERT_EQUAL_INT(401, rig.api.handle(r, rb::diag::StatusInfo{}, rig.out, sizeof rig.out).status);
+    TEST_ASSERT_EQUAL_UINT(0, rig.source.calls);
+    rig.source.result = DirResult::Unavailable;
+    const DiagApi::Response u = rig.get("src=1");
+    TEST_ASSERT_EQUAL_INT(503, u.status);
+    TEST_ASSERT_EQUAL_UINT(0, u.length);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -378,5 +416,7 @@ int main(void)
     RUN_TEST(test_api_dir_reads_the_folder_only_after_the_token);
     RUN_TEST(test_api_dir_answers_each_case_with_its_code_and_no_body_but_on_200);
     RUN_TEST(test_api_dir_lists_tapes_only_when_the_package_has_one);
+    RUN_TEST(test_api_dir_applies_the_redactor_to_names_and_to_the_path);
+    RUN_TEST(test_api_dir_tells_a_long_query_and_a_retry_from_a_bad_request);
     return UNITY_END();
 }

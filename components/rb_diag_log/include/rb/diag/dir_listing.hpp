@@ -42,7 +42,7 @@ bool listableName(const char* name, std::size_t length, bool dir, bool tapes) no
 
 class DirPage {
 public:
-    static constexpr std::size_t kPageEntries = 32;
+    static constexpr std::size_t kPageEntries = 20;  // one screen of the menu's list (TnfsFolder::kPageRows)
 
     struct Entry {
         char name[DirQuery::kMaxName + 1];
@@ -76,7 +76,9 @@ private:
 // -1, 0 or 1: the order of the menu (folders first, case-insensitive, then raw bytes).
 int compareEntries(const char* a, bool aDir, const char* b, bool bDir) noexcept;
 
-enum class DirResult { Ok, NoSource, NotFound, NoResponse };
+// NoSource, NotFound: 404. NoResponse (a TNFS server that does not answer): 504. Unavailable (no panel state yet,
+// a read error in the middle of the folder, no memory): 503, try again.
+enum class DirResult { Ok, NoSource, NotFound, NoResponse, Unavailable };
 
 // The firmware's side: lists `path` of source `src` into `page` (offer() for each entry). Runs on the HTTP task.
 class DirSource {

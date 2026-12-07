@@ -70,10 +70,11 @@ public:
         DirSource* dirSource = nullptr;
         DirWork* dirWork = nullptr;
         bool tapes = false;  // the package has a tape: .cas is listed
+        bool queryTooLong = false;  // the query did not fit the firmware's buffer: 414 after the token check
     };
 
     struct Response {
-        int status;            // 200, 400, 401, 403, 404, 429, 503 or 504
+        int status;            // 200, 400, 401, 403, 404, 414, 429, 503 or 504
         const char* type;      // the Content-Type
         const char* body;      // `out`, or the static page for /logs
         std::size_t length;    // bytes of body

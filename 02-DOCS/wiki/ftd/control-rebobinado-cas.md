@@ -32,7 +32,8 @@ Fuera: flashear, COM3, el 65XE (T7), puertas H4/M3a/DATA-IN, GPIO, NVS, la cola 
 - [x] CA5 (menu-sio sin `R`) — prueba: `test_a_deck_without_the_rewind_capability_shows_no_r` (test_menu_cinta).
 - [x] v1.0.0 protegida — prueba: ButtonA/consola nunca esperan a un rebobinado (`ReturnToMenu` nunca Busy, T5);
   `menu_program.inc` solo +5 líneas (fila de pie con `R`); `kMenuBlock` sin cambios.
-- [ ] T7: CA1 y P1 en el 65XE — solo con autorización del día; registro en `docs/mediciones/`.
+- [x] T7 P1 (apagar no rebobina) — prueba: `docs/mediciones/rebobinado-cas-t7-2026-12-06.md`, 346/347 tras apagar.
+- [ ] T7 CA1 completo — `R` llevó la cinta a 1/347, pero desde el final (no a mitad) y sin el texto de pantalla escrito.
 
 ## Evidence
 

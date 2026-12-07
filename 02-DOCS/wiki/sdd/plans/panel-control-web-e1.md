@@ -379,6 +379,17 @@ menú), posición de la cinta en una palabra atómica de `TapeProgress`, `MenuCo
 en 2 rondas, limpio. CI manual 47871696600 en verde. `size.txt` de `menu-sio` frente a `133e10c` (E0 + solo CI):
 DRAM estática +1 440 B (≤ +2 048), IRAM +0 B (119 267), imagen +3 800 B. Sin flashear: la medida de `mem` es T4.
 
+**Hecho T3b (2026-12-07, `34b3e9a` + `d6fc88c`):** panel en `/` y `/logs` en la cáscara del mockup; páginas solo ASCII
+(prueba de host); «Sin conexión» con 5 s + tic de 1 s (≤ 6 s, UI-A5). Vista previa local con `/api/state` simulado: 1280 y
+375 px sin desplazamiento horizontal, cajón (Escape), 503, caída en ≤ 5,2 s y recuperación, 5 tokens malos y luego
+«Bloqueado 60 s», entradas deshabilitadas con motivo, orden de Tab, `/logs` ↔ `/` sin reescribir el token. Panel de 3
+lentes en 2 rondas; la ronda 1 corrigió el reintento de `/logs` tras 429, el sondeo en vuelo al salir (`gen`),
+`frame-ancestors 'none'` y pruebas con cadenas cerradas (8 mutantes detectados). Nota para T3e: un `poll()` que se
+superpone en el mismo `gen` (volver a la pestaña con uno en vuelo) puede duplicar líneas de `/logs`; bandera «en vuelo».
+CI manual 47883094689 en verde. `size.txt` de `menu-sio` frente a T3 `5cedd47`: DRAM +0 B (116 947), IRAM +0 B (119 267),
+`.rodata` +19 136 B, imagen +19 200 B. **La imagen supera el tope de +16 KB de §3 en ~2,8 KB** (solo flash; la partición
+queda con 70 % libre). Decisión del responsable en §9.
+
 ## 8. Analyze
 
 - Spec E1 ↔ T1, T3; CA4 ↔ T3, T4; CA5 ↔ T1, T4; CA2 ↔ T3, T4; CA3 ↔ T1, T4 (incluida la exportación, pendiente de E0).
@@ -389,6 +400,9 @@ DRAM estática +1 440 B (≤ +2 048), IRAM +0 B (119 267), imagen +3 800 B. Sin 
   exportación se cubre en T4 con `/api/logs`.
 
 ## 9. Decisiones para el responsable
+
+- **T3b, imagen:** las páginas ocupan +19 200 B de flash frente a T3 (tope +16 KB). Ni DRAM ni IRAM cambian. Subir el
+  tope de imagen de E1 o reducir las páginas antes de T3e.
 
 - **Revisión 4:** aprobar §2.3, T3c–T3e y el heap temporal de §3. Cambia la spec: «listar» los archivos de la
   microSD pasa de E4 a E1 (solo ver); en E4 quedan subir, borrar y crear ATR. Se suma explorar las carpetas TNFS.

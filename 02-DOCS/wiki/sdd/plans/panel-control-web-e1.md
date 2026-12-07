@@ -7,13 +7,14 @@ timestamp: 2026-12-07T00:00:00Z
 topic: sdd
 slug: panel-control-web-e1
 branch: feat/panel-web-e1
-status: draft
+status: approved
 ---
 
 # Plan — Panel web E1: estado de solo lectura
 
 > Spec: [panel-control-web](../specs/panel-control-web.md), etapa E1 (CA4, CA5; CA2, CA3 y CA11 en todas).
 > Base: `main` `2247901` (PR #137, E0 cerrado sin validar del todo). Rama `feat/panel-web-e1`.
+> Plan aprobado por el responsable el 2026-12-07 («I approve E1»).
 > Condición del responsable para E1: presupuesto de memoria y evaluación de IRAM antes de implementar.
 
 ## 1. Idea

@@ -16,9 +16,10 @@ status: draft
 > Base: `main` `2247901` (PR #137, E0 cerrado sin validar del todo). Rama `feat/panel-web-e1`.
 > Plan aprobado por el responsable el 2026-12-07 («I approve E1»).
 > Condición del responsable para E1: presupuesto de memoria y evaluación de IRAM antes de implementar.
-> **Replanteo (2026-12-07, revisión 2, pendiente de aprobación):** el responsable detuvo la aceptación de T4. Pidió
+> **Revisión 3 (2026-12-07, pendiente de aprobación; la revisión 2 no se aprobó):** el responsable detuvo la aceptación de T4. Pidió
 > un panel de control **independiente** en `/`, no una sección dentro del visor `/logs`. Se conservan `/api/state`,
-> `PanelState`, `PanelSlot` y la publicación SIO (T0–T3); cambian las páginas (§2.1, T3b) y T4 se repite.
+> `PanelState`, `PanelSlot` y la publicación SIO (T0–T3). Las páginas siguen el mockup del responsable (§2.1) con
+> aceptación UI-1 (§2.2); T3b las construye y T4 se repite.
 
 ## 1. Idea
 
@@ -61,27 +62,154 @@ escritura en NVS o microSD.
   clave `tape` (no `null`, ausente); la página solo crea la sección Cinta si la clave existe. Capacidad decidida
   por `CONFIG_RB_MENU_SIO_TAPE_OUTPUT` al compilar, no por la página.
 
-### 2.1 Páginas y navegación (revisión 2)
+### 2.1 Páginas, navegación y diseño (revisión 3: el mockup del responsable)
 
-- **Dos páginas estáticas e independientes**, en flash (`.rodata`), servidas por `DiagApi` sin token y solo a la
-  red privada, como `/logs` en E0:
-  - **`/` — panel de control.** Tarjetas: **Unidades** (D1–D8: nombre o «vacía», marca de solo lectura),
-    **Cinta** (`C:`: nombre, bloque n/total; solo si `/api/state` trae la clave `tape`, CA5), **Fuentes** (SD y
-    servidores TNFS en el orden del menú), **Conectividad** (Wi-Fi: palabra de estado; microSD sí/no),
-    **Sistema** (paquete, versión, capacidades: casetera sí/no; «solo lectura» en E1).
-  - **`/logs` — visor de registros:** el de E0 sin la sección «Estado» de T3.
-- **Navegación común:** una barra superior igual en las dos páginas, con «Panel» y «Registros», campo de token y
-  estado de conexión. El token se guarda en `sessionStorage` con la misma clave en ambas: se escribe una vez.
-- **Responsive:** CSS en línea, sin bibliotecas ni recursos externos (la CSP sigue igual). Una columna hasta
-  600 px; rejilla de 2–3 columnas por encima. Modo claro u oscuro según el sistema. Todo texto con `textContent`.
-- **Consulta:** `/api/state` cada 2 s solo con la pestaña visible (`visibilitychange`); sin token no se consulta.
-  Ante 401, 429 o 503 la tarjeta dice por qué y vacía los datos viejos.
-- **Preparado para E2–E5:** el panel es una «cáscara» con una tabla de vistas (`id`, título, etapa, capacidad que
-  la habilita). En E1 solo existe la vista Estado. E2 (unidades y cinta), E3 (fuentes), E4 (archivos) y E5 (Wi-Fi)
-  añaden su vista y sus rutas con su propio plan; la barra solo muestra una vista si `/api/state` declara su
-  capacidad. E1 no agrega ningún botón ni método distinto de GET.
-- **Servidor:** `max_uri_handlers` 4 → 5 (se suma `/`). Las dos páginas comparten el bloque de CSS y la barra como
-  constantes de texto unidas al compilar, sin copias en RAM.
+**Referencia visual y funcional:** [mockup de E1](assets/panel-control-web-e1-mockup.png), entregado por el
+responsable el 2026-12-07. Manda sobre cualquier otra descripción de este plan. Se respetan su estructura,
+distribución, jerarquía visual, navegación lateral e iconografía.
+
+**Cáscara común**, la misma en `/` y en `/logs`:
+
+- **Cabecera** oscura (azul pizarra, texto blanco), de lado a lado:
+  - a la izquierda, ícono de mando y la marca «RetroBridge Chile»;
+  - a la derecha, ícono Wi-Fi y el estado de la conexión del navegador con la FujiNet:
+    - «Conectado» en verde: la última consulta respondió hace menos de 6 s;
+    - «Sin conexión» en gris o rojo: la FujiNet no responde.
+- **Menú lateral** a la izquierda, sobre fondo gris claro. Seis entradas, cada una con su ícono y en este orden:
+  Panel, Unidades, Fuentes, microSD, Wi-Fi, Registros. La entrada activa se marca. «Registros» abre `/logs`; las
+  demás son vistas de `/`.
+- **Pie** discreto, bajo el contenido: «RetroBridge · <paquete> · <versión>», con datos de `/api/state`. El
+  paquete y la versión no tienen tarjeta propia.
+
+**Pantalla de acceso, independiente:**
+
+- Aparece sin token guardado, o cuando el token guardado recibe 401.
+- Muestra la cabecera, una tarjeta centrada con un candado, el campo de token (tipo contraseña) y el botón
+  «Entrar».
+- Mensajes:
+  - «Token incorrecto»;
+  - «Bloqueado 60 s por intentos fallidos» (429);
+  - «La FujiNet no responde».
+- El token se guarda en `sessionStorage` (una clave para las dos páginas) y se borra al cerrar la pestaña.
+- **Agregado al mockup, a confirmar:** «Salir» al pie del menú lateral. Borra el token y vuelve al acceso.
+
+**Vista Panel (`/`)**, en el orden del mockup:
+
+1. Título «Panel de control».
+2. Dos tarjetas de estado en una fila:
+   - **Wi-Fi:** «Conectado» en verde. Si no, la palabra del estado en español en ámbar: «Sin configurar»,
+     «Clave incorrecta», «Sin red», «Conectando»…
+   - **microSD:** «Disponible» en verde o «No disponible» en rojo.
+3. «Unidades virtuales»: rejilla de 2 columnas con D1–D8. Cada tarjeta lleva:
+   - ícono de disco y «Dn:»;
+   - a la derecha, en gris, el nombre como en el menú del 65XE, o «Vacía»;
+   - la marca «solo lectura» cuando el menú muestra « SL».
+4. **Cinta C:** solo si `/api/state` trae `tape` (CA5). Va en el mismo estilo, con ícono de casete, el nombre o
+   «Vacía», y «bloque n/total». Se ubica entre las unidades y las fuentes. El mockup no la muestra; esta
+   ubicación sigue su jerarquía.
+5. «Fuentes disponibles»: una tarjeta con filas separadas por una línea:
+   - primero «SD»;
+   - después, cada servidor TNFS con ícono de servidor y su nombre como en el menú (CA4), con «Servidor TNFS»
+     como rótulo.
+
+**Vistas de las secciones futuras.** Todas son visibles desde E1 y de solo lectura:
+
+| Vista | Qué muestra en E1 | Acciones |
+|---|---|---|
+| Unidades | D1–D8 y C:, más detallado | E2 |
+| Fuentes | La lista de fuentes | E3 |
+| microSD | Presente o no | Archivos en E4 |
+| Wi-Fi | La palabra de estado | Cambio de red en E5 |
+
+- Cada vista dice: «Solo lectura. Las acciones llegan en una etapa posterior».
+- Una entrada se **deshabilita** (gris, `aria-disabled`, no navegable, con el motivo al pasar o tocar) cuando sus
+  datos no están en `/api/state`. Ejemplos: sin respuesta, o un paquete sin esa capacidad.
+- Según UI-1, una entrada visible o deshabilitada **no** cuenta como capacidad de E2–E5.
+
+**Registros (`/logs`).** Sección independiente con la misma cabecera, menú y acceso. Su contenido es el visor de
+E0: categorías, pausa, seguir y exportar. Se quita la sección «Estado» de T3.
+
+**Iconografía:**
+
+- Íconos de línea propios en SVG, de unos 16 px, dibujados para este proyecto (sin copiar bibliotecas de
+  terceros).
+- Van en un solo `<svg>` de símbolos dentro de la página, coloreados con `currentColor`.
+- Lista: mando, cuadrícula (Panel), disco (Unidades y Dn), servidor (Fuentes), carpeta (microSD), Wi-Fi,
+  terminal (Registros), casete (C:), candado (acceso) y hamburguesa (menú móvil).
+
+**Responsive:**
+
+- **≥ 768 px:** menú lateral fijo, como el mockup.
+- **< 768 px:** el menú se pliega tras un botón hamburguesa en la cabecera.
+  - Se abre como cajón sobre el contenido, con `aria-expanded`.
+  - Se cierra al elegir una entrada, con Escape o al tocar fuera.
+- **Rejillas:** dos columnas desde 480 px y una por debajo.
+- **Sin desplazamiento horizontal** a 360 px.
+- **Tema:** claro, como el mockup; el modo oscuro queda fuera de E1.
+
+**Comportamiento:**
+
+- `/api/state` se consulta cada 2 s solo con la pestaña visible.
+- Ante 503, las tarjetas dicen «Estado no disponible, reintentando» y vacían los datos viejos.
+- Todo el texto va con `textContent`. No hay recursos externos y la CSP no cambia.
+
+**Servidor:**
+
+- `max_uri_handlers` pasa de 4 a 5: se suma `/`.
+- Cabecera, menú, íconos y CSS son constantes de texto en flash, compartidas por las dos páginas al compilar.
+- E1 no agrega métodos distintos de GET.
+
+### 2.2 Aceptación visual y funcional (UI-1 de HUMENGIA, DEC-004)
+
+**Recorrido comprometido en E1:** el usuario autorizado entra con su token, ve el estado de la FujiNet, recorre
+las secciones y los registros, y sale. Todo desde el navegador, sin herramientas de desarrollo.
+
+Se distinguen tres niveles:
+
+| Nivel | Estado | Qué cubre |
+|---|---|---|
+| Implementación interna | Hecha | T0–T3 |
+| Verificación técnica | Pendiente | Host, CI y vista previa local (T3b) |
+| Capacidad efectiva de uso | Pendiente | Solo «ver estado»; la observa el responsable en la placa (T4) |
+
+Criterios de aceptación:
+
+- **UI-A1, acceso:**
+  - `http://<FujiNet>/` sin token abre la pantalla de acceso.
+  - Con el token válido, entra al panel.
+  - Con un token incorrecto, dice «Token incorrecto» y no muestra datos.
+  - Tras 5 intentos fallidos, dice «Bloqueado 60 s».
+- **UI-A2, navegación:**
+  - Las seis entradas se alcanzan con clic o toque y con teclado (Tab y Enter).
+  - La entrada activa se marca.
+  - Registros ↔ Panel funciona sin volver a escribir el token.
+  - «Salir» vuelve al acceso.
+- **UI-A3, fidelidad al mockup:**
+  - Mismo orden: cabecera, menú, título, Wi-Fi y microSD, unidades en 2 columnas, fuentes, pie.
+  - Mismos íconos y la misma jerarquía de textos: título > rótulo de sección > nombre > estado.
+  - Verdes de estado y «Vacía» en gris.
+  - Se compara con capturas a 1280 px junto al mockup.
+- **UI-A4, datos fieles (CA4, CA5):**
+  - D1–D8, C: y las fuentes son iguales a lo que dice la consola del menú (`sio status`, `cas status`).
+  - Sin la sección Cinta en `menu-sio`.
+- **UI-A5, retroalimentación:**
+  - Si la FujiNet se apaga o desconecta, en ≤ 6 s la cabecera dice «Sin conexión» y las tarjetas «sin datos».
+  - Al volver, se recupera sola.
+  - Ante 503, se ve el aviso de reintento.
+- **UI-A6, responsive:**
+  - A 375 px: hamburguesa, el cajón abre y cierra, una columna, sin desplazamiento horizontal.
+  - A 1280 px: el menú es fijo y hay 2 columnas.
+  - Se verifica en el teléfono y en el PC del responsable.
+- **UI-A7, secciones futuras:**
+  - Unidades, Fuentes, microSD y Wi-Fi muestran sus datos de solo lectura, con el aviso de etapa.
+  - Sin datos, aparecen deshabilitadas con su motivo.
+  - Ninguna ofrece botones de acción.
+- **UI-A8, privacidad (CA3):** ni las vistas, ni `/api/state`, ni la exportación de `/logs` muestran clave, SSID,
+  MAC ni IP.
+- **UI-A9, validación:**
+  - El responsable recorre UI-A1 a UI-A8 en la FujiNet real (banco USB, sin el 65XE).
+  - Evidencia: capturas sin IP y una nota en el FTD.
+  - E1 se declara como capacidad «ver estado», no como operación de unidades, fuentes, archivos ni Wi-Fi.
 
 ## 3. Presupuesto de memoria (contra E0 `873ab4a`, banco USB)
 
@@ -99,8 +227,8 @@ Base medida en E0 con token: `internal` 76 647 B al arrancar y 76 279 B tras uso
 
 Origen del espacio: dos copias de `PanelState` (~700 B cada una: la de la tarea SIO y la del servidor) en `.bss`;
 el JSON usa el `g_out` que ya existe. Nada en el heap por petición.
-Revisión 2: la página `/` va en flash (`.rodata`), DRAM estática +0 B; un manejador URI más (decenas de bytes de
-heap). El presupuesto no cambia. Medido en T3: DRAM estática +1 440 B, IRAM +0 B.
+Revisión 3: las páginas, el CSS y los íconos van en flash (`.rodata`): DRAM estática +0 B, IRAM +0 B, imagen
++≤ 16 KB. Un manejador URI más (decenas de bytes de heap). El presupuesto no cambia. Medido en T3: DRAM estática +1 440 B, IRAM +0 B.
 
 **Se para** la implementación si `size.txt` supera DRAM o IRAM, y la placa si `internal` o `min8` quedan bajo
 presupuesto o bajan sin parar. Pasarse exige una decisión del responsable, no un ajuste del plan.
@@ -131,10 +259,20 @@ Sin token, el servidor sigue sin escuchar.
   durante el bloqueo y con otro método: misma respuesta que `/api/status` (CA2). El JSON con nombres de prueba que
   imitan una IP, una MAC o el nombre de la red los redacta igual que el registro (CA3).
 - **Host, CA5:** sin casetera, el JSON no tiene `tape`; con casetera, sí.
-- **Host, páginas (T3b):** `/` y `/logs` responden HTML sin token solo en red privada (403 fuera); `/` consulta
-  `/api/state` y crea la tarjeta Cinta solo si existe `tape`; `/logs` ya no consulta `/api/state`; ninguna usa
-  `innerHTML`, `outerHTML`, `insertAdjacentHTML` ni `document.write`; ambas tienen la barra con los dos enlaces y la
-  misma clave de `sessionStorage`; ninguna contiene el token; la ruta `/` no se confunde con otra (404 intacto).
+- **Host, páginas (T3b):**
+  - `/` y `/logs` responden HTML sin token, solo en red privada (403 fuera de ella).
+  - Las dos llevan la misma cabecera y las seis entradas del menú en el orden de §2.1, con su `href` y su ícono
+    (`<use href="#i-...">`), más el botón hamburguesa con `aria-expanded` y la regla `@media (max-width:767px)`.
+  - `/` tiene la pantalla de acceso, y las secciones en el orden del mockup (estado, unidades, fuentes, pie).
+  - La tarjeta Cinta solo se crea si existe `tape`, y `/logs` ya no consulta `/api/state`.
+  - Ninguna página usa `innerHTML`, `outerHTML`, `insertAdjacentHTML` ni `document.write`.
+  - Ninguna contiene una URL externa ni el token.
+  - El 404 se mantiene para cualquier otra ruta.
+- **Vista previa local (T3b, verificación técnica, no aceptación):**
+  - Las dos páginas se sirven desde el PC (`localhost`) con un `/api/state` simulado: ocho nombres largos, con y
+    sin cinta, 401, 503 y sin respuesta.
+  - Capturas a 375 px y 1280 px en el navegador del entorno, comparadas con el mockup.
+  - Se corrige toda diferencia antes de flashear.
 - **CI:** compilación, tres paquetes en verde, `size.txt` con la diferencia anotada y la comprobación de IRAM.
 - **Placa (T4, banco USB, solo con autorización):** CA4 en el panel `/` frente a la consola del menú
   (`sio status`, `cas status`); navegación `/` ↔ `/logs`; vista en móvil y en escritorio; CA2; CA3 en el panel,
@@ -158,8 +296,8 @@ Sin token, el servidor sigue sin escuchar.
 | T1 | `PanelState` + `formatState` (componente puro) | CA3, CA5 | 1 | pruebas de host rojas → verdes | — |
 | T2 | `PanelSlot`: seqlock con carga atómica, 4 intentos | CA11 (diseño) | 2 | TSan sin avisos en la CI; pruebas deterministas; `check_atomic_calls` del objeto ESP32 con `probe` | T1 |
 | T3 | Tarea SIO publica; `/api/state` por `DiagApi`; sección en la página; Cinta solo con `tape` | CA2, CA3, CA4, CA5 | 2 | pruebas de host de autenticación y privacidad + CI + `size.txt` dentro de §3 | T1, T2 |
-| T3b | Panel `/` independiente; `/logs` solo registros; barra común; responsive; tabla de vistas para E2–E5 | CA2, CA3, CA4, CA5 | 1 | pruebas de host de §5 (páginas) + CI + `size.txt` dentro de §3 | T3 |
-| T4 | Banco USB: panel `/`, navegación, CA2–CA5 y `mem` (flash con autorización) | CA2–CA5 | — | tabla en el FTD frente a E0 | T3b |
+| T3b | Cáscara del mockup (cabecera, menú lateral, íconos, acceso, cajón móvil); vista Panel; vistas futuras de solo lectura; `/logs` en la cáscara | CA2–CA5, UI-A1–A8 (técnico) | 1 | pruebas de host de §5 + vista previa local a 375 y 1280 px frente al mockup + CI + `size.txt` dentro de §3 | T3 |
+| T4 | Banco USB: recorrido UI-A1–A9 por el responsable (PC y teléfono), CA2–CA5 y `mem` (flash con autorización) | CA2–CA5, UI-A1–A9 | — | capturas sin IP y tabla en el FTD frente a E0 | T3b |
 | T5 | FTD y PR | — | 0 | revisión independiente | T4 |
 
 **Hecho T3 (2026-12-07, `5cedd47`):** `/api/state` por `DiagApi` (mismas reglas que `/api/status`; 503 sin cuerpo),
@@ -181,9 +319,10 @@ DRAM estática +1 440 B (≤ +2 048), IRAM +0 B (119 267), imagen +3 800 B. Sin 
 
 - Aprobar este plan y los números del presupuesto de §3.
 - Autorizar más adelante, en T4, los flasheos por USB (E1 y la vuelta a `menu-sio-cinta`).
-- **Revisión 2:** aprobar §2.1 y T3b. Estado actual: T4 detenido; la placa quedó con `menu-sio` E1 `5cedd47`
-  (banco USB, sin 65XE). Lectura al arrancar: `internal` 75 131 B, `min8` 1 939 244 B (dentro de §3). Decidir si
-  se restaura `menu-sio-cinta` `a07e417` ahora o al cerrar T4.
+- **Revisión 3:** aprobar §2.1 (mockup), §2.2 (UI-1) y T3b. Estado: T4 detenido; la placa sigue con `menu-sio`
+  E1 `5cedd47` (banco USB, sin 65XE); lectura al arrancar `internal` 75 131 B, `min8` 1 939 244 B (dentro de §3).
+  Decidir si se restaura `menu-sio-cinta` `a07e417` ahora o al cerrar T4.
+- Confirmar «Salir» al pie del menú lateral (no está en el mockup) y la ubicación de la tarjeta Cinta.
 - Confirmar si la spec debe nombrar las rutas (`/` panel, `/logs` registros); hoy no las fija.
 - Confirmar (surgió en T3): las fuentes TNFS salen en `/api/state` con su nombre de servidor, como en el menú del
   65XE. El redactor oculta IPv4, MAC y secretos, pero no un nombre de host (p. ej. `nas.local`). Solo lo ve un cliente

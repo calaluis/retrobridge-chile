@@ -223,26 +223,7 @@ UartDiskLine g_diskLine;  // start() attaches the line
 rb::host::HandoverTapeLine g_tapeLine{g_handover};
 rb::host::DataInArbiter g_arbiter{g_diskLine, g_tapeLine};  // SIO task only
 bool g_atariOff = false;                                     // SIO task only: SioPowerWatch's last event
-// panel-control-web E2 T3 (plan rev. 3, 2.2): the 65XE state the web operations ask for. SIO task only.
-bool g_powerSeen = false;    // SioPowerWatch gave an event since the ESP32 started (on before it: unknown)
-bool g_servedOther = false;  // since that event a transaction other than the menu's ran with D1 not the menu
-uint32_t g_gateMenuSeen = 0;  // menuCommands at the last transaction: unchanged means it was not the menu's
-
-class SioAtariGate final : public rb::host::AtariGate {
-public:
-    rb::host::AtariState atariState() const noexcept override
-    {
-        if (!g_powerSeen) {
-            return rb::host::AtariState::Unknown;  // on since before the ESP32 started: what runs is not known
-        }
-        if (g_atariOff) {
-            return rb::host::AtariState::Off;
-        }
-        // "Volver al menú" puts the menu on D1 but does not clear this: the program runs until power-off.
-        return g_servedOther ? rb::host::AtariState::Running : rb::host::AtariState::InMenu;
-    }
-};
-SioAtariGate g_gate;
+rb::host::AtariStateTracker g_gate;  // E2 T3 (plan rev. 3, 2.2): the 65XE state for the web; SIO task only
 
 // The mutex of the control mailbox (E2 T3): the web task asks, the SIO task serves.
 class EspControlLock final : public rb::host::ControlLock {
@@ -667,14 +648,9 @@ void sioTask(void*)
         phaseStart = esp_timer_get_time();
         const rb::sio::StepOutcome stepped = g_station->step();
         notePhase(rb::menusio::LoopPhase::Step, phaseStart);
-        if (stepped == rb::sio::StepOutcome::Completed || stepped == rb::sio::StepOutcome::Nacked) {
-            // E2 T3: a transaction that was not the menu's, with D1 not on the menu: a program runs or may.
-            const uint32_t menuNow = g_station->stats().menuCommands.load(std::memory_order_relaxed);
-            if (menuNow == g_gateMenuSeen && !g_station->menuOnD1() && !g_atariOff) {
-                g_servedOther = true;
-            }
-            g_gateMenuSeen = menuNow;
-        }
+        // E2 T3: D1 not the menu, or the motor on, while the 65XE is on: a program runs or may.
+        g_gate.onLoop(g_station->menuOnD1(), g_motor != nullptr && g_motor->on(),
+                      g_station->stats().menuCommands.load(std::memory_order_relaxed));
         {
             // Issue #125: what the Atari sees as "EL HOST NO RESPONDE", said when it happens.
             static uint32_t sendFailuresSeen = 0;
@@ -760,16 +736,15 @@ void sioTask(void*)
                     g_station->returnToMenu();  // ready before the next power-on reads D1; drives kept
                     poweredOnUs = 0;
                     g_atariOff = true;  // the arbiter gives DATA IN back to the disk (rule 3)
-                    g_powerSeen = true;     // E2 T3: off is a known state
-                    g_servedOther = false;
+                    g_gate.onPower(false, g_station->stats().menuCommands.load(std::memory_order_relaxed));
                     ESP_LOGI(kTag, "65XE off at %lld ms (SIO +5V %d mV): D1 back to the menu, D1-D8 kept",
                              msOf(now), sioMv);
                     break;
                 case rb::host::SioPowerWatch::Event::PoweredOn:
                     poweredOnUs = now;
                     g_atariOff = false;
-                    g_powerSeen = true;
-                    g_servedOther = false;  // E2 T3: D1 is the menu at power-on (returned at power-off)
+                    // E2 T3: D1 is the menu at power-on (returned at power-off); InMenu once the menu speaks.
+                    g_gate.onPower(true, g_station->stats().menuCommands.load(std::memory_order_relaxed));
                     framesAtPowerOn = framesSoFar();
                     g_loopDiag.poweredOn();
                     ESP_LOGI(kTag, "65XE on at %lld ms (SIO +5V %d mV)", msOf(now), sioMv);

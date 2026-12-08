@@ -405,12 +405,63 @@ void test_the_guarded_mailbox_takes_nothing_while_the_lock_is_busy()
     TEST_ASSERT_TRUE(box.take(request, taken));
     TEST_ASSERT_EQUAL_UINT32(ticket, taken);
     TEST_ASSERT_FALSE(box.take(request, taken));  // only one was posted
+    TEST_ASSERT_EQUAL_UINT32(0, lock.waits[3]);
+    TEST_ASSERT_EQUAL_UINT32(0, lock.waits[4]);
     box.answer(taken, ControlResult::Done);
     TEST_ASSERT_EQUAL_UINT32(rb::host::ControlLock::kForever, lock.waits[5]);  // an answer is never lost
     ControlResult result = ControlResult::Idle;
     TEST_ASSERT_TRUE(box.result(ticket, result));
+    TEST_ASSERT_EQUAL_UINT32(rb::host::GuardedControlMailbox::kAskerWaitMs, lock.waits[6]);  // never forever
     TEST_ASSERT_TRUE(result == ControlResult::Done);
+    TEST_ASSERT_FALSE(box.result(ticket, result));  // not ready (handed out): the lock is given back too
     TEST_ASSERT_EQUAL_INT(0, lock.held);  // every lock was given back
+}
+
+void test_the_guarded_mailbox_gives_the_lock_back_when_full()
+{
+    FakeLock lock;
+    rb::host::GuardedControlMailbox box(lock);
+    uint32_t ticket = 0;
+    for (std::size_t i = 0; i < rb::host::InlineControlMailbox::kSlots; ++i) {
+        TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, ticket));
+    }
+    TEST_ASSERT_FALSE(box.post(ControlOp::ReturnToMenu, ticket));  // full
+    ControlResult result = ControlResult::Idle;
+    TEST_ASSERT_FALSE(box.result(ticket, result));  // not answered
+    TEST_ASSERT_EQUAL_INT(0, lock.held);
+}
+
+// E2 T3: the 65XE state, as the SIO task tells it.
+void test_the_atari_state_tracker()
+{
+    using rb::host::AtariState;
+    rb::host::AtariStateTracker gate;
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);  // on before the ESP32: not known
+    gate.onLoop(true, false, 5);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+    gate.onPower(false, 5);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onLoop(false, true, 5);  // off: nothing runs, whatever D1 or the motor say
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onPower(true, 5);
+    gate.onLoop(true, false, 5);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Running);  // the menu has not spoken: a cartridge may run
+    gate.onLoop(true, false, 6);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::InMenu);
+    gate.onLoop(false, false, 7);  // an image (or a tape) on D1
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Running);
+    gate.onLoop(true, false, 8);  // "Volver al menú": still running until a power event
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Running);
+    gate.onPower(false, 8);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onPower(true, 8);
+    gate.onLoop(true, false, 9);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::InMenu);
+    gate.onLoop(true, true, 10);  // the cassette motor on: a tape boots
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Running);
+    gate.onPower(true, 10);  // a new power-on clears it
+    gate.onLoop(true, false, 11);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::InMenu);
 }
 
 // Through ControlOps::serve, as the SIO task runs it with the web's request.
@@ -558,6 +609,8 @@ int main(void)
     RUN_TEST(test_the_mailbox_rewind_asks_the_gate);
     RUN_TEST(test_the_guarded_mailbox_takes_nothing_while_the_lock_is_busy);
     RUN_TEST(test_the_guarded_mailbox_serves_through_controlops);
+    RUN_TEST(test_the_guarded_mailbox_gives_the_lock_back_when_full);
+    RUN_TEST(test_the_atari_state_tracker);
     RUN_TEST(test_the_mailbox_rewind_with_motor_turning_on_is_refused);
     RUN_TEST(test_the_mailbox_waits_for_the_menus_operation);
     RUN_TEST(test_a_full_mailbox_refuses);

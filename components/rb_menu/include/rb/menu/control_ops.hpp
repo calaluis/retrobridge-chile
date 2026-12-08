@@ -105,6 +105,53 @@ protected:
 };
 
 // Idle when an operation may change a drive or the tape now; otherwise AtariUnknown or AtariBusy.
+// The 65XE state from what the SIO task sees (E2 T3, plan rev. 3, 2.2). SIO task only.
+// - Unknown until the first power event: on since before the ESP32 started, what runs is not known.
+// - InMenu only while the 65XE is on, D1 has served the menu since power-on, the cassette motor stayed off,
+//   and the menu has spoken (one menu command since power-on: a cartridge that skips the disk boot never does).
+// - Running from the first loop with D1 not the menu (an image or a tape was chosen, booted or not) or the
+//   motor on, until the next power event. "Volver al menú" puts the menu back on D1 and changes nothing here.
+class AtariStateTracker final : public AtariGate {
+public:
+    // A SioPowerWatch event, with the menu's command count at that moment.
+    void onPower(bool on, uint32_t menuCommands) noexcept
+    {
+        powerSeen_ = true;
+        off_ = !on;
+        other_ = false;
+        menuAtPower_ = menuCommands;
+        menuNow_ = menuCommands;
+    }
+    // Each SIO loop, after the step.
+    void onLoop(bool menuOnD1, bool motorOn, uint32_t menuCommands) noexcept
+    {
+        menuNow_ = menuCommands;
+        if (powerSeen_ && !off_ && (!menuOnD1 || motorOn)) {
+            other_ = true;
+        }
+    }
+    AtariState atariState() const noexcept override
+    {
+        if (!powerSeen_) {
+            return AtariState::Unknown;
+        }
+        if (off_) {
+            return AtariState::Off;
+        }
+        if (other_ || menuNow_ == menuAtPower_) {
+            return AtariState::Running;  // a program runs, or may (the menu has not spoken yet)
+        }
+        return AtariState::InMenu;
+    }
+
+private:
+    bool powerSeen_ = false;
+    bool off_ = false;
+    bool other_ = false;
+    uint32_t menuAtPower_ = 0;
+    uint32_t menuNow_ = 0;
+};
+
 inline ControlResult gateOf(const AtariGate* gate) noexcept
 {
     if (gate == nullptr) {

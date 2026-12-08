@@ -53,3 +53,7 @@ igual al de la CI; `verify` OK. `write_flash` 3/3 y `verify_flash` 3/3 por COM3,
 - Aviso `fase drive-memory lenta, 68 ms` en este arranque (antes 67 ms sin aviso); no es de este cambio.
 - Visto por el responsable en la placa (captura del panel): D1 «Menú RetroBridge · arranca Congo Bongo.atr con A»; la
   imagen asignada sobrevivió al reinicio (memoria de unidades).
+
+## Aceptación
+
+T6 aceptado por el responsable el 2026-12-08 («Acepto T6»), con `c1ddb53` en la placa.

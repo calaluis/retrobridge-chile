@@ -5,11 +5,13 @@ type: plan
 status: draft
 ---
 
-# Plan panel-control-web E2 — operaciones (revisión 2, borrador)
+# Plan panel-control-web E2 — operaciones (revisión 3, borrador)
 
 > Spec: `02-DOCS/wiki/sdd/specs/panel-control-web.md` (E2, CA2, CA3, CA6, CA7, CA11). Base: `main` `55ebeaf`
 > (E1 integrado en parte, PR #138). Rama `feat/panel-web-e2`. Capa común: `control-rebobinado-cas` (PR #136).
-> Revisión 2 responde a la revisión del responsable de la revisión 1 (H1–H5, origen completo, tokens independientes).
+> Revisión 2 responde a la revisión de la 1 (H1–H5, origen completo, tokens independientes). Revisión 3 corrige la 2
+> (revalidar antes de aplicar TNFS, estado desconocido, «Volver al menú» no desbloquea, tickets pendientes, `rid`
+> con otros datos, decisión eléctrica de CA6b). Heap por orden de 2 KiB aceptado.
 > Mockups: `assets/panel-control-web-e2-mockup.html` (CSS e íconos de E1, `3e42a46`).
 
 ## 0. Decisiones aceptadas (revisión 1)
@@ -44,8 +46,8 @@ En `menu-sio` las operaciones de cinta responden «no disponible» y no muestran
 - El ESP32 implementa `ControlMailbox` sobre una cola FreeRTOS de 2 huecos. La tarea SIO llama `serve(box, motorOn)`
   entre dos pasos, como hoy `R` y ButtonA. `ControlOps` delega en el menú por una interfaz estrecha (`MenuOps`) que
   llama lo mismo que las teclas: el menú, la web y la NVS (`DriveSlotStore`) ven un solo estado.
-- Resultados: los de hoy más `NotFound`, `Refused` (unidad o tipo no válido) y `AtariBusy` (§2.2). Montar desde TNFS
-  es asíncrono: `Pending` hasta que el trabajo del menú termina.
+- Resultados: los de hoy más `NotFound`, `Refused` (unidad o tipo no válido), `AtariBusy` y `AtariUnknown` (§2.2).
+  Montar desde TNFS es asíncrono: `Pending` hasta que el trabajo del menú termina, y se revalida antes de aplicar.
 
 ### 2.2 Cuándo se rechaza (H2, CA11)
 
@@ -62,25 +64,36 @@ Montar, desmontar y las operaciones de cinta se aceptan solo en uno de estos dos
 En cualquier otro caso (D1 sirvió una imagen desde el encendido: un programa corre o puede correr) la orden da
 `AtariBusy` y nada cambia. Además:
 
+- **Estado desconocido → rechazo.** Hasta que `SioPowerWatch` tiene su primera lectura asentada tras el arranque,
+  o si la lectura no se puede tomar, la orden da `AtariUnknown` y nada cambia.
+- **Se revalida al aplicar.** La regla se comprueba al recibir la orden y **otra vez en la tarea SIO justo antes de
+  cambiar la unidad**. En TNFS la descarga puede tardar segundos: si al terminar el 65XE ya no está apagado ni en el
+  menú (o su estado es desconocido), la imagen descargada se descarta, la unidad no cambia y el resultado es
+  `AtariBusy` (o `AtariUnknown`).
+
 - Un trabajo del menú en curso (lista, descarga TNFS) → `Busy`.
 - Cinta: MOTOR encendido → `TapeInUse` (la doble comprobación de `R`).
 - «Volver al menú» se acepta siempre, como ButtonA: no cambia D2–D8 ni `C:` y el programa actual sigue hasta apagar
-  y encender. La página pide confirmación.
+  y encender. **No desbloquea las operaciones:** desde ese encendido D1 ya sirvió otra cosa, así que la regla 2 sigue
+  sin cumplirse hasta apagar y encender el 65XE con D1 en el menú. La página pide confirmación y lo dice.
 
 Justificación: los dos estados admitidos son hechos que el firmware ya conoce y registra; no dependen de cuánto tardó
-el último sector. El costo es que no se puede montar con un juego corriendo; para eso está «Volver al menú».
+el último sector. El costo es que no se puede montar con un juego corriendo: hay que volver al menú y además apagar
+y encender el 65XE.
 
 ### 2.3 Tickets: trazabilidad, sin duplicados, resultado recuperable (H3)
 
 - Cada clic crea en la página un `rid` aleatorio (128 bits, `crypto.getRandomValues`, 32 hex), guardado en
   `sessionStorage` junto con la orden hasta conocer su resultado.
-- `POST /api/op` con un `rid` ya visto devuelve **el mismo ticket** y no encola otra orden (idempotente). Una sola
-  orden web a la vez: otro `rid` mientras una corre da 409.
+- `POST /api/op` con un `rid` ya visto **y los mismos datos** devuelve el mismo ticket y no encola otra orden
+  (idempotente). Con los mismos datos se compara una huella de 64 bits de (`op`, `drive`, `src`, `path`). Un `rid` ya
+  visto con **otros datos** da 422 y no hace nada. Una sola orden web a la vez: otro `rid` mientras una corre da 409.
 - El ticket es `<arranque>.<n>`: `arranque` es un número aleatorio de 32 bits elegido al encender; `n` crece desde 1.
   Un ticket de un arranque anterior nunca se confunde con uno nuevo (da 404).
-- La FujiNet guarda los últimos **8** pedidos (`rid`, ticket, operación, unidad, resultado, hora) durante **2 min**
-  (~8 × 48 B, DRAM estática). `GET /api/op?ticket=…` o `?rid=…` devuelve el resultado mientras esté guardado, aunque
-  la página haya dejado de esperar o se haya recargado.
+- La FujiNet guarda los últimos **8** pedidos (`rid`, huella, ticket, operación, unidad, resultado, hora; ~8 × 56 B,
+  DRAM estática). **Un pedido pendiente nunca expira ni se reemplaza**; uno terminado se guarda 2 min. Como solo
+  corre una orden web a la vez, siempre hay lugar. `GET /api/op?ticket=…` o `?rid=…` devuelve el resultado aunque la
+  página haya dejado de esperar o se haya recargado.
 - Expirado o desconocido: 404 «resultado ya no disponible»; la página dice que el estado de las unidades es el que vale.
 - Cada orden deja una línea en `/logs`: ticket, operación, unidad, resultado. Nunca la ruta completa de una fuente
   privada ni ningún token (CA3); el nombre del archivo pasa por el redactor de E1.
@@ -100,7 +113,8 @@ el último sector. El costo es que no se puede montar con un juego corriendo; pa
 - **Origen completo (CSRF):** se exige la cabecera `Origin` y debe ser exactamente `http://` + el valor de `Host`
   (esquema, host y puerto). Sin `Origin`, con `Origin: null` o distinto: 403. No se usa `Referer`. La cabecera propia
   del token es una segunda barrera (un formulario de otro sitio no puede ponerla).
-- Respuestas: 202 `{"ticket":"…"}`; 400, 403, 409, 413, 414, 503 (no disponible en el paquete).
+- Respuestas: 202 `{"ticket":"…"}`; 400, 403, 409, 413, 414, 422 (`rid` con otros datos), 503 (no disponible en el
+  paquete).
 
 ### 2.5 Página (H5)
 
@@ -123,13 +137,13 @@ corriendo, «Montar en…» con selector, confirmaciones, progreso y resultado, 
 - UI-1c: durante una orden, sus botones están deshabilitados; un segundo clic no crea otra orden (mismo `rid`).
 - UI-1d: cada resultado de §2.1–§2.3 tiene su texto; ninguno muestra ruta privada, IP, MAC, SSID ni token.
 - UI-1e: tras recargar la página con una orden pendiente, la página recupera su resultado por `rid`.
-- UI-1f: con un programa corriendo, los botones de unidades y cinta se ven en pausa con el motivo; «Volver al menú»
-  sigue activo.
+- UI-1f: con un programa corriendo o el estado desconocido, los botones de unidades y cinta se ven en pausa con el
+  motivo; «Volver al menú» sigue activo y, tras usarlo, siguen en pausa hasta apagar y encender el 65XE.
 - UI-1g: mismo estilo, íconos y anclajes que E1 (cabecera, menú lateral, paginación del explorador).
 
 ## 3. Presupuesto (frente a E1, `3e42a46`)
 
-- Imagen: +16 KiB en cada paquete. DRAM estática: ≤ +1 024 B (cola 2 × ~280 B, registro 8 × ~48 B). IRAM: +0.
+- Imagen: +16 KiB en cada paquete. DRAM estática: ≤ +1 024 B (cola 2 × ~280 B, registro 8 × ~56 B). IRAM: +0.
 - Heap por orden: ≤ 2 KB, en PSRAM. `internal` ≥ 74 000 al arrancar, ≥ 73 000 tras uso; `min8` ≥ 1 920 000; pila HTTP
   libre ≥ 1 024 B.
 - Tarea SIO: `serve` no bloquea; su captura máxima no sube más de 10 % frente a E1.
@@ -148,18 +162,19 @@ CA6 se separa (H1):
 - **CA6a (host y USB):** tras montar desde la web, el menú (`MenuController`), `/api/state` y la NVS muestran la
   imagen en la unidad; tras reiniciar por USB la unidad se restaura. Se acredita sin el 65XE.
 - **CA6b (físico, Atari):** con el 65XE en el menú, al montar desde la web y volver a la lista de unidades del menú,
-  D2 la muestra. Sesión aparte, autorizada por el responsable, solo `menu-sio`, alimentación por USB, sin cambiar
-  puertas.
+  D2 la muestra. Solo `menu-sio`, sin cambiar puertas. Requiere **antes**: (1) una decisión eléctrica escrita del
+  responsable sobre R2, R6 y R7 para esta prueba (hoy R6 aceptado solo por USB; R2 y R7 no aceptados), y (2) su
+  autorización de la prueba física. Sin ambas, T7 no se ejecuta y CA6b queda pendiente.
 
 | T | Qué | Criterio | Riesgo | Hecho cuando |
 |---|---|---|---|---|
-| T1 | `ControlRequest`, nuevas `ControlOp` y resultados; registro de 8 pedidos con `rid` y tickets | CA6a, CA7 | 1 | host: cada op, duplicado, 409, expiración, ticket de otro arranque |
-| T2 | `MenuOps` en `MenuController` y la regla de §2.2 | CA6a, CA11 | 2 | host: montar en menú y apagado sí; con programa corriendo `AtariBusy`; NVS guardada |
+| T1 | `ControlRequest`, nuevas `ControlOp` y resultados; registro de 8 pedidos con `rid` y tickets | CA6a, CA7 | 1 | host: cada op, duplicado, `rid` con otros datos (422), 409, pendiente que no expira, terminado que expira, ticket de otro arranque |
+| T2 | `MenuOps` en `MenuController` y la regla de §2.2 | CA6a, CA11 | 2 | host: montar en menú y apagado sí; programa corriendo `AtariBusy`; estado desconocido `AtariUnknown`; tras «Volver al menú» sigue `AtariBusy`; TNFS revalidado al terminar la descarga; NVS guardada |
 | T3 | Cola FreeRTOS y `serve` en la tarea SIO | CA11 | 2 | compila en ambos paquetes; host del contrato de la cola |
 | T4 | `POST /api/op`, `GET /api/op`, tokens, origen, límites | CA2, CA3 | 2 | host: 403 (cada token, origen ausente, `null`, ajeno), 413, 414, 409, 202, misma respuesta para el mismo `rid` |
 | T5 | Página según mockups | UI-1 | 1 | cadenas cerradas + simulador local con UI-1a–g |
 | T6 | Presupuesto en ambos paquetes; banco USB `menu-sio` (con autorización) | CA6a, UI-1, §3 | 2 | tabla de tamaño y memoria; UI-1 en la placa |
-| T7 | CA6b en el 65XE (sesión física autorizada) | CA6b | 2 | el responsable ve la imagen en el menú del 65XE |
+| T7 | CA6b en el 65XE, solo con la decisión eléctrica escrita (R2, R6, R7) y la autorización de prueba | CA6b | 2 | el responsable ve la imagen en el menú del 65XE |
 | T8 | FTD `panel-control-web-e2.md`, PR | — | 0 | PR abierta, sin fusionar |
 
 Revisión por tarea según `rsc risk`; T2–T4 con panel de 3 lentes. CA7 en placa, CA11 en carga real, H5 y la

@@ -168,6 +168,45 @@ void test_finish_of_an_unknown_ticket_changes_nothing()
     TEST_ASSERT_TRUE(reg.byTicket(77, ticket, 1100).state == OpRegistry::State::Pending);
 }
 
+void test_the_two_minutes_hold_across_the_millisecond_wrap()
+{
+    OpRegistry reg(77);
+    Rid rid;
+    ridOf(rid, 1);
+    uint32_t ticket = 0;
+    const uint32_t nearEnd = 0xFFFFFFFFu - 1000;
+    reg.admit(rid, 1, 2, 2, nearEnd, ticket);
+    reg.finish(ticket, 3, nearEnd);
+    const uint32_t wrapped = nearEnd + 5000;  // past 0: 4000 ms after the finish
+    TEST_ASSERT_TRUE(reg.byTicket(77, ticket, wrapped).state == OpRegistry::State::Done);
+    TEST_ASSERT_TRUE(reg.byTicket(77, ticket, nearEnd + OpRegistry::kKeepMs + 1).state == OpRegistry::State::Unknown);
+}
+
+void test_a_finish_stamped_after_the_read_is_not_old()
+{
+    OpRegistry reg(77);
+    Rid rid;
+    ridOf(rid, 1);
+    uint32_t ticket = 0;
+    reg.admit(rid, 1, 2, 2, 1000, ticket);
+    reg.finish(ticket, 3, 5000);
+    TEST_ASSERT_TRUE(reg.byTicket(77, ticket, 4990).state == OpRegistry::State::Done);  // clock read earlier
+}
+
+void test_withdraw_of_an_unknown_or_finished_ticket_changes_nothing()
+{
+    OpRegistry reg(77);
+    Rid rid;
+    ridOf(rid, 1);
+    uint32_t ticket = 0;
+    reg.admit(rid, 1, 2, 2, 1000, ticket);
+    reg.withdraw(ticket + 3);
+    TEST_ASSERT_EQUAL_UINT32(ticket, reg.pending());
+    reg.finish(ticket, 3, 1100);
+    reg.withdraw(ticket);  // finished: kept
+    TEST_ASSERT_TRUE(reg.byRid(rid, 1200).state == OpRegistry::State::Done);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -181,5 +220,8 @@ int main()
     RUN_TEST(test_the_oldest_finished_order_gives_its_place_never_a_pending_one);
     RUN_TEST(test_a_withdrawn_order_is_forgotten_and_frees_the_turn);
     RUN_TEST(test_finish_of_an_unknown_ticket_changes_nothing);
+    RUN_TEST(test_the_two_minutes_hold_across_the_millisecond_wrap);
+    RUN_TEST(test_a_finish_stamped_after_the_read_is_not_old);
+    RUN_TEST(test_withdraw_of_an_unknown_or_finished_ticket_changes_nothing);
     return UNITY_END();
 }

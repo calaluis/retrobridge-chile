@@ -72,6 +72,12 @@ private:
         uint8_t result = 0;
         uint32_t finishedMs = 0;
     };
+    // Milliseconds since `thenMs`; a `thenMs` ahead of `nowMs` (two clock reads) counts as 0, not as ~49 days.
+    static uint32_t age(uint32_t nowMs, uint32_t thenMs) noexcept
+    {
+        const uint32_t d = nowMs - thenMs;
+        return d > 0x80000000u ? 0 : d;
+    }
     // Frees the finished records older than kKeepMs.
     void expire(uint32_t nowMs) noexcept;
     View view(const Record* record) const noexcept;

@@ -35,9 +35,11 @@ uint64_t fingerprint(const ControlRequest& request) noexcept
     mix(request.drive);
     mix(static_cast<uint8_t>(request.source & 0xFF));
     mix(static_cast<uint8_t>(request.source >> 8));
-    const std::size_t length = request.pathLength <= ControlRequest::kMaxPath ? request.pathLength : 0;
-    mix(static_cast<uint8_t>(length & 0xFF));  // the length first: "a" + "" never equals "" + "a"
-    mix(static_cast<uint8_t>(length >> 8));
+    // The length as sent first (review of T1: two oversize paths must not look alike); the bytes read stop
+    // at kMaxPath. The producer sets pathLength = strlen(path) and refuses longer paths (T4).
+    mix(static_cast<uint8_t>(request.pathLength & 0xFF));
+    mix(static_cast<uint8_t>(request.pathLength >> 8));
+    const std::size_t length = request.pathLength <= ControlRequest::kMaxPath ? request.pathLength : ControlRequest::kMaxPath;
     for (std::size_t i = 0; i < length; ++i) {
         mix(static_cast<uint8_t>(request.path[i]));
     }

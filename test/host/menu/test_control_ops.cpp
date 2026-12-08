@@ -425,6 +425,15 @@ void test_the_fingerprint_tells_requests_apart()
     b = a;
     b.path[6] = 'X';  // past the length: not part of the request
     TEST_ASSERT_TRUE(rb::host::fingerprint(a) == rb::host::fingerprint(b));
+    // Two oversize lengths (refused later by the producer) never look like each other or like empty.
+    rb::host::ControlRequest c = a;
+    rb::host::ControlRequest d = a;
+    rb::host::ControlRequest e = a;
+    c.pathLength = 300;
+    d.pathLength = 400;
+    e.pathLength = 0;
+    TEST_ASSERT_TRUE(rb::host::fingerprint(c) != rb::host::fingerprint(d));
+    TEST_ASSERT_TRUE(rb::host::fingerprint(c) != rb::host::fingerprint(e));
 }
 
 // Until T2 gives the menu's operations to the layer, they answer "not available" and nothing runs.

@@ -7,7 +7,7 @@ namespace rb::diag {
 void OpRegistry::expire(uint32_t nowMs) noexcept
 {
     for (Record& record : records_) {
-        if (record.used && record.done && nowMs - record.finishedMs > kKeepMs) {
+        if (record.used && record.done && age(nowMs, record.finishedMs) > kKeepMs) {
             record = Record{};
         }
     }
@@ -52,7 +52,7 @@ OpRegistry::Admit OpRegistry::admit(const uint8_t (&rid)[kRidBytes], uint64_t fi
             break;
         }
         // Only finished records are left: the oldest finished one gives its place.
-        if (place == nullptr || nowMs - record.finishedMs > nowMs - place->finishedMs) {
+        if (place == nullptr || age(nowMs, record.finishedMs) > age(nowMs, place->finishedMs)) {
             place = &record;
         }
     }

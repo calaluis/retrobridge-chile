@@ -70,6 +70,8 @@ Línea de estado de `/logs`, exportada por el responsable con su token:
 | Cerrojo retenido máx | 78 µs | 88 µs | +13 % (sin tope) |
 | Pila HTTP libre mín | 2 576 B | 3 188 B | dentro (≥ 1 024) |
 
+Referencia de aceptación (se conserva, responsable 2026-12-08): E1 937 µs; tope +10 % = **1 030,7 µs**.
+
 - **Comprobado:** el exceso. **No comprobado:** la causa. Las dos sesiones no hicieron lo mismo (E2 con órdenes web
   y líneas `web_op`), y una captura mide cuánto tarda la tarea SIO en dejar una línea de registro.
 - `serve` no espera: `take` y ahora `answer` (N2 H2) usan `lock(0)`.
@@ -94,7 +96,8 @@ Línea de estado de `/logs`, exportada por el responsable con su token:
 - Tarea SIO en reposo, 5 arranques (resumen de los 30 s por la consola USB): 1 064, 1 084, 1 064, 1 106 y 1 064 µs,
   11 líneas cada uno. E1: una sola muestra, 937 µs con 10 líneas.
 - El máximo ya está a los 30 s del arranque, en E1 y en E2. Las órdenes web no lo subieron: 1 125 µs antes y después
-  de tres órdenes (`0c85363`). La causa está en el arranque, no en las órdenes.
+  de tres órdenes (`0c85363`). El máximo se fija en el arranque; la causa del exceso **no está atribuida** sin una
+  medida equivalente de E1.
 - Estado distinto: hoy D1 tiene una imagen asignada (`restored=1`) y aparece la línea extra «fase drive-memory lenta».
   Pero `0c85363` con `restored=0` (como E1) también dio 1 125 µs. Con una sola muestra de E1 no se puede separar
   variación de causa: falta E1 en la misma placa, varios arranques.

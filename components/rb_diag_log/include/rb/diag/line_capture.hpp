@@ -36,6 +36,9 @@ public:
     // it). Written by the SIO task only; a reader racing a new maximum may see a mixed text, never a secret.
     static constexpr std::size_t kSlowestText = 40;
     const char* sioSlowestText() const noexcept { return sioSlowest_; }
+    // N2 (diagnostic): the boot sets the SIO maximum (first capture, cold); zeroed once after it, the next
+    // maximum is the one of idle, browsing and web orders. A race with the SIO task may lose that one value.
+    void resetSioMax() noexcept { sioMaxUs_.store(0, std::memory_order_release); }
 
 private:
     LogRing& ring_;

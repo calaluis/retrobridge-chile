@@ -32,13 +32,6 @@ public:
     uint32_t maxCaptureUs() const noexcept { return maxUs_.load(std::memory_order_relaxed); }
     uint32_t sioCaptures() const noexcept { return sioCaptures_.load(std::memory_order_relaxed); }
     uint32_t sioMaxCaptureUs() const noexcept { return sioMaxUs_.load(std::memory_order_relaxed); }
-    // N2 (diagnostic): the first kSlowestText bytes of the slowest SIO line, already redacted (as /logs shows
-    // it). Written by the SIO task only; a reader racing a new maximum may see a mixed text, never a secret.
-    static constexpr std::size_t kSlowestText = 40;
-    const char* sioSlowestText() const noexcept { return sioSlowest_; }
-    // N2 (diagnostic): the boot sets the SIO maximum (first capture, cold); zeroed once after it, the next
-    // maximum is the one of idle, browsing and web orders. A race with the SIO task may lose that one value.
-    void resetSioMax() noexcept { sioMaxUs_.store(0, std::memory_order_release); }
 
 private:
     LogRing& ring_;
@@ -51,7 +44,6 @@ private:
     std::atomic<uint32_t> maxUs_{0};
     std::atomic<uint32_t> sioCaptures_{0};  // the SIO task only: a single writer
     std::atomic<uint32_t> sioMaxUs_{0};
-    char sioSlowest_[kSlowestText + 1] = {};
 };
 
 }  // namespace rb::diag

@@ -1,7 +1,6 @@
 #include "rb/diag/line_capture.hpp"
 
 #include <cstdio>
-#include <cstring>
 
 namespace rb::diag {
 
@@ -30,9 +29,6 @@ void LineCapture::capture(const char* format, va_list args, bool sioTask) noexce
         sioCaptures_.store(sioCaptures_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
         if (us > sioMaxUs_.load(std::memory_order_relaxed)) {
             sioMaxUs_.store(us, std::memory_order_release);
-            const std::size_t n = kept < kSlowestText ? kept : kSlowestText;
-            std::memcpy(sioSlowest_, clean, n);
-            sioSlowest_[n] = '\0';
         }
     }
 }

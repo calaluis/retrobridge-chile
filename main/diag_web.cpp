@@ -414,19 +414,12 @@ void summaryTask(void*)
         vTaskDelay(pdMS_TO_TICKS(kSummaryPeriodMs));
         const rb::diag::StatusInfo status = currentStatus();
         const rb::diag::RingStats ring = g_ring.stats();
-        uint32_t now[6] = {status.maxCaptureUs, status.sioMaxCaptureUs, status.lockHoldMaxUs,
+        const uint32_t now[6] = {status.maxCaptureUs, status.sioMaxCaptureUs, status.lockHoldMaxUs,
                                  status.lockWaitMaxUs, ring.dropped,        ring.truncated};
         if (first || std::memcmp(now, last, sizeof now) != 0) {
             char line[240];
             rb::diag::formatSummary(ring, status, line, sizeof line);
             ESP_LOGI(kTag, "%s", line);
-            if (first || now[1] != last[1]) {  // N2: which SIO line set the maximum (redacted, 40 bytes)
-                ESP_LOGI(kTag, "SIO lenta: %s", g_capture.sioSlowestText());
-            }
-            if (first) {  // N2 diagnostic: from now on the SIO maximum excludes the boot
-                g_capture.resetSioMax();
-                now[1] = 0;
-            }
             std::memcpy(last, now, sizeof now);
             first = false;
         }

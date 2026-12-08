@@ -18,64 +18,10 @@ namespace {
     "<!doctype html>\n<html lang=\"es\"><head><meta charset=\"utf-8\">"                                          \
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" title "</title><style>"
 
-#define RB_SHELL_CSS R"CSS(
-:root{--hd:#22303f;--side:#f2f3f1;--on:#e3e5e1;--fg:#1d1d1b;--mut:#6b6b66;--line:#dcdcd8;--ok:#1e7b34;--warn:#8a5a00;--err:#b3261e;--acc:#1f5fbf}
-*{box-sizing:border-box}html,body{margin:0}body{background:#fff;color:var(--fg);font:14px system-ui,-apple-system,"Segoe UI",sans-serif}
-.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;flex:none}
-header{background:var(--hd);color:#fff;height:48px;display:flex;align-items:center;gap:10px;padding:0 16px;position:sticky;top:0;z-index:6}
-.brand{display:flex;align-items:center;gap:8px;font-weight:600}.brand .i{width:20px;height:20px}
-#conn{margin-left:auto;display:flex;align-items:center;gap:6px;color:#aab4be}#conn.ok{color:#9fe3b4}#conn.ok #connt{color:#dfe5ea}
-#ham{display:none;background:none;border:0;color:#fff;padding:4px;cursor:pointer}#ham .i{width:20px;height:20px}
-.wrap{display:flex;min-height:calc(100vh - 48px)}
-nav{width:128px;flex:none;background:var(--side);padding:8px 0;display:flex;flex-direction:column;position:sticky;top:48px;height:calc(100vh - 48px);overflow-y:auto}
-nav a{display:flex;align-items:center;gap:8px;padding:8px 10px;color:var(--fg);text-decoration:none}
-nav a:hover,nav a:focus-visible{background:var(--on)}nav a.on{font-weight:600;background:var(--on)}
-nav a[aria-disabled="true"]{color:#a5a5a0;cursor:not-allowed;background:none}
-nav #salir{margin-top:auto;color:var(--mut)}
-main{flex:1;min-width:0;padding:16px 20px}
-h1{font-size:24px;font-weight:600;margin:4px 0 14px}h2{font-size:14px;font-weight:600;margin:18px 0 8px}
-.card{border:1px solid var(--line);border-radius:6px;background:#fff;padding:10px 12px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.lbl{color:var(--mut);font-size:13px}.ok{color:var(--ok);font-weight:600}.warn{color:var(--warn);font-weight:600}.err{color:var(--err);font-weight:600}
-.note{color:var(--mut);font-size:13px;margin:0 0 12px}footer{color:var(--mut);font-size:12px;margin-top:16px}
-#login{display:flex;justify-content:center;padding:48px 16px}#login .card{width:100%;max-width:340px;text-align:center;padding:24px}
-#login .big{width:28px;height:28px;color:var(--mut)}#login input{width:100%;margin:12px 0 8px;padding:8px;font:inherit;border:1px solid var(--line);border-radius:4px}
-#login button{width:100%;padding:8px;font:inherit;font-weight:600;color:#fff;background:var(--hd);border:0;border-radius:4px;cursor:pointer}
-[hidden]{display:none!important}
-@media (max-width:767px){#ham{display:block}nav{position:fixed;top:48px;left:0;bottom:0;z-index:5;width:200px;transform:translateX(-105%);transition:transform .15s;box-shadow:2px 0 8px #0003}
-nav.open{transform:none}main{padding:12px}}
-@media (max-width:479px){.grid{grid-template-columns:1fr}}
-)CSS"
+#define RB_SHELL_CSS R"CSS(:root{--hd:#22303f;--side:#f2f3f1;--on:#e3e5e1;--fg:#1d1d1b;--mut:#6b6b66;--line:#dcdcd8;--ok:#1e7b34;--warn:#8a5a00;--err:#b3261e;--acc:#1f5fbf}*{box-sizing:border-box}html,body{margin:0}body{background:#fff;color:var(--fg);font:14px system-ui,-apple-system,"Segoe UI",sans-serif}.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;flex:none}header{background:var(--hd);color:#fff;height:48px;display:flex;align-items:center;gap:10px;padding:0 16px;position:sticky;top:0;z-index:6}.brand{display:flex;align-items:center;gap:8px;font-weight:600}.brand .i{width:20px;height:20px}#conn{margin-left:auto;display:flex;align-items:center;gap:6px;color:#aab4be}#conn.ok{color:#9fe3b4}#conn.ok #connt{color:#dfe5ea}#ham{display:none;background:none;border:0;color:#fff;padding:4px;cursor:pointer}#ham .i{width:20px;height:20px}.wrap{display:flex;min-height:calc(100vh - 48px)}nav{width:128px;flex:none;background:var(--side);padding:8px 0;display:flex;flex-direction:column;position:sticky;top:48px;height:calc(100vh - 48px);overflow-y:auto}nav a{display:flex;align-items:center;gap:8px;padding:8px 10px;color:var(--fg);text-decoration:none}nav a:hover,nav a:focus-visible{background:var(--on)}nav a.on{font-weight:600;background:var(--on)}nav a[aria-disabled="true"]{color:#a5a5a0;cursor:not-allowed;background:none}nav #salir{margin-top:auto;color:var(--mut)}main{flex:1;min-width:0;padding:16px 20px}h1{font-size:24px;font-weight:600;margin:4px 0 14px}h2{font-size:14px;font-weight:600;margin:18px 0 8px}.card{border:1px solid var(--line);border-radius:6px;background:#fff;padding:10px 12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.lbl{color:var(--mut);font-size:13px}.ok{color:var(--ok);font-weight:600}.warn{color:var(--warn);font-weight:600}.err{color:var(--err);font-weight:600}.note{color:var(--mut);font-size:13px;margin:0 0 12px}footer{color:var(--mut);font-size:12px;margin-top:16px}#login{display:flex;justify-content:center;padding:48px 16px}#login .card{width:100%;max-width:340px;text-align:center;padding:24px}#login .big{width:28px;height:28px;color:var(--mut)}#login input{width:100%;margin:12px 0 8px;padding:8px;font:inherit;border:1px solid var(--line);border-radius:4px}#login button{width:100%;padding:8px;font:inherit;font-weight:600;color:#fff;background:var(--hd);border:0;border-radius:4px;cursor:pointer}[hidden]{display:none!important}@media (max-width:767px){#ham{display:block}nav{position:fixed;top:48px;left:0;bottom:0;z-index:5;width:200px;transform:translateX(-105%);transition:transform .15s;box-shadow:2px 0 8px #0003}nav.open{transform:none}main{padding:12px}}@media (max-width:479px){.grid{grid-template-columns:1fr}})CSS"
 
 // The project's own line icons, 16x16, drawn for RetroBridge (no third-party icon set).
-#define RB_SHELL_SPRITE R"SVG(<svg hidden><defs>
-<symbol id="i-pad" viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="13" height="8" rx="3"/><path d="M4.5 7v3M3 8.5h3"/><circle cx="10.6" cy="7.8" r=".6"/><circle cx="12.2" cy="9.4" r=".6"/></symbol>
-<symbol id="i-grid" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></symbol>
-<symbol id="i-disc" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.6"/></symbol>
-<symbol id="i-server" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="4.5" rx="1"/><rect x="2" y="9" width="12" height="4.5" rx="1"/><path d="M4.5 4.75h1.5M4.5 11.25h1.5"/></symbol>
-<symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.5 4.5a1 1 0 0 1 1-1H6l1.5 1.5h6a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></symbol>
-<symbol id="i-wifi" viewBox="0 0 16 16"><path d="M1.5 6.2a9.5 9.5 0 0 1 13 0M3.8 8.7a6.2 6.2 0 0 1 8.4 0M6 11.2a3 3 0 0 1 4 0"/><circle cx="8" cy="13.3" r=".5"/></symbol>
-<symbol id="i-term" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M4 6l2.5 2L4 10M8 10.5h4"/></symbol>
-<symbol id="i-tape" viewBox="0 0 16 16"><rect x="1.5" y="3.5" width="13" height="9" rx="1"/><circle cx="5.5" cy="7.5" r="1.3"/><circle cx="10.5" cy="7.5" r="1.3"/><path d="M4 12.5l1-2h6l1 2"/></symbol>
-<symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
-<symbol id="i-menu" viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h12"/></symbol>
-</defs></svg>
-<div hidden><svg class="i" id="tpl-i"><use href="#i-disc"></use></svg></div>
-<header><button id="ham" type="button" aria-label="Men&uacute;" aria-expanded="false" aria-controls="nav"><svg class="i"><use href="#i-menu"></use></svg></button>
-<span class="brand"><svg class="i"><use href="#i-pad"></use></svg>RetroBridge Chile</span>
-<span id="conn"><svg class="i"><use href="#i-wifi"></use></svg><span id="connt">Sin conexi&oacute;n</span></span></header>
-<section id="login" hidden><div class="card"><svg class="i big"><use href="#i-lock"></use></svg><h1>Acceso</h1>
-<p class="note">Escribe el token guardado en la microSD (retrobridge-diag.txt).</p>
-<input id="tok" type="password" autocomplete="off" placeholder="token" aria-label="Token"><button id="entrar" type="button">Entrar</button>
-<p id="lmsg" class="err" role="alert"></p></div></section>
-<div class="wrap" id="app" hidden><nav id="nav" aria-label="Secciones">
-<a href="/#panel" data-v="panel"><svg class="i"><use href="#i-grid"></use></svg>Panel</a>
-<a href="/#unidades" data-v="unidades"><svg class="i"><use href="#i-disc"></use></svg>Unidades</a>
-<a href="/#fuentes" data-v="fuentes"><svg class="i"><use href="#i-server"></use></svg>Fuentes</a>
-<a href="/#microsd" data-v="microsd"><svg class="i"><use href="#i-folder"></use></svg>microSD</a>
-<a href="/#wifi" data-v="wifi"><svg class="i"><use href="#i-wifi"></use></svg>Wi-Fi</a>
-<a href="/logs" data-v="logs"><svg class="i"><use href="#i-term"></use></svg>Registros</a>
-<a href="#" id="salir">Salir</a></nav><main>)SVG"
+#define RB_SHELL_SPRITE R"SVG(<svg hidden><defs><symbol id="i-pad" viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="13" height="8" rx="3"/><path d="M4.5 7v3M3 8.5h3"/><circle cx="10.6" cy="7.8" r=".6"/><circle cx="12.2" cy="9.4" r=".6"/></symbol><symbol id="i-grid" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></symbol><symbol id="i-disc" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.6"/></symbol><symbol id="i-server" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="4.5" rx="1"/><rect x="2" y="9" width="12" height="4.5" rx="1"/><path d="M4.5 4.75h1.5M4.5 11.25h1.5"/></symbol><symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.5 4.5a1 1 0 0 1 1-1H6l1.5 1.5h6a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></symbol><symbol id="i-wifi" viewBox="0 0 16 16"><path d="M1.5 6.2a9.5 9.5 0 0 1 13 0M3.8 8.7a6.2 6.2 0 0 1 8.4 0M6 11.2a3 3 0 0 1 4 0"/><circle cx="8" cy="13.3" r=".5"/></symbol><symbol id="i-term" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M4 6l2.5 2L4 10M8 10.5h4"/></symbol><symbol id="i-tape" viewBox="0 0 16 16"><rect x="1.5" y="3.5" width="13" height="9" rx="1"/><circle cx="5.5" cy="7.5" r="1.3"/><circle cx="10.5" cy="7.5" r="1.3"/><path d="M4 12.5l1-2h6l1 2"/></symbol><symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol><symbol id="i-menu" viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h12"/></symbol></defs></svg><div hidden><svg class="i" id="tpl-i"><use href="#i-disc"></use></svg></div><header><button id="ham" type="button" aria-label="Men&uacute;" aria-expanded="false" aria-controls="nav"><svg class="i"><use href="#i-menu"></use></svg></button><span class="brand"><svg class="i"><use href="#i-pad"></use></svg>RetroBridge Chile</span><span id="conn"><svg class="i"><use href="#i-wifi"></use></svg><span id="connt">Sin conexi&oacute;n</span></span></header><section id="login" hidden><div class="card"><svg class="i big"><use href="#i-lock"></use></svg><h1>Acceso</h1><p class="note">Escribe el token guardado en la microSD (retrobridge-diag.txt).</p><input id="tok" type="password" autocomplete="off" placeholder="token" aria-label="Token"><button id="entrar" type="button">Entrar</button><p id="lmsg" class="err" role="alert"></p></div></section><div class="wrap" id="app" hidden><nav id="nav" aria-label="Secciones"><a href="/#panel" data-v="panel"><svg class="i"><use href="#i-grid"></use></svg>Panel</a><a href="/#unidades" data-v="unidades"><svg class="i"><use href="#i-disc"></use></svg>Unidades</a><a href="/#fuentes" data-v="fuentes"><svg class="i"><use href="#i-server"></use></svg>Fuentes</a><a href="/#microsd" data-v="microsd"><svg class="i"><use href="#i-folder"></use></svg>microSD</a><a href="/#wifi" data-v="wifi"><svg class="i"><use href="#i-wifi"></use></svg>Wi-Fi</a><a href="/logs" data-v="logs"><svg class="i"><use href="#i-term"></use></svg>Registros</a><a href="#" id="salir">Salir</a></nav><main>)SVG"
 
 // The shell's script, after the page's: the page defines start() (connected, first time) and wake() (the tab is
 // visible again). Any HTTP answer means the FujiNet is there: "Conectado" for 5 s after the last one, so with the
@@ -116,22 +62,7 @@ if(tok)showApp();else showLogin("");
 #define RB_PAGE_END "</main></div><script>\n\"use strict\";\nconst $=id=>document.getElementById(id);let tok=\"\";\n"
 
 // ---- / : the control panel ------------------------------------------------------------------------------------
-constexpr const char kPanel[] = RB_PAGE_HEAD("RetroBridge panel") RB_SHELL_CSS R"CSS(
-.drv{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-height:40px}
-.dn{display:flex;align-items:center;gap:8px}.dv{color:var(--mut);font-size:13px;text-align:right;overflow-wrap:anywhere}
-.ro{display:block;color:var(--warn);font-size:12px}.full .dv{text-align:left}
-.rows .row{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}.rows .row:first-child{border-top:0}
-.val{margin-top:4px}.mot{display:block;font-size:12px;color:var(--mut)}.mot.on{color:var(--ok);font-weight:600}
-.go{display:flex;align-items:center;gap:8px;flex:1;color:inherit;text-decoration:none}.go:hover .fn,.go:focus .fn{text-decoration:underline}
-.fn{flex:1;overflow-wrap:anywhere}.tag{font-size:11px;font-weight:600;padding:1px 6px;border:1px solid var(--line);border-radius:6px;color:var(--mut)}
-.crumbs{margin:4px 0 8px;overflow-wrap:anywhere}.crumbs a,.up,.up{display:inline-block;margin:4px 0 8px}.pager{display:flex;gap:8px;margin:4px 0 8px}.pager button{font:inherit;cursor:pointer}.pager button:disabled{opacity:.4;cursor:default}
-.bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px;vertical-align:middle}.bars i{width:4px;background:var(--line);border-radius:1px}
-.bars i:nth-child(1){height:25%}.bars i:nth-child(2){height:50%}.bars i:nth-child(3){height:75%}.bars i:nth-child(4){height:100%}.bars i.on{background:var(--ok)}
-.drv{flex-wrap:wrap}.act{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;flex-basis:100%}.act .lbl{flex-basis:100%}
-.act button,.ub button{font:inherit;cursor:pointer;padding:4px 10px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:4px}.act button:disabled{opacity:.4;cursor:default}.ub input{padding:6px;font:inherit;border:1px solid var(--line);border-radius:4px;margin:8px 6px 0 0}
-.drv.hi{outline:2px solid var(--ok)}.msg{padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--mut);border-radius:6px;margin:8px 0}.msg.ok{border-left-color:var(--ok)}.msg.err{border-left-color:var(--err)}.msg.warn{border-left-color:var(--warn)}
-.dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}.dlg .card{max-width:420px;width:100%}
-)CSS" "</style></head><body>" RB_SHELL_SPRITE R"HTML(<div id="view"></div><footer id="foot">RetroBridge</footer>)HTML"
+constexpr const char kPanel[] = RB_PAGE_HEAD("RetroBridge panel") RB_SHELL_CSS R"CSS(.drv{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-height:40px}.dn{display:flex;align-items:center;gap:8px}.dv{color:var(--mut);font-size:13px;text-align:right;overflow-wrap:anywhere}.ro{display:block;color:var(--warn);font-size:12px}.full .dv{text-align:left}.rows .row{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}.rows .row:first-child{border-top:0}.val{margin-top:4px}.mot{display:block;font-size:12px;color:var(--mut)}.mot.on{color:var(--ok);font-weight:600}.go{display:flex;align-items:center;gap:8px;flex:1;color:inherit;text-decoration:none}.go:hover .fn,.go:focus .fn{text-decoration:underline}.fn{flex:1;overflow-wrap:anywhere}.tag{font-size:11px;font-weight:600;padding:1px 6px;border:1px solid var(--line);border-radius:6px;color:var(--mut)}.crumbs{margin:4px 0 8px;overflow-wrap:anywhere}.crumbs a,.up,.up{display:inline-block;margin:4px 0 8px}.pager{display:flex;gap:8px;margin:4px 0 8px}.pager button{font:inherit;cursor:pointer}.pager button:disabled{opacity:.4;cursor:default}.bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px;vertical-align:middle}.bars i{width:4px;background:var(--line);border-radius:1px}.bars i:nth-child(1){height:25%}.bars i:nth-child(2){height:50%}.bars i:nth-child(3){height:75%}.bars i:nth-child(4){height:100%}.bars i.on{background:var(--ok)}.drv{flex-wrap:wrap}.act{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;flex-basis:100%}.act .lbl{flex-basis:100%}.act button,.ub button{font:inherit;cursor:pointer;padding:4px 10px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:4px}.act button:disabled{opacity:.4;cursor:default}.ub input{padding:6px;font:inherit;border:1px solid var(--line);border-radius:4px;margin:8px 6px 0 0}.drv.hi{outline:2px solid var(--ok)}.msg{padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--mut);border-radius:6px;margin:8px 0}.msg.ok{border-left-color:var(--ok)}.msg.err{border-left-color:var(--err)}.msg.warn{border-left-color:var(--warn)}.dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}.dlg .card{max-width:420px;width:100%})CSS" "</style></head><body>" RB_SHELL_SPRITE R"HTML(<div id="view"></div><footer id="foot">RetroBridge</footer>)HTML"
     RB_PAGE_END R"JS(
 const WIFI={connected:["Conectado","ok"],connecting:["Conectando","warn"],no_file:["Sin configurar","warn"],
 bad_file:["Configuraci\u00f3n inv\u00e1lida","warn"],failed:["Fall\u00f3 la conexi\u00f3n","warn"],no_network:["Sin red","warn"],bad_key:["Clave incorrecta","warn"]};
@@ -292,14 +223,7 @@ window.addEventListener("hashchange",render);
 )JS" RB_SHELL_JS "</script></body></html>\n";
 
 // ---- /logs : the log viewer of E0, in the shell ---------------------------------------------------------------
-constexpr const char kLogs[] = RB_PAGE_HEAD("RetroBridge registros") RB_SHELL_CSS R"CSS(
-.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.bar button{font:inherit;cursor:pointer}
-#cats label{white-space:nowrap;margin-right:10px}#st{color:var(--mut);font-size:13px;margin:8px 0}
-pre{margin:0;padding:8px 0;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
-.E{color:var(--err)}.W{color:var(--warn)}.gap{color:var(--acc)}
-.top{position:sticky;top:48px;z-index:4;background:#fff;margin:-16px -20px 0;padding:16px 20px 0;border-bottom:1px solid var(--line)}
-@media (max-width:767px){.top{margin:-12px -12px 0;padding:12px 12px 0}}
-)CSS" "</style></head><body>" RB_SHELL_SPRITE R"HTML(<div class="top"><h1>Registros</h1>
+constexpr const char kLogs[] = RB_PAGE_HEAD("RetroBridge registros") RB_SHELL_CSS R"CSS(.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.bar button{font:inherit;cursor:pointer}#cats label{white-space:nowrap;margin-right:10px}#st{color:var(--mut);font-size:13px;margin:8px 0}pre{margin:0;padding:8px 0;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all}.E{color:var(--err)}.W{color:var(--warn)}.gap{color:var(--acc)}.top{position:sticky;top:48px;z-index:4;background:#fff;margin:-16px -20px 0;padding:16px 20px 0;border-bottom:1px solid var(--line)}@media (max-width:767px){.top{margin:-12px -12px 0;padding:12px 12px 0}})CSS" "</style></head><body>" RB_SHELL_SPRITE R"HTML(<div class="top"><h1>Registros</h1>
 <p class="note">Los registros viven solo en la RAM de la FujiNet y desaparecen al reiniciar. Sin copia en la microSD.
 Solo lectura: esta p&aacute;gina no env&iacute;a &oacute;rdenes. La clave Wi-Fi, el nombre de la red, las MAC y las IP salen ocultas.</p>
 <div class="bar"><button id="pause" type="button">Pausar</button><button id="exp" type="button">Exportar .txt</button>

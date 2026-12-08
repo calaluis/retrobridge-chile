@@ -493,6 +493,13 @@ void test_capture_measures_the_sio_task_apart(void)
     g_step = 40;
     captureFrom(capture, true, "I (1) c: una linea de la tarea SIO mas larga que cuarenta caracteres");
     TEST_ASSERT_EQUAL_STRING("c: una linea de la tarea SIO mas larga q", capture.sioSlowestText());  // 40 chars
+    capture.resetSioMax();  // N2 diagnostic: the summary zeroes it once after boot; the count stays
+    TEST_ASSERT_EQUAL_UINT32(0, capture.sioMaxCaptureUs());
+    TEST_ASSERT_EQUAL_UINT32(3, capture.sioCaptures());
+    g_step = 5;
+    captureFrom(capture, true, "I (1) d: despues");
+    TEST_ASSERT_EQUAL_UINT32(5, capture.sioMaxCaptureUs());
+    TEST_ASSERT_EQUAL_STRING("d: despues", capture.sioSlowestText());
 }
 
 void test_summary_line_names_every_measure(void)

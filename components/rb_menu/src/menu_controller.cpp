@@ -2581,11 +2581,17 @@ ControlResult MenuController::startWeb(const ControlRequest& request) noexcept
     if (allowed != ControlResult::Idle) {
         return allowed;  // AtariUnknown or AtariBusy: nothing changes
     }
-    if (job_ != Job::None || inFlight_ != InFlight::None || restoring_ || remountDrive_ != 0) {
-        return ControlResult::Busy;
+    if (job_ != Job::None || inFlight_ != InFlight::None || restoring_ || remountDrive_ != 0 || view_ != View::Main) {
+        return ControlResult::Busy;  // the person is in a list, a folder or an edit: the menu stays theirs
     }
     if (request.pathLength > ControlRequest::kMaxPath || request.path[request.pathLength] != '\0') {
         return ControlResult::Refused;
+    }
+    for (uint16_t i = 0; i < request.pathLength; ++i) {
+        const auto byte = static_cast<unsigned char>(request.path[i]);
+        if (byte < 0x20 || byte > 0x7E) {
+            return ControlResult::Refused;  // an inner NUL or a control byte: the name logged is the path used
+        }
     }
     const char* name = baseName(request.path);
     char detail[ControlRequest::kMaxPath + 48];
@@ -2636,6 +2642,7 @@ ControlResult MenuController::webMount(const ControlRequest& request, const char
             if (job_ == Job::None) {
                 return ControlResult::Failed;
             }
+            webJob_ = jobNumber_;
             webWait_ = WebWait::Job;
             return ControlResult::Pending;
         }
@@ -2643,11 +2650,12 @@ ControlResult MenuController::webMount(const ControlRequest& request, const char
         if (current.kind == Shown::Kind::Local && current.entry == entry) {
             return ControlResult::Done;  // already there: nothing to change
         }
-        if (number == 1) {
-            return assignD1(entry) ? ControlResult::Failed : ControlResult::Done;
+        const auto failure = number == 1 ? assignD1(entry) : mountOn(number, entry);
+        if (failure) {
+            return *failure == rb::core::ErrorCode::MailboxBusy ? ControlResult::Busy : ControlResult::Failed;
         }
-        if (mountOn(number, entry)) {
-            return ControlResult::Failed;
+        if (number == 1) {
+            return ControlResult::Done;
         }
         webWait_ = WebWait::Drive;  // the bay answers in collect()
         webDrive_ = number;
@@ -2660,6 +2668,7 @@ ControlResult MenuController::webMount(const ControlRequest& request, const char
     if (job_ == Job::None) {
         return ControlResult::Failed;  // not started (no network): nothing changed
     }
+    webJob_ = jobNumber_;
     webWait_ = WebWait::Job;
     return ControlResult::Pending;
 }
@@ -2711,6 +2720,7 @@ ControlResult MenuController::webMountTape(const ControlRequest& request, const 
     if (job_ == Job::None) {
         return ControlResult::Failed;
     }
+    webJob_ = jobNumber_;
     webWait_ = WebWait::Job;
     return ControlResult::Pending;
 }
@@ -2718,8 +2728,8 @@ ControlResult MenuController::webMountTape(const ControlRequest& request, const 
 void MenuController::serviceWeb()
 {
     if (webWait_ == WebWait::Job) {
-        if (job_ != Job::Fetch && job_ != Job::Xex && job_ != Job::NetTape) {
-            finishWeb(ControlResult::Failed);  // the job ended without its hooks (cancelled from the menu)
+        if ((job_ != Job::Fetch && job_ != Job::Xex && job_ != Job::NetTape) || jobNumber_ != webJob_) {
+            finishWeb(ControlResult::Failed);  // cancelled from the menu, or a new job is the person's own
             return;
         }
         const LoaderStatus status = loader_->poll(jobNumber_, folder_);  // never waits: the SIO task runs on

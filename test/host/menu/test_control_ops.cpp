@@ -149,6 +149,14 @@ public:
     uint64_t now = 0;
 };
 
+// E2: the menu's web operations, only its gate matters here (the web rewinds as the menu's R).
+struct GateOnly final : rb::host::MenuOps {
+    ControlResult startWeb(const rb::host::ControlRequest&) noexcept override { return ControlResult::Refused; }
+    ControlResult pollWeb() noexcept override { return ControlResult::Idle; }
+    ControlResult gate() const noexcept override { return answer; }
+    ControlResult answer = ControlResult::Idle;
+};
+
 struct FakeMenu final : rb::host::MenuReturn {
     void returnToMenu() noexcept override { ++returns; }
     int returns = 0;
@@ -299,6 +307,8 @@ void test_step_finishes_the_menus_rewind_without_the_menu()
 void test_the_mailbox_gives_each_asker_its_own_result()
 {
     Rig rig;
+    GateOnly open;
+    rig.ops.setMenuOps(&open);
     uint32_t first = 0;
     uint32_t second = 0;
     TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, first));
@@ -322,6 +332,8 @@ void test_the_mailbox_gives_each_asker_its_own_result()
 void test_the_mailbox_rewind_with_motor_turning_on_is_refused()
 {
     Rig rig;
+    GateOnly open;
+    rig.ops.setMenuOps(&open);
     uint32_t ticket = 0;
     TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
     rig.cassette.held = true;
@@ -335,6 +347,26 @@ void test_the_mailbox_rewind_with_motor_turning_on_is_refused()
     TEST_ASSERT_TRUE(rig.box.result(ticket, result));
     TEST_ASSERT_TRUE(result == ControlResult::TapeInUse);
     TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);
+}
+
+// E2 (plan 2.2), security review T2: a mailbox rewind asks the gate; with no gate it is refused.
+void test_the_mailbox_rewind_asks_the_gate()
+{
+    Rig rig;
+    uint32_t ticket = 0;
+    ControlResult result = ControlResult::Pending;
+    TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
+    rig.ops.serve(rig.box, false);
+    TEST_ASSERT_TRUE(rig.box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::AtariUnknown);
+    GateOnly running;
+    running.answer = ControlResult::AtariBusy;
+    rig.ops.setMenuOps(&running);
+    TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
+    rig.ops.serve(rig.box, false);
+    TEST_ASSERT_TRUE(rig.box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::AtariBusy);
+    TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);  // not rewound
 }
 
 // The menu and the mailbox share one slot: a mailbox request waits while the menu's rewind runs.
@@ -459,6 +491,7 @@ int main(void)
     RUN_TEST(test_a_second_rewind_is_busy_but_return_to_menu_is_not);
     RUN_TEST(test_step_finishes_the_menus_rewind_without_the_menu);
     RUN_TEST(test_the_mailbox_gives_each_asker_its_own_result);
+    RUN_TEST(test_the_mailbox_rewind_asks_the_gate);
     RUN_TEST(test_the_mailbox_rewind_with_motor_turning_on_is_refused);
     RUN_TEST(test_the_mailbox_waits_for_the_menus_operation);
     RUN_TEST(test_a_full_mailbox_refuses);

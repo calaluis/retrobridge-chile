@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <vector>
 
 #include "rb/app/drive_bay.hpp"
 #include "rb/app/inline_drive_mailbox.hpp"
@@ -17,6 +18,7 @@
 #include "rb/menu/menu_image.hpp"
 #include "rb/menu/menu_loader.hpp"
 #include "rb/menu/menu_sources.hpp"
+#include "rb/menu/memory_image_store.hpp"
 #include "unity.h"
 
 #ifndef RB_TEST_MENU_DIR
@@ -282,6 +284,131 @@ void test_the_mailbox_runs_a_web_mount_through_controlops()
     TEST_ASSERT_TRUE(ops.available(ControlOp::MountDrive));
 }
 
+// The TNFS image arrives with the 65XE still in the menu: D1 takes it at once, D2 through the bay.
+// The image is a real one in the memory store, as the loader leaves it.
+std::size_t storeDemo(Rig& rig)
+{
+    std::vector<uint8_t> bytes;
+    std::FILE* file = std::fopen(RB_TEST_MENU_DIR "/demo-uno.atr", "rb");
+    TEST_ASSERT_NOT_NULL(file);
+    for (int c = std::fgetc(file); c != EOF; c = std::fgetc(file)) {
+        bytes.push_back(static_cast<uint8_t>(c));
+    }
+    std::fclose(file);
+    auto slot = rig.repository->memory().adopt(
+        rb::host::ImageBuffer::copyOf(rb::core::Span<const uint8_t>(bytes.data(), bytes.size())));
+    TEST_ASSERT_TRUE(slot.ok());
+    return slot.value();
+}
+
+void test_a_tnfs_image_fetched_in_the_menu_is_placed()
+{
+    Rig rig;
+    (void)rig.controller->memoryChanged();
+    TEST_ASSERT_TRUE(rig.controller->startWeb(mountReq(1, 2, "/Juegos/UNO.ATR")) == ControlResult::Pending);
+    rig.loader.next.kind = LoaderStatus::Kind::Image;
+    rig.loader.next.slot = storeDemo(rig);
+    rig.step();
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(ControlResult::Done), static_cast<int>(rig.controller->pollWeb()));
+    TEST_ASSERT_EQUAL_INT(-1, rig.loader.recycled);
+    TEST_ASSERT_TRUE(rig.controller->memoryChanged());
+
+    rig.loader.next.kind = LoaderStatus::Kind::InProgress;
+    (void)rig.controller->memoryChanged();
+    TEST_ASSERT_TRUE(rig.controller->startWeb(mountReq(2, 2, "/Juegos/DOS.ATR")) == ControlResult::Pending);
+    rig.loader.next.kind = LoaderStatus::Kind::Image;
+    rig.loader.next.slot = storeDemo(rig);
+    ControlResult result = ControlResult::Pending;
+    for (int i = 0; i < 20 && result == ControlResult::Pending; ++i) {
+        rig.step();
+        result = rig.controller->pollWeb();
+    }
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(ControlResult::Done), static_cast<int>(result));
+    TEST_ASSERT_TRUE(rig.mounted(2)[0] != '\0');
+    TEST_ASSERT_TRUE(rig.controller->memoryChanged());  // the rig's source has no server: no path to compare
+}
+
+// Revalidation with a state that became unknown: refused as unknown, the slot freed, D2 unchanged.
+void test_a_tnfs_image_fetched_when_the_state_is_unknown_is_dropped()
+{
+    Rig rig;
+    TEST_ASSERT_TRUE(rig.controller->startWeb(mountReq(2, 2, "/Juegos/BRUCELEE.ATR")) == ControlResult::Pending);
+    rig.gate.state = AtariState::Unknown;
+    rig.loader.next.kind = LoaderStatus::Kind::Image;
+    rig.loader.next.slot = 5;
+    rig.step();
+    TEST_ASSERT_TRUE(rig.controller->pollWeb() == ControlResult::AtariUnknown);
+    TEST_ASSERT_EQUAL_INT(5, rig.loader.recycled);
+    TEST_ASSERT_EQUAL_STRING("", rig.mounted(2));
+}
+
+void test_loader_errors_map_to_refused_or_failed()
+{
+    Rig rig;
+    TEST_ASSERT_TRUE(rig.controller->startWeb(mountReq(1, 2, "/Juegos/MALO.XEX")) == ControlResult::Pending);
+    rig.loader.next.kind = LoaderStatus::Kind::Error;
+    rig.loader.next.error = rb::host::LoaderError::XexNoValido;
+    rig.step();
+    TEST_ASSERT_TRUE(rig.controller->pollWeb() == ControlResult::Refused);
+    TEST_ASSERT_TRUE(rig.controller->startWeb(mountReq(2, 2, "/Juegos/X.ATR")) == ControlResult::Pending);
+    rig.loader.next.error = rb::host::LoaderError::NoResponde;
+    rig.step();
+    TEST_ASSERT_TRUE(rig.controller->pollWeb() == ControlResult::Failed);
+    TEST_ASSERT_EQUAL_STRING("", rig.mounted(2));
+}
+
+// Security review T2: an inner NUL or a control byte would log one name and use another path.
+void test_a_path_with_an_inner_nul_or_a_control_byte_is_refused()
+{
+    Rig rig;
+    ControlRequest inner = mountReq(2, 2, "/a.atr/b.atr");
+    inner.path[6] = '\0';
+    TEST_ASSERT_TRUE(rig.controller->startWeb(inner) == ControlResult::Refused);
+    TEST_ASSERT_TRUE(rig.controller->startWeb(mountReq(2, 2, "/a\nb.atr")) == ControlResult::Refused);
+    ControlRequest unended = mountReq(2, 2, "/a.atr");
+    unended.pathLength = 3;  // the byte after the length is not NUL
+    TEST_ASSERT_TRUE(rig.controller->startWeb(unended) == ControlResult::Refused);
+    ControlRequest longer = mountReq(2, 2, "/a.atr");
+    longer.pathLength = ControlRequest::kMaxPath + 1;
+    TEST_ASSERT_TRUE(rig.controller->startWeb(longer) == ControlResult::Refused);
+    TEST_ASSERT_EQUAL_STRING("", rig.loader.fetchPath);  // nothing was fetched
+}
+
+// CA6a: the drive memory forgets an unmounted drive; with the 65XE off an unmount works too.
+void test_a_web_unmount_with_the_65xe_off_updates_the_drive_memory()
+{
+    Rig rig;
+    TEST_ASSERT_TRUE(rig.run(mountReq(2, 1, "/demo-uno.atr")) == ControlResult::Done);
+    (void)rig.controller->memoryChanged();
+    rig.gate.state = AtariState::Off;
+    TEST_ASSERT_TRUE(rig.run(unmountReq(2)) == ControlResult::Done);
+    TEST_ASSERT_TRUE(rig.controller->memoryChanged());
+    rb::host::DriveMemory memory;
+    (void)rig.controller->snapshot(memory);
+    TEST_ASSERT_EQUAL_STRING("", memory.name(2));
+    rig.gate.state = AtariState::Running;
+    TEST_ASSERT_TRUE(rig.controller->startWeb(unmountReq(3)) == ControlResult::AtariBusy);
+}
+
+// Without the menu's operations the common layer answers Unavailable and changes nothing.
+void test_controlops_without_menu_ops_answers_unavailable()
+{
+    struct NoMenu final : rb::host::MenuReturn {
+        void returnToMenu() noexcept override {}
+    } menuReturn;
+    Rig rig;
+    rb::host::ControlOps ops(nullptr, menuReturn);
+    rb::host::InlineControlMailbox box;
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(box.post(mountReq(2, 1, "/demo-uno.atr"), ticket));
+    ControlResult result = ControlResult::Idle;
+    for (int i = 0; i < 4 && !box.result(ticket, result); ++i) {
+        ops.serve(box, false);
+    }
+    TEST_ASSERT_TRUE(result == ControlResult::Unavailable);
+    TEST_ASSERT_EQUAL_STRING("", rig.mounted(2));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -295,5 +422,11 @@ int main()
     RUN_TEST(test_a_tnfs_image_fetched_after_the_65xe_left_the_menu_is_dropped);
     RUN_TEST(test_a_tnfs_image_that_is_not_there_is_not_found);
     RUN_TEST(test_the_mailbox_runs_a_web_mount_through_controlops);
+    RUN_TEST(test_a_tnfs_image_fetched_in_the_menu_is_placed);
+    RUN_TEST(test_a_tnfs_image_fetched_when_the_state_is_unknown_is_dropped);
+    RUN_TEST(test_loader_errors_map_to_refused_or_failed);
+    RUN_TEST(test_a_path_with_an_inner_nul_or_a_control_byte_is_refused);
+    RUN_TEST(test_a_web_unmount_with_the_65xe_off_updates_the_drive_memory);
+    RUN_TEST(test_controlops_without_menu_ops_answers_unavailable);
     return UNITY_END();
 }

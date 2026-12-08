@@ -397,6 +397,7 @@ private:
     // The TNFS job in progress (job_ None: none).
     Job job_ = Job::None;
     uint32_t jobNumber_ = 0;
+    uint32_t webJob_ = 0;  // E2: the loader job the web started; another number is the person's own
     unsigned jobSource_ = 0;
     char jobServer_[MenuSources::kMaxName + 1] = {};  // T5: source 2..8's server when the job started
     char jobPath_[kTnfsMaxPath + 1] = {};

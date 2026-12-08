@@ -121,8 +121,11 @@ ControlResult ControlOps::start(const ControlRequest& request, bool motorOn) noe
         if (tape_ == nullptr) {
             return ControlResult::Unavailable;
         }
-        if (fromBox_ && menuOps_ != nullptr) {
+        if (fromBox_) {
             // E2 (plan 2.2): the web rewinds only with the 65XE off or in the menu, as the menu's R.
+            if (menuOps_ == nullptr) {
+                return ControlResult::AtariUnknown;  // no gate to ask: refuse
+            }
             const ControlResult gate = menuOps_->gate();
             if (gate != ControlResult::Idle) {
                 return gate;

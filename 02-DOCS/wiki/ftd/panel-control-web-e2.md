@@ -44,6 +44,10 @@ miden aparte (abajo).
 | `menu-sio` | 1 275 296 B | 1 299 504 B | +24 208 B | 117 107 B (+48) | 119 267 B (+0) |
 | `menu-sio-cinta` | 1 275 712 B | 1 299 904 B | +24 192 B | 117 107 B (+48) | 119 267 B (+0) |
 
+Con las correcciones N2 (`d93a0f3`, CI del PR 48103368307): `menu-sio` 1 299 712 B (+24 416, margen 160 B),
+`menu-sio-cinta` 1 300 112 B (+24 400, margen 176 B), DRAM 117 131 B (+72), IRAM sin cambio en la comprobación
+de la CI. Margen casi agotado: cualquier cambio posterior lo pasa.
+
 El tope del plan era +16 KiB. El responsable lo subió a +24 KiB el 2026-12-08 tras medir T6.
 
 ### Memoria en la placa (`menu-sio`, USB, 65XE apagado, SIO desconectado)

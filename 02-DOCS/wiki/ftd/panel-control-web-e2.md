@@ -113,6 +113,12 @@ exportado de `/logs` a 2 332 s):
   fuente TNFS 2 con A mientras usaba el panel: «el juego cargó sin errores». Consola: 51 órdenes, 0 reintentos, 0 ACK
   fallidos, 0 checksum malos, 0 errores de línea. Las peticiones HTTP no dejan línea propia: el uso del panel durante la
   carga lo afirma el responsable.
+- **CA11 con cinta (`f3f2c12`, `menu-sio-cinta`, grabado por USB con autorización del responsable el 2026-12-08):
+  cumplido según el responsable.** `tt_river_raid.cas` desde C: cargó «sin errores» con el panel abierto. Consola: DATA IN
+  pasa a «cinta», MOTOR encendido, cinta con puertas abiertas.
+- El panel muestra «bloque 1/1» con ese archivo: es correcto. `tt_river_raid.cas` tiene `FUJI` + 3 trozos `fsk` y ningún
+  `data`; el reproductor une los `fsk` seguidos en un segmento, y el panel cuenta segmentos. Mostrar el avance de una
+  cinta FSK (p. ej. % de bytes) sería un cambio nuevo, fuera de E2.
 
 - **Comprobado:** el exceso. **No comprobado:** la causa. Las dos sesiones no hicieron lo mismo (E2 con órdenes web
   y líneas `web_op`), y una captura mide cuánto tarda la tarea SIO en dejar una línea de registro.

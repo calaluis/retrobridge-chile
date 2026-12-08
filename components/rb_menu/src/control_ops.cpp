@@ -107,8 +107,12 @@ bool InlineControlMailbox::result(uint32_t ticket, ControlResult& out) noexcept
 
 // ---- ControlOps ----
 
-ControlResult ControlOps::start(ControlOp op, bool motorOn) noexcept
+ControlResult ControlOps::start(const ControlRequest& request, bool motorOn) noexcept
 {
+    const ControlOp op = request.op;
+    if (op != ControlOp::ReturnToMenu && !available(op)) {
+        return ControlResult::Unavailable;
+    }
     switch (op) {
     case ControlOp::ReturnToMenu:
         menu_.returnToMenu();
@@ -116,6 +120,13 @@ ControlResult ControlOps::start(ControlOp op, bool motorOn) noexcept
     case ControlOp::RewindTape:
         if (tape_ == nullptr) {
             return ControlResult::Unavailable;
+        }
+        if (fromBox_ && menuOps_ != nullptr) {
+            // E2 (plan 2.2): the web rewinds only with the 65XE off or in the menu, as the menu's R.
+            const ControlResult gate = menuOps_->gate();
+            if (gate != ControlResult::Idle) {
+                return gate;
+            }
         }
         if (motorOn) {
             return ControlResult::TapeInUse;  // quick refusal; the cassette checks again when it runs
@@ -125,6 +136,21 @@ ControlResult ControlOps::start(ControlOp op, bool motorOn) noexcept
         }
         inFlight_ = true;
         return running();
+    case ControlOp::MountTape:
+    case ControlOp::EjectTape:
+        if (motorOn) {
+            return ControlResult::TapeInUse;  // the tape plays: untouched
+        }
+        [[fallthrough]];
+    case ControlOp::MountDrive:
+    case ControlOp::UnmountDrive: {
+        const ControlResult result = menuOps_->startWeb(request);  // checks the 65XE state itself
+        if (result == ControlResult::Pending) {
+            web_ = true;
+            inFlight_ = true;
+        }
+        return result;
+    }
     default:
         return ControlResult::Unavailable;
     }
@@ -132,23 +158,26 @@ ControlResult ControlOps::start(ControlOp op, bool motorOn) noexcept
 
 ControlResult ControlOps::running() noexcept
 {
-    const ControlResult result = fromRewind(tape_->pollRewind());
+    const ControlResult result = web_ ? menuOps_->pollWeb() : fromRewind(tape_->pollRewind());
     if (result != ControlResult::Pending) {
         inFlight_ = false;
+        web_ = false;
     }
     return result;
 }
 
 ControlResult ControlOps::request(ControlOp op, bool motorOn) noexcept
 {
+    ControlRequest request;
+    request.op = op;
     if (op == ControlOp::ReturnToMenu) {
-        return start(op, motorOn);  // never waits for a rewind: it does not touch the tape (T5)
+        return start(request, motorOn);  // never waits for a rewind: it does not touch the tape (T5)
     }
     if (inFlight_ || report_ != ControlResult::Idle) {
         return ControlResult::Busy;
     }
     fromBox_ = false;
-    return start(op, motorOn);
+    return start(request, motorOn);
 }
 
 ControlResult ControlOps::poll() noexcept
@@ -191,7 +220,7 @@ void ControlOps::serve(ControlMailbox& box, bool motorOn) noexcept
     }
     fromBox_ = true;
     ticket_ = ticket;
-    const ControlResult result = start(request.op, motorOn);
+    const ControlResult result = start(request, motorOn);
     if (result != ControlResult::Pending) {
         box.answer(ticket, result);
     }

@@ -106,7 +106,7 @@ struct MenuReply {
     const uint8_t* screen() const noexcept { return bytes.data() + 2; }
 };
 
-class MenuController {
+class MenuController final : public MenuOps {
 public:
     static constexpr unsigned kDrives = 8;
 
@@ -135,6 +135,13 @@ public:
     // The common layer of control operations (control-rebobinado-cas T3): R asks it to rewind the
     // tape on C:. nullptr, or no tape deck: R does nothing (menu-sio, CA5).
     void setControl(ControlRequester* control) noexcept { control_ = control; }
+    // panel-control-web E2 (plan rev. 3, 2.1-2.2): the web's drive and tape operations, on the SIO task.
+    // They take the menu's own paths (mountOn, assignD1, startJob, emptyDrive, chooseTape, ejectTape) and
+    // run only with the 65XE off or in the menu (`gate`), checked again before a fetched image is placed.
+    void setGate(const AtariGate* gate) noexcept { gate_ = gate; }
+    ControlResult startWeb(const ControlRequest& request) noexcept override;
+    ControlResult pollWeb() noexcept override;
+    ControlResult gate() const noexcept override { return gateOf(gate_); }
     // The monotonic clock of the network restore's deadlines (menu-tnfs-persistente T6, plan §0);
     // nullptr: time stands still and no deadline passes (a drive waits for its result).
     void setClock(const rb::app::Clock* clock) noexcept { clock_ = clock; }
@@ -349,6 +356,19 @@ private:
     const rb::app::Clock* clock_ = nullptr;
     TapeDeck* tape_ = nullptr;
     ControlRequester* control_ = nullptr;
+    // E2: what the web's operation waits for. Job: the loader (then a drive or the tape); Drive: the bay's
+    // reply for webDrive_; Tape: the deck. webResult_ holds the final result until pollWeb() hands it out.
+    enum class WebWait : uint8_t { None, Job, Drive, Tape };
+    const AtariGate* gate_ = nullptr;
+    WebWait webWait_ = WebWait::None;
+    unsigned webDrive_ = 0;
+    ControlResult webResult_ = ControlResult::Idle;
+    void finishWeb(ControlResult result) noexcept;
+    ControlResult webMount(const ControlRequest& request, const char* name);
+    ControlResult webUnmount(unsigned number);
+    ControlResult webMountTape(const ControlRequest& request, const char* name);
+    // The web's loader or tape job advances here too: with the 65XE off nobody polls the menu.
+    void serviceWeb();
 
     View view_ = View::Main;
     EntryIndex chosen_ = kNoEntry;         // catalog entry (or folder entry) waiting for a drive

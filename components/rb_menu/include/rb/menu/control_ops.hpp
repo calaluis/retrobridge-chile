@@ -84,6 +84,62 @@ protected:
     ~ControlRequester() = default;
 };
 
+// panel-control-web E2 (plan rev. 3, 2.2): what the 65XE is doing, as the firmware knows it. Mounting,
+// unmounting and the tape are allowed only Off or InMenu; Unknown and Running refuse, never by a timer.
+enum class AtariState : uint8_t {
+    Unknown,  // no settled reading of SIO +5V yet
+    Off,      // SIO +5V absent: nobody reads the SIO
+    InMenu,   // on, and D1 has served only the menu since this power-on
+    Running,  // on, and D1 served something else since this power-on (a program runs or may run)
+};
+
+class AtariGate {
+public:
+    AtariGate(const AtariGate&) = delete;
+    AtariGate& operator=(const AtariGate&) = delete;
+    virtual AtariState atariState() const noexcept = 0;
+
+protected:
+    AtariGate() = default;
+    ~AtariGate() = default;
+};
+
+// Idle when an operation may change a drive or the tape now; otherwise AtariUnknown or AtariBusy.
+inline ControlResult gateOf(const AtariGate* gate) noexcept
+{
+    if (gate == nullptr) {
+        return ControlResult::AtariUnknown;
+    }
+    switch (gate->atariState()) {
+    case AtariState::Off:
+    case AtariState::InMenu:
+        return ControlResult::Idle;
+    case AtariState::Running:
+        return ControlResult::AtariBusy;
+    case AtariState::Unknown:
+    default:
+        return ControlResult::AtariUnknown;
+    }
+}
+
+// What the web's drive and tape operations act on (MenuController): the same paths as the menu's keys,
+// so the menu, the web and the drive memory see one state (CA6). Called on the SIO task only.
+class MenuOps {
+public:
+    MenuOps(const MenuOps&) = delete;
+    MenuOps& operator=(const MenuOps&) = delete;
+    // Starts `request`: a final result at once, or Pending (then pollWeb()).
+    virtual ControlResult startWeb(const ControlRequest& request) noexcept = 0;
+    // Pending, then the final result once, then Idle.
+    virtual ControlResult pollWeb() noexcept = 0;
+    // gateOf() of the 65XE state the menu knows.
+    virtual ControlResult gate() const noexcept = 0;
+
+protected:
+    MenuOps() = default;
+    ~MenuOps() = default;
+};
+
 // What ReturnToMenu acts on (MenuStation on the ESP32).
 class MenuReturn {
 public:
@@ -158,23 +214,38 @@ public:
     // The cassette, once it is there (T5: the ESP32 publishes it after the station). Call it on the SIO
     // task with nothing running.
     void setTape(TapeDeck* tape) noexcept { tape_ = tape; }
+    // E2: the menu that runs the drive and tape operations of the web. Call it on the SIO task.
+    void setMenuOps(MenuOps* ops) noexcept { menuOps_ = ops; }
 
     ControlResult request(ControlOp op, bool motorOn) noexcept override;
     ControlResult poll() noexcept override;
     bool available(ControlOp op) const noexcept override
     {
-        return op == ControlOp::ReturnToMenu || tape_ != nullptr;
+        switch (op) {
+        case ControlOp::ReturnToMenu:
+            return true;
+        case ControlOp::RewindTape:
+            return tape_ != nullptr;
+        case ControlOp::MountDrive:
+        case ControlOp::UnmountDrive:
+            return menuOps_ != nullptr;
+        case ControlOp::MountTape:
+        case ControlOp::EjectTape:
+        default:
+            return menuOps_ != nullptr && tape_ != nullptr;
+        }
     }
     void step() noexcept;
     void serve(ControlMailbox& box, bool motorOn) noexcept;
 
 private:
-    ControlResult start(ControlOp op, bool motorOn) noexcept;
+    ControlResult start(const ControlRequest& request, bool motorOn) noexcept;
     ControlResult running() noexcept;  // Pending, or the final result of the operation that ran
-
     TapeDeck* tape_;
     MenuReturn& menu_;
+    MenuOps* menuOps_ = nullptr;
     bool inFlight_ = false;
+    bool web_ = false;  // the operation running is the menu's (pollWeb), not the rewind
     bool fromBox_ = false;  // the operation running was asked through the mailbox
     uint32_t ticket_ = 0;
     ControlResult report_ = ControlResult::Idle;  // the menu's result step() took, poll() not yet handed out

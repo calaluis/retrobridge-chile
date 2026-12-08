@@ -1090,6 +1090,7 @@ bool start(const rb::board::BoardProfile& board)
     }
     g_station->controller().setGate(&g_gate);
     g_control->setMenuOps(&g_station->controller());
+    rb::menusio::diagweb::setControlMailbox(g_controlBox);  // E2 T4: /api/op posts here
     g_station->start();  // D1 = menu: the next boot of the Atari loads it
     g_station->controller().beginRestore();  // RESTAURANDO UNIDADES until finish() has read the microSD
     // menu-tnfs-persistente T6: the network restore asks the Wi-Fi before its first job and measures

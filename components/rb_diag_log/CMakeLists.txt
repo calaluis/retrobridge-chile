@@ -10,6 +10,7 @@ set(rb_srcs
     "src/line_capture.cpp"
     "src/lock_stats.cpp"
     "src/log_ring.cpp"
+    "src/op_api.cpp"
     "src/op_registry.cpp"
     "src/panel_slot.cpp"
     "src/panel_state.cpp"

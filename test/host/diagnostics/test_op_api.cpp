@@ -1,0 +1,332 @@
+// panel-control-web E2 T4 (plan rev. 3, 2.3-2.4): POST and GET /api/op, without a network or an ESP32.
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "rb/diag/diag_api.hpp"
+#include "rb/diag/log_ring.hpp"
+#include "rb/diag/op_api.hpp"
+#include "rb/diag/op_registry.hpp"
+#include "rb/diag/redactor.hpp"
+#include "unity.h"
+
+using rb::diag::DiagApi;
+using rb::diag::OpApi;
+using rb::diag::OpOrder;
+using rb::diag::OpRegistry;
+
+namespace {
+
+constexpr const char* kRead = "lectura-token-0123456789";
+constexpr const char* kWrite = "escritura-token-abcdefgh";
+constexpr const char* kRid = "00112233445566778899aabbccddeeff";
+constexpr const char* kRid2 = "ffeeddccbbaa99887766554433221100";
+constexpr uint32_t kLan = 0xC0A80105u;  // 192.168.1.5, host byte order
+
+struct NoLock final : rb::diag::RingLock {
+    void lock() noexcept override {}
+    void unlock() noexcept override {}
+};
+
+struct FakeSink final : rb::diag::OpSink {
+    bool available(uint8_t op) const noexcept override { return op != 4 && op != 5 ? true : tape; }
+    bool post(const OpOrder& order, uint32_t& boxTicket) noexcept override
+    {
+        if (full) {
+            return false;
+        }
+        last = order;
+        ++posts;
+        boxTicket = 100 + static_cast<uint32_t>(posts);
+        return true;
+    }
+    bool result(uint32_t boxTicket, uint8_t& out) noexcept override
+    {
+        if (!answered || boxTicket != 100 + static_cast<uint32_t>(posts)) {
+            return false;
+        }
+        answered = false;
+        out = answer;
+        return true;
+    }
+    bool tape = true;
+    bool full = false;
+    bool answered = false;
+    uint8_t answer = 2;  // done
+    int posts = 0;
+    OpOrder last;
+};
+
+struct Rig {
+    rb::diag::LogEntry slots[4];
+    NoLock lock;
+    rb::diag::LogRing ring{slots, 4, lock};
+    DiagApi read{ring};
+    OpRegistry registry{77};
+    FakeSink sink;
+    OpApi api{read, registry, sink};
+    char out[512] = {};
+    OpApi::Work work;
+    std::string host = "192.168.1.9";
+    std::string origin = "http://192.168.1.9";
+
+    Rig()
+    {
+        TEST_ASSERT_TRUE(read.configure(kRead, std::strlen(kRead)) == DiagApi::Config::Enabled);
+        TEST_ASSERT_TRUE(api.configure(kWrite, std::strlen(kWrite)) == OpApi::Config::Enabled);
+    }
+    OpApi::Head head(std::size_t length, uint64_t nowUs = 1000000) const
+    {
+        OpApi::Head h;
+        h.readToken = kRead;
+        h.writeToken = kWrite;
+        h.origin = origin.c_str();
+        h.host = host.c_str();
+        h.peerKnown = true;
+        h.peerIpv4 = kLan;
+        h.nowUs = nowUs;
+        h.contentLength = length;
+        return h;
+    }
+    OpApi::Response post(const std::string& body, OpApi::Head h)
+    {
+        std::memcpy(work.body, body.data(), body.size() < sizeof work.body ? body.size() : 0);
+        return api.post(h, work, body.size(), out, sizeof out);
+    }
+    OpApi::Response post(const std::string& body) { return post(body, head(body.size())); }
+    OpApi::Response get(const char* query, uint64_t nowUs = 2000000)
+    {
+        return api.get(query, kRead, true, kLan, nowUs, out, sizeof out);
+    }
+};
+
+std::string mountBody(const char* rid, const char* path = "%2Fdemo-uno.atr", const char* drive = "2")
+{
+    return std::string("rid=") + rid + "&op=mount&drive=" + drive + "&src=1&path=" + path;
+}
+
+}  // namespace
+
+void setUp() {}
+void tearDown() {}
+
+void test_a_mount_is_accepted_with_both_tokens_and_the_same_origin()
+{
+    Rig rig;
+    const auto r = rig.post(mountBody(kRid));
+    TEST_ASSERT_EQUAL_INT(202, r.status);
+    TEST_ASSERT_EQUAL_STRING("{\"ticket\":\"77.1\"}", rig.out);
+    TEST_ASSERT_EQUAL_INT(1, rig.sink.posts);
+    TEST_ASSERT_EQUAL_UINT8(2, rig.sink.last.op);
+    TEST_ASSERT_EQUAL_UINT8(2, rig.sink.last.drive);
+    TEST_ASSERT_EQUAL_UINT16(1, rig.sink.last.source);
+    TEST_ASSERT_EQUAL_STRING("/demo-uno.atr", rig.sink.last.path);
+    TEST_ASSERT_EQUAL_UINT16(13, rig.sink.last.pathLength);
+}
+
+// CA2: each token alone, a swapped pair, an absent, null or foreign Origin: 403 and nothing posted.
+void test_each_token_and_the_origin_are_required()
+{
+    Rig rig;
+    const std::string body = mountBody(kRid);
+    auto h = rig.head(body.size());
+    h.writeToken = nullptr;
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    h = rig.head(body.size());
+    h.readToken = nullptr;
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    h = rig.head(body.size());
+    h.readToken = kWrite;  // a token never serves for the other
+    h.writeToken = kRead;
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    h = rig.head(body.size());
+    h.writeToken = kWrite;
+    h.readToken = kRead;
+    h.origin = nullptr;
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    h.origin = "null";
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    h.origin = "http://evil.example";
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    h.origin = "https://192.168.1.9";
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    h.origin = "http://192.168.1.9:8080";
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    h.origin = "http://192.168.1.9";
+    h.headerTooLong = true;
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    h.headerTooLong = false;
+    h.peerIpv4 = 0x08080808u;  // not the local network
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    TEST_ASSERT_EQUAL_INT(0, rig.sink.posts);
+}
+
+void test_bad_tokens_lock_out_for_a_minute()
+{
+    Rig rig;
+    const std::string body = mountBody(kRid);
+    auto h = rig.head(body.size());
+    h.writeToken = "otro-token-de-escritura";
+    for (uint32_t i = 0; i < OpApi::kMaxFailures; ++i) {
+        TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    }
+    TEST_ASSERT_EQUAL_INT(429, rig.post(body, rig.head(body.size())).status);  // even the right ones
+    TEST_ASSERT_EQUAL_INT(202, rig.post(body, rig.head(body.size(), 1000000 + OpApi::kLockoutUs)).status);
+}
+
+void test_a_write_token_like_the_read_token_turns_actions_off()
+{
+    Rig rig;
+    TEST_ASSERT_TRUE(rig.api.configure(kRead, std::strlen(kRead)) == OpApi::Config::SameAsRead);
+    TEST_ASSERT_FALSE(rig.api.enabled());
+    TEST_ASSERT_EQUAL_INT(403, rig.post(mountBody(kRid)).status);
+    TEST_ASSERT_TRUE(rig.api.configure("", 0) == OpApi::Config::NoToken);
+    TEST_ASSERT_TRUE(rig.api.configure("corto", 5) == OpApi::Config::BadToken);
+    TEST_ASSERT_EQUAL_INT(403, rig.post(mountBody(kRid)).status);
+    TEST_ASSERT_EQUAL_INT(200, rig.get(nullptr).status);
+    TEST_ASSERT_EQUAL_STRING("{\"actions\":false,\"tape\":true}", rig.out);
+}
+
+// H4: 413 before the body is read; a decoded path over 255 bytes: 414; the worst case of 255 bytes fits.
+void test_body_and_path_limits()
+{
+    Rig rig;
+    auto h = rig.head(OpApi::kMaxBody + 1);
+    TEST_ASSERT_EQUAL_INT(413, rig.api.precheck(h, rig.out, sizeof rig.out).status);
+    TEST_ASSERT_EQUAL_INT(0, rig.api.precheck(rig.head(OpApi::kMaxBody), rig.out, sizeof rig.out).status);
+    std::string worst = "%2F";
+    for (int i = 0; i < 254; ++i) {
+        worst += "%41";
+    }
+    const std::string fits = mountBody(kRid, worst.c_str());
+    TEST_ASSERT_TRUE(fits.size() <= OpApi::kMaxBody);
+    TEST_ASSERT_EQUAL_INT(202, rig.post(fits).status);
+    TEST_ASSERT_EQUAL_UINT16(255, rig.sink.last.pathLength);
+    const std::string over = mountBody(kRid2, (worst + "%41").c_str());
+    TEST_ASSERT_EQUAL_INT(414, rig.post(over).status);
+}
+
+void test_malformed_bodies_are_400()
+{
+    Rig rig;
+    const char* bad[] = {
+        "rid=00&op=mount&drive=2&src=1&path=%2Fa.atr",                          // short rid
+        "op=mount&drive=2&src=1&path=%2Fa.atr",                                 // no rid
+        "rid=00112233445566778899aabbccddeeff&op=format",                       // unknown op
+        "rid=00112233445566778899aabbccddeeff&op=mount&drive=9&src=1&path=%2Fa.atr",
+        "rid=00112233445566778899aabbccddeeff&op=mount&drive=2&src=0&path=%2Fa.atr",
+        "rid=00112233445566778899aabbccddeeff&op=mount&drive=2&src=9&path=%2Fa.atr",
+        "rid=00112233445566778899aabbccddeeff&op=mount&drive=2&src=1&path=a.atr",  // not absolute
+        "rid=00112233445566778899aabbccddeeff&op=mount&drive=2&src=1&path=%2Fa%0A.atr",
+        "rid=00112233445566778899aabbccddeeff&op=mount&drive=2&src=1&path=%2Fa%00.atr",
+        "rid=00112233445566778899aabbccddeeff&op=mount&drive=2&src=1&path=%2Fa%2",
+        "rid=00112233445566778899aabbccddeeff&op=mount&drive=2&src=1&path=%2Fa&path=%2Fb",
+        "rid=00112233445566778899aabbccddeeff&op=mount&drive=2&src=1&path=%2Fa.atr&x=1",
+        "rid=00112233445566778899aabbccddeeff&op=unmount&drive=1",
+        "rid=00112233445566778899aabbccddeeff&op=menu&src=1",
+        "rid=00112233445566778899aabbccddeeff&op=eject&drive=2",
+        "rid=00112233445566778899aabbccddeeff&op",
+    };
+    for (const char* body : bad) {
+        const auto r = rig.post(body);
+        if (r.status != 400) {
+            TEST_FAIL_MESSAGE(body);
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(0, rig.sink.posts);
+}
+
+// H3: same rid and data, the same ticket and nothing posted again; other data, 422; another rid, 409.
+void test_tickets_are_idempotent_and_one_order_runs_at_a_time()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL_INT(202, rig.post(mountBody(kRid)).status);
+    TEST_ASSERT_EQUAL_INT(202, rig.post(mountBody(kRid)).status);
+    TEST_ASSERT_EQUAL_STRING("{\"ticket\":\"77.1\"}", rig.out);
+    TEST_ASSERT_EQUAL_INT(1, rig.sink.posts);
+    TEST_ASSERT_EQUAL_INT(422, rig.post(mountBody(kRid, "%2Fdemo-dos.atr")).status);
+    TEST_ASSERT_EQUAL_INT(409, rig.post(mountBody(kRid2)).status);
+    rig.sink.answered = true;  // the SIO task answers: the next request collects it
+    TEST_ASSERT_EQUAL_INT(202, rig.post(mountBody(kRid2)).status);
+    TEST_ASSERT_EQUAL_STRING("{\"ticket\":\"77.2\"}", rig.out);
+    TEST_ASSERT_EQUAL_INT(2, rig.sink.posts);
+}
+
+void test_a_full_mailbox_or_a_missing_cassette_is_503_and_leaves_nothing_pending()
+{
+    Rig rig;
+    rig.sink.full = true;
+    TEST_ASSERT_EQUAL_INT(503, rig.post(mountBody(kRid)).status);
+    rig.sink.full = false;
+    TEST_ASSERT_EQUAL_INT(202, rig.post(mountBody(kRid2)).status);  // withdrawn: not busy
+    rig.sink.tape = false;
+    rig.sink.answered = true;
+    const std::string tape = std::string("rid=") + kRid + "&op=tape&src=1&path=%2Fjuego.cas";
+    TEST_ASSERT_EQUAL_INT(503, rig.post(tape).status);
+}
+
+// The result is kept after the page stopped waiting: by ticket and by rid; another boot's ticket is 404.
+void test_the_result_is_found_by_ticket_and_by_rid()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL_INT(202, rig.post(mountBody(kRid)).status);
+    TEST_ASSERT_EQUAL_INT(200, rig.get("ticket=77.1").status);
+    TEST_ASSERT_EQUAL_STRING("{\"ticket\":\"77.1\",\"state\":\"pending\",\"op\":\"mount\",\"drive\":2}", rig.out);
+    rig.sink.answered = true;
+    rig.sink.answer = 10;  // atari_busy
+    TEST_ASSERT_EQUAL_INT(200, rig.get("rid=00112233445566778899aabbccddeeff").status);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"ticket\":\"77.1\",\"state\":\"done\",\"op\":\"mount\",\"drive\":2,\"result\":\"atari_busy\"}", rig.out);
+    TEST_ASSERT_EQUAL_INT(404, rig.get("ticket=76.1").status);
+    TEST_ASSERT_EQUAL_INT(404, rig.get("ticket=77.1", 2000000 + 121000000ull).status);  // kept 2 min
+    TEST_ASSERT_EQUAL_INT(400, rig.get("ticket=77").status);
+    TEST_ASSERT_EQUAL_INT(400, rig.get("rid=zz").status);
+    TEST_ASSERT_EQUAL_INT(400, rig.get("otra=1").status);
+    TEST_ASSERT_EQUAL_INT(401, rig.api.get("ticket=77.1", kWrite, true, kLan, 2000000, rig.out, sizeof rig.out).status);
+}
+
+void test_the_finished_order_is_logged_without_its_path()
+{
+    static std::string line;
+    line.clear();
+    Rig rig;
+    rig.api.setLog([](uint32_t boot, uint32_t ticket, uint8_t op, uint8_t drive, uint8_t result) {
+        char text[96];
+        std::snprintf(text, sizeof text, "web_op ticket=%lu.%lu op=%s drive=%u result=%s",
+                      static_cast<unsigned long>(boot), static_cast<unsigned long>(ticket), OpApi::opName(op),
+                      static_cast<unsigned>(drive), OpApi::resultName(result));
+        line = text;
+    });
+    TEST_ASSERT_EQUAL_INT(202, rig.post(mountBody(kRid)).status);
+    rig.sink.answered = true;
+    rig.api.collect(3000);
+    TEST_ASSERT_EQUAL_STRING("web_op ticket=77.1 op=mount drive=2 result=done", line.c_str());
+}
+
+// A path the redactor would change (a secret in it) is not opened, as in /api/dir.
+void test_a_path_the_redactor_would_hide_is_refused()
+{
+    Rig rig;
+    rb::diag::Redactor redactor;
+    TEST_ASSERT_TRUE(redactor.addSecret("secreto", 7));
+    rig.api.setRedactor(&redactor);
+    TEST_ASSERT_EQUAL_INT(400, rig.post(mountBody(kRid, "%2Fsecreto.atr")).status);
+    TEST_ASSERT_EQUAL_INT(202, rig.post(mountBody(kRid, "%2Fdemo.atr")).status);
+}
+
+int main()
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_a_mount_is_accepted_with_both_tokens_and_the_same_origin);
+    RUN_TEST(test_each_token_and_the_origin_are_required);
+    RUN_TEST(test_bad_tokens_lock_out_for_a_minute);
+    RUN_TEST(test_a_write_token_like_the_read_token_turns_actions_off);
+    RUN_TEST(test_body_and_path_limits);
+    RUN_TEST(test_malformed_bodies_are_400);
+    RUN_TEST(test_tickets_are_idempotent_and_one_order_runs_at_a_time);
+    RUN_TEST(test_a_full_mailbox_or_a_missing_cassette_is_503_and_leaves_nothing_pending);
+    RUN_TEST(test_the_result_is_found_by_ticket_and_by_rid);
+    RUN_TEST(test_the_finished_order_is_logged_without_its_path);
+    RUN_TEST(test_a_path_the_redactor_would_hide_is_refused);
+    return UNITY_END();
+}

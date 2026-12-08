@@ -88,6 +88,8 @@ public:
     // The text of retrobridge-diag.txt: one line, an optional CR/LF. Anything else leaves the API off.
     Config configure(const char* fileText, std::size_t length) noexcept;
     bool enabled() const noexcept { return tokenLength_ != 0; }
+    // E2 T4: the read token, for /api/op (constant time). Never a way to learn it.
+    bool readTokenMatches(const char* token) const noexcept { return tokenMatches(token); }
 
     // `status` is read only for /api/status. `out` gets every body but the page (terminated when cap allows).
     Response handle(const Request& request, const StatusInfo& status, char* out, std::size_t cap) noexcept;

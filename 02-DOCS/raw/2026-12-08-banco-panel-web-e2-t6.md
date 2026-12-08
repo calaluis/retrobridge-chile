@@ -1,0 +1,32 @@
+# Banco E2 T6, `menu-sio` `0c85363` por USB (2026-12-08)
+
+Autorizado por el responsable («Sí, flashea»). Paquete de la CI manual 47991192388 (rama `feat/panel-web-e2`),
+artefacto 16135849403, digest `ce23d787…186e` igual al de la CI; `firmware_package.py verify`: todas las
+comprobaciones OK. `write_flash` 3/3 y `verify_flash` 3/3 por COM3 a 115200, sin `erase_flash`, NVS sin tocar.
+
+## Presupuesto (plan §3, frente a E1 `3e42a46`)
+
+| `menu-sio` | E1 `3e42a46` | E2 `0c85363` | Diferencia | Tope |
+|---|---|---|---|---|
+| Imagen (`retrobridge.bin`) | 1 275 296 | 1 299 456 | +24 160 | +16 384: **excedido en 7 776** |
+| DRAM estática | 117 059 | 117 107 | +48 | ≤ +1 024: OK |
+| IRAM | 119 267 | 119 267 | +0 | +0: OK |
+
+Por componente: `rb_diag_log` +16 317 (`.rodata` +10 422, la página; código +5 895), `main` +3 041,
+`rb_menu` +2 699. Decisión del exceso: pendiente del responsable. `menu-sio-cinta` sin medir aún.
+
+## Memoria en la placa
+
+| Lectura | `internal` | `min8` | Tope |
+|---|---|---|---|
+| Reinicio, `mem` a los 12 s | 70 175 | 1 944 136 | — (aún arrancando) |
+| Reinicio, `mem` a los 25 s (igual que E1) | 74 719 | 1 942 468 | ≥ 74 000 / ≥ 1 920 000: OK |
+
+- Panics 0. Motivo de arranque «OtherWatchdog» tras el reinicio por RTS, igual que en E1.
+- `diag web: actions off (no /sd/retrobridge-diag-escritura.txt)`: sin archivo de escritura, acciones apagadas.
+- 65XE apagado al arrancar (`65XE off at 368 ms`).
+
+## Pendiente de T6
+
+- UI-1 en la placa: lo recorre el responsable con su archivo de escritura en la microSD.
+- Medida tras uso (`internal` ≥ 73 000) y pila HTTP libre (≥ 1 024 B).

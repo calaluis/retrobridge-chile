@@ -41,6 +41,18 @@ void CassettePlayer::rewind(WaveOut& wave) noexcept
     enterSegment();
 }
 
+uint32_t CassettePlayer::runPercent() const noexcept
+{
+    if (atEnd() || segments_[segment_].kind != SegmentKind::Fsk) {
+        return kNoRun;
+    }
+    const uint64_t runValues = segments_[segment_].length / 2u;
+    if (runValues == 0 || valueAt_ >= runValues) {
+        return 100;
+    }
+    return static_cast<uint32_t>(uint64_t{valueAt_} * 100u / runValues);
+}
+
 void CassettePlayer::enterSegment() noexcept
 {
     phase_ = PlayerPhase::Gap;

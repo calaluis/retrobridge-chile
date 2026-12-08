@@ -56,6 +56,8 @@ void buildPanel(rb::diag::PanelState& state, const rb::host::MenuController& men
         copyName(state.tape.name, sizeof state.tape.name, tape);
         state.tape.segment = in.tapeAt.segment;
         state.tape.total = in.tapeAt.total;
+        state.tape.fsk = in.tapeAt.fsk;
+        state.tape.percent = static_cast<uint8_t>(in.tapeAt.percent);
     }
 }
 

@@ -501,6 +501,52 @@ void test_fsk_follows_the_loader()
     TEST_ASSERT_EQUAL_size_t(9000, rig.wave.pushed.size());
 }
 
+// panel-cinta-fsk: the panel's progress inside a run is the share of the run's values handed to the output,
+// from 0 in its gap to 100 once every value went out; a record or the end of the tape has none.
+void test_run_percent_follows_the_values_handed_out()
+{
+    Rig rig(fuji() + chunk("fsk ", 0, repeat(9000, 300)) + chunk("data", 0, {7}));
+    rig.pump = false;
+    TEST_ASSERT_EQUAL_UINT32(0, rig.player.runPercent());  // in its gap: nothing handed out yet
+    for (int i = 0; i < 7; ++i) {
+        (void)rig.loader.step();
+    }
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_size_t(1536, rig.wave.pushed.size());
+    TEST_ASSERT_EQUAL_UINT32(17, rig.player.runPercent());  // 1536 of 9000
+    (void)rig.loader.step();
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(19, rig.player.runPercent());  // 1792 of 9000
+    rig.pump = true;
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(100, rig.player.runPercent());
+    rig.wave.pending = 0;
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.segment());  // the record: no run
+    TEST_ASSERT_EQUAL_UINT32(CassettePlayer::kNoRun, rig.player.runPercent());
+}
+
+// A run cut and played again from its gap starts again from 0.
+void test_run_percent_starts_again_on_a_replay()
+{
+    Rig rig(fuji() + chunk("fsk ", 20, values({3, 5, 7})) + chunk("data", 0, {9}));
+    rig.advance(20000);
+    TEST_ASSERT_EQUAL_UINT32(100, rig.player.runPercent());
+    rig.motor.motor = false;
+    rig.advance(1000);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.fskRestarts());
+    TEST_ASSERT_EQUAL_UINT32(0, rig.player.runPercent());
+}
+
+// Records only: never a run, so the panel keeps "bloque n/total" alone.
+void test_run_percent_is_none_on_records()
+{
+    Rig rig(fuji() + chunk("data", 10, {1, 2}) + chunk("data", 0, {3}));
+    TEST_ASSERT_EQUAL_UINT32(CassettePlayer::kNoRun, rig.player.runPercent());
+    rig.advance(50000);
+    TEST_ASSERT_EQUAL_UINT32(CassettePlayer::kNoRun, rig.player.runPercent());
+}
+
 // A full queue loses nothing: refused portions are pushed again, in order.
 void test_full_wave_queue_loses_nothing()
 {
@@ -1508,6 +1554,9 @@ int main()
     RUN_TEST(test_fsk_run_plays_after_its_gap);
     RUN_TEST(test_fsk_waits_for_the_start_gate);
     RUN_TEST(test_fsk_follows_the_loader);
+    RUN_TEST(test_run_percent_follows_the_values_handed_out);
+    RUN_TEST(test_run_percent_starts_again_on_a_replay);
+    RUN_TEST(test_run_percent_is_none_on_records);
     RUN_TEST(test_full_wave_queue_loses_nothing);
     RUN_TEST(test_motor_drop_in_a_run_stops_and_replays_it);
     RUN_TEST(test_motor_off_while_waiting_keeps_loading);

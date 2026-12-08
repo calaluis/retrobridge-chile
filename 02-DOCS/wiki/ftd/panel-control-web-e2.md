@@ -267,10 +267,14 @@ a la vez y una sola forma de enviar `POST` en la página. Quedan como límites:
 
 ### Pendiente fuera de E2
 
-- CA6b (T7) y «Volver al menú» en la placa: requieren el 65XE encendido.
-- CA7 (cinta en la placa): hasta T9b. `menu-sio-cinta` no se flasheó.
-- H5 (teléfono), CA11 y validación SIO: siguen pendientes desde E1.
+- CA6b (T7) y «Volver al menú» en la placa: sin decisión eléctrica escrita sobre R2, R6 y R7.
+- CA7 (cinta por la red en la placa): hasta T9b. La cinta desde la microSD ya cargó con `menu-sio-cinta` (CA11).
+- H5 (teléfono), desde E1.
+- UI-1b («Cancelar» al reemplazar), UI-1c (doble clic) y UI-1f (pausa con programa) en la placa: cubiertos por host y
+  simulador; sin prueba en la placa.
+- **Etapa aparte (responsable, 2026-12-08):** avance real de una cinta FSK en el panel (p. ej. % de la señal enviada).
+  Hoy el panel cuenta segmentos y una cinta FSK continua sale «bloque 1/1».
 
 ## Next step
 
-Revisión independiente del PR. No se fusiona sin el responsable y con la CI en verde.
+Cierre del PR #140: CI en verde y aprobación de fusión del responsable. No se fusiona sin él.

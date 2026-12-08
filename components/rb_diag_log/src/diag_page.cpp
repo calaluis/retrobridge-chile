@@ -91,7 +91,7 @@ if(r.status===429)throw new Error("Bloqueado 60 s por intentos fallidos");
 if(!r.ok)throw new Error("HTTP "+r.status);return r}
 function ic(id){const s=$("tpl-i").cloneNode(true);s.removeAttribute("id");s.firstChild.setAttribute("href","#"+id);return s}
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
-function showLogin(m){tok="";gen++;try{sessionStorage.removeItem("rbtok");sessionStorage.removeItem("rbwtok")}catch(_){}$("app").hidden=true;$("login").hidden=false;
+function showLogin(m){tok="";gen++;try{sessionStorage.removeItem("rbtok");sessionStorage.removeItem("rbwtok");sessionStorage.removeItem("rbop")}catch(_){}$("app").hidden=true;$("login").hidden=false;
 $("lmsg").textContent=m;$("tok").value="";$("tok").focus();conn()}
 function logout(m){showLogin(m)}
 function showApp(){$("login").hidden=true;$("app").hidden=false;conn();start()}
@@ -203,7 +203,6 @@ const GATE={menu:["ok","65XE en el men\u00fa de RetroBridge: se puede montar y d
 running:["warn","Un programa corre en el 65XE. Montar, desmontar y la cinta quedan en pausa hasta apagar y encender el 65XE con D1 en el men\u00fa. \u00abVolver al men\u00fa\u00bb no las desbloquea."],
 unknown:["warn","No se sabe qu\u00e9 corre en el 65XE (estaba encendido antes que la FujiNet). Las acciones quedan en pausa hasta apagarlo y encenderlo con D1 en el men\u00fa."]};
 let wtok="",acts=null,op=null,msg=null,pick="",hi=0,trk=0,ub=null;
-try{op=JSON.parse(sessionStorage.getItem("rbop")||"null")}catch(_){}
 function keep(k,v){try{v?sessionStorage.setItem(k,v):sessionStorage.removeItem(k)}catch(_){}}
 function saveOp(){keep("rbop",op&&JSON.stringify(op))}
 function can(){return !!wtok&&acts===true}
@@ -228,8 +227,9 @@ if(op!==o)return;
 if(j&&j.state==="done"){op=null;saveOp();if(j.result==="done"){msg=["ok","Hecho: "+o.label+"."+num(o)];hi=o.drv;setTimeout(()=>{hi=0;render()},5000);poll()}
 else msg=RES[j.result]||["err","Resultado: "+j.result+"."];render();return}
 if(j&&!o.n){o.n=j.ticket;saveOp()}
-if(c===404){if(!o.n&&Date.now()-o.t<15000)postOp(o).catch(()=>{});
-else{op=null;saveOp();msg=["warn","Resultado ya no disponible (termin\u00f3 hace m\u00e1s de 2 minutos). Mira el estado de las unidades: es el que vale."];render();return}}
+if(c===404){if(!o.n&&!o.re){o.re=1;saveOp();postOp(o).then(async r=>{if(op!==o)return;if(r.status===202){try{o.n=(await r.json()).ticket;saveOp()}catch(_){}return}
+op=null;saveOp();msg=["err",r.status===403?"Acciones no permitidas o token de escritura incorrecto. Nada cambi\u00f3.":HERR[r.status]||"Error HTTP "+r.status+". Nada cambi\u00f3."];render()}).catch(()=>{})}
+else if(!o.n&&Date.now()-o.t<15000){}else{op=null;saveOp();msg=["warn","Resultado ya no disponible (termin\u00f3 hace m\u00e1s de 2 minutos). Mira el estado de las unidades: es el que vale."];render();return}}
 render();trk=setTimeout(track,800)}
 function ask(h,p,ok){return new Promise(res=>{const bg=el("div","dlg"),c=el("div","card"),row=el("div","act"),no=btn("Cancelar",false,()=>end(false)),yes=btn(ok,false,()=>end(true));
 const end=v=>{bg.remove();res(v)};bg.onclick=e=>{if(e.target===bg)end(false)};row.append(no,yes);c.append(el("h3",null,h),el("p",null,p),row);bg.append(c);document.body.append(bg);no.focus()})}
@@ -247,12 +247,14 @@ function tapeActs(c,t){if(!can()||!t.mounted||!t.plays)return;const a=el("div","
 a.append(btn("Rebobinar",off,()=>act({op:"rewind"},"rebobinar C:",9)),btn("Expulsar",off,async()=>{if(await ask("\u00bfExpulsar C:?","Se saca "+t.name+" de C:. Para volver a usarla hay que montarla otra vez.","Expulsar"))act({op:"eject"},"expulsar C:",9)}));c.append(a)}
 function picker(r,name){const k=kind(name),b=el("div","act"),full="/"+r.path.concat([name]).join("/"),off=paused()||!!op;
 b.append(el("span","lbl","Montar "+name+" en:"));
-if(k==="CAS"){const t=st.tape;if(t&&t.plays)b.append(btn("C: "+(t.mounted?t.name+" \u00b7 se reemplaza":"vac\u00eda"),off,async()=>{
-if(t.mounted&&!await ask("\u00bfMontar "+name+" en C:?","Reemplaza a "+t.name+".","Montar"))return;act({op:"tape",src:r.src,path:full},name+" en C:",9)}));
+if(k==="CAS"){const t=st.tape;if(t&&t.plays)b.append(btn("C: "+(t.mounted?t.name+" \u00b7 se reemplaza":"vac\u00eda"),off,async()=>{const c=st.tape||t;
+if(c.mounted&&!await ask("\u00bfMontar "+name+" en C:?","Reemplaza a "+c.name+".","Montar"))return;act({op:"tape",src:r.src,path:full},name+" en C:",9)}));
 else b.append(el("span","lbl","C: no se reproduce en este paquete"))}
 else for(const d of st.drives){if(k==="XEX"&&d.n!==1)continue;const menu=d.n===1&&st.d1_menu,re=d.present&&!menu;
 b.append(btn("D"+d.n+" "+(menu?"men\u00fa \u00b7 arranca al encender":re?d.name+" \u00b7 se reemplaza":"vac\u00eda"),off,async()=>{
-if(re&&!await ask("\u00bfMontar "+name+" en D"+d.n+"?","Reemplaza a "+d.name+". El 65XE la ver\u00e1 la pr\u00f3xima vez que lea D"+d.n+". Se guarda como el men\u00fa (memoria de unidades).","Montar"))return;
+const c=st.drives[d.n-1]||d,m=d.n===1&&st.d1_menu;
+if(m&&!await ask("\u00bfMontar "+name+" en D1?","D1 deja de servir el men\u00fa de RetroBridge: el 65XE arranca "+name+" la pr\u00f3xima vez que se encienda. Para volver al men\u00fa usa \u00abVolver al men\u00fa\u00bb.","Montar"))return;
+if(!m&&c.present&&!await ask("\u00bfMontar "+name+" en D"+d.n+"?","Reemplaza a "+c.name+". El 65XE la ver\u00e1 la pr\u00f3xima vez que lea D"+d.n+". Se guarda como el men\u00fa (memoria de unidades).","Montar"))return;
 act({op:"mount",drive:d.n,src:r.src,path:full},name+" en D"+d.n,d.n)}))}
 if(paused())b.append(el("span","lbl",(GATE[st.atari]||GATE.unknown)[1]));return b}
 function render(){const r=route(),v=r.v,root=$("view");root.textContent="";seen=false;
@@ -286,7 +288,7 @@ try{j=await (await get("/api/state")).json()}catch(e){x=e}finally{busy=false}
 if(g!==gen){if(tok)poll();return}if(!tok)return;
 if(x){st=null;err=x.message==="HTTP 503"?"Estado no disponible, reintentando":x.message}else{st=j;err=""}
 render();if(!document.hidden)timer=setTimeout(poll,2000)}
-function start(){try{wtok=sessionStorage.getItem("rbwtok")||""}catch(_){}st=null;err="";ex=null;render();poll();actions();if(op)track()}
+function start(){try{wtok=sessionStorage.getItem("rbwtok")||"";op=JSON.parse(sessionStorage.getItem("rbop")||"null")}catch(_){op=null}st=null;err="";ex=null;render();poll();actions();if(op)track()}
 function wake(){poll()}
 window.addEventListener("hashchange",render);
 )JS" RB_SHELL_JS "</script></body></html>\n";

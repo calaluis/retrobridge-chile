@@ -1030,7 +1030,9 @@ void test_the_panel_actions_follow_ui_1(void)
     // UI-1c: one order at a time, its rid random and kept: a retry sends the same rid, never a new order.
     TEST_ASSERT_NOT_NULL(std::strstr(page, "async function act(f,label,drv){if(op)return;"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "crypto.getRandomValues(a)"));
-    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(!o.n&&Date.now()-o.t<15000)postOp(o)"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(!o.n&&!o.re){o.re=1;saveOp();postOp(o)"));  // one retry, its answer read
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "sessionStorage.removeItem(\"rbop\")"));  // Salir drops the pending order
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(m&&!await ask("));  // D1 serving the menu asks too
     // UI-1d: one text per result; none shows a path, an address or a token.
     for (const char* r : {"atari_busy:", "atari_unknown:", "tape_in_use:", "not_found:", "refused:", "busy:", "no_tape:",
                           "unavailable:", "failed:", "409:", "413:", "414:", "422:", "429:", "503:"}) {

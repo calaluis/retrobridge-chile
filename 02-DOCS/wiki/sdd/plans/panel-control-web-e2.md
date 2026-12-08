@@ -2,10 +2,10 @@
 title: Plan panel-control-web E2 — operaciones de unidades y cinta
 description: CÓMO construir E2 del panel web (montar, desmontar, volver al menú, rebobinar, expulsar) sobre la capa común de control-rebobinado-cas, con token de escritura, POST con origen completo, tickets idempotentes y rechazo por carga activa basado en estado.
 type: plan
-status: draft
+status: approved
 ---
 
-# Plan panel-control-web E2 — operaciones (revisión 3, borrador)
+# Plan panel-control-web E2 — operaciones (revisión 3, aprobada 2026-12-07)
 
 > Spec: `02-DOCS/wiki/sdd/specs/panel-control-web.md` (E2, CA2, CA3, CA6, CA7, CA11). Base: `main` `55ebeaf`
 > (E1 integrado en parte, PR #138). Rama `feat/panel-web-e2`. Capa común: `control-rebobinado-cas` (PR #136).

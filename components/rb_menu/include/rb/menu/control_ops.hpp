@@ -204,6 +204,71 @@ private:
     uint32_t next_ = 1;
 };
 
+// A lock between the task that asks (the web) and the SIO task (E2 T3). `waitMs` 0: try once;
+// kForever: wait until it is free. The ESP32 gives a FreeRTOS mutex; the host tests a fake.
+class ControlLock {
+public:
+    static constexpr uint32_t kForever = 0xFFFFFFFFu;
+    ControlLock(const ControlLock&) = delete;
+    ControlLock& operator=(const ControlLock&) = delete;
+    virtual bool lock(uint32_t waitMs) noexcept = 0;
+    virtual void unlock() noexcept = 0;
+
+protected:
+    ControlLock() = default;
+    ~ControlLock() = default;
+};
+
+// InlineControlMailbox behind a lock, shared by the web task and the SIO task. Each side holds the lock
+// only to copy one slot. The SIO task never waits to take (lock busy: nothing this step, the next step
+// tries again) and waits to answer, so an answer is never lost. An asker waits at most kAskerWaitMs.
+class GuardedControlMailbox final : public ControlMailbox {
+public:
+    static constexpr uint32_t kAskerWaitMs = 20;
+
+    explicit GuardedControlMailbox(ControlLock& lock) noexcept : lock_(lock) {}
+    using ControlMailbox::post;
+    bool post(const ControlRequest& request, uint32_t& ticket) noexcept override
+    {
+        if (!lock_.lock(kAskerWaitMs)) {
+            return false;
+        }
+        const bool posted = inner_.post(request, ticket);
+        lock_.unlock();
+        return posted;
+    }
+    bool take(ControlRequest& request, uint32_t& ticket) noexcept override
+    {
+        if (!lock_.lock(0)) {
+            return false;
+        }
+        const bool taken = inner_.take(request, ticket);
+        lock_.unlock();
+        return taken;
+    }
+    void answer(uint32_t ticket, ControlResult result) noexcept override
+    {
+        if (!lock_.lock(ControlLock::kForever)) {
+            return;
+        }
+        inner_.answer(ticket, result);
+        lock_.unlock();
+    }
+    bool result(uint32_t ticket, ControlResult& out) noexcept override
+    {
+        if (!lock_.lock(kAskerWaitMs)) {
+            return false;
+        }
+        const bool ready = inner_.result(ticket, out);
+        lock_.unlock();
+        return ready;
+    }
+
+private:
+    ControlLock& lock_;
+    InlineControlMailbox inner_;
+};
+
 class ControlOps final : public ControlRequester {
 public:
     // `tape` null: a package without the cassette (menu-sio).

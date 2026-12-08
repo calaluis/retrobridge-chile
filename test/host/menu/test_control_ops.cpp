@@ -369,6 +369,70 @@ void test_the_mailbox_rewind_asks_the_gate()
     TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);  // not rewound
 }
 
+// E2 T3: the mailbox shared by the web task and the SIO task, behind a lock.
+struct FakeLock final : rb::host::ControlLock {
+    bool lock(uint32_t waitMs) noexcept override
+    {
+        waits[calls++ % 8] = waitMs;
+        if (busy) {
+            return false;
+        }
+        ++held;
+        return true;
+    }
+    void unlock() noexcept override { --held; }
+    bool busy = false;
+    int held = 0;
+    int calls = 0;
+    uint32_t waits[8] = {};
+};
+
+void test_the_guarded_mailbox_takes_nothing_while_the_lock_is_busy()
+{
+    FakeLock lock;
+    rb::host::GuardedControlMailbox box(lock);
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, ticket));
+    TEST_ASSERT_EQUAL_UINT32(rb::host::GuardedControlMailbox::kAskerWaitMs, lock.waits[0]);
+    lock.busy = true;
+    rb::host::ControlRequest request;
+    uint32_t taken = 0;
+    TEST_ASSERT_FALSE(box.take(request, taken));  // the SIO task does not wait: next step
+    TEST_ASSERT_EQUAL_UINT32(0, lock.waits[1]);
+    uint32_t other = 0;
+    TEST_ASSERT_FALSE(box.post(ControlOp::ReturnToMenu, other));  // the asker gives up: nothing posted
+    lock.busy = false;
+    TEST_ASSERT_TRUE(box.take(request, taken));
+    TEST_ASSERT_EQUAL_UINT32(ticket, taken);
+    TEST_ASSERT_FALSE(box.take(request, taken));  // only one was posted
+    box.answer(taken, ControlResult::Done);
+    TEST_ASSERT_EQUAL_UINT32(rb::host::ControlLock::kForever, lock.waits[5]);  // an answer is never lost
+    ControlResult result = ControlResult::Idle;
+    TEST_ASSERT_TRUE(box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
+    TEST_ASSERT_EQUAL_INT(0, lock.held);  // every lock was given back
+}
+
+// Through ControlOps::serve, as the SIO task runs it with the web's request.
+void test_the_guarded_mailbox_serves_through_controlops()
+{
+    Rig rig;
+    FakeLock lock;
+    rb::host::GuardedControlMailbox box(lock);
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, ticket));
+    lock.busy = true;
+    rig.ops.serve(box, false);
+    TEST_ASSERT_EQUAL_INT(0, rig.menu.returns);  // lock busy: not taken this step
+    lock.busy = false;
+    rig.ops.serve(box, false);
+    TEST_ASSERT_EQUAL_INT(1, rig.menu.returns);
+    ControlResult result = ControlResult::Idle;
+    TEST_ASSERT_TRUE(box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
+    TEST_ASSERT_EQUAL_INT(0, lock.held);
+}
+
 // The menu and the mailbox share one slot: a mailbox request waits while the menu's rewind runs.
 void test_the_mailbox_waits_for_the_menus_operation()
 {
@@ -492,6 +556,8 @@ int main(void)
     RUN_TEST(test_step_finishes_the_menus_rewind_without_the_menu);
     RUN_TEST(test_the_mailbox_gives_each_asker_its_own_result);
     RUN_TEST(test_the_mailbox_rewind_asks_the_gate);
+    RUN_TEST(test_the_guarded_mailbox_takes_nothing_while_the_lock_is_busy);
+    RUN_TEST(test_the_guarded_mailbox_serves_through_controlops);
     RUN_TEST(test_the_mailbox_rewind_with_motor_turning_on_is_refused);
     RUN_TEST(test_the_mailbox_waits_for_the_menus_operation);
     RUN_TEST(test_a_full_mailbox_refuses);

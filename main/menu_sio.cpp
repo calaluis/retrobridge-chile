@@ -157,6 +157,8 @@ rb::host::MenuStation* g_station = nullptr;
 rb::host::MenuCatalog* g_loaded = nullptr;
 std::atomic<bool> g_catalogPublished{false};
 std::atomic<bool> g_catalogApplied{false};  // written by the SIO task only
+// E2, tarea SIO (+10 % frente a E1): app_main has ended; until then the SIO task keeps its boot lines.
+std::atomic<bool> g_mainDone{false};
 
 // Boot timing (esp_timer: microseconds since the application started; the ROM and the bootloader come first).
 int64_t g_readyUs = 0;                     // D1 served
@@ -191,6 +193,7 @@ const rb::board::BoardProfile* g_board = nullptr;  // start(): the gates come fr
 const rb::esp::CassetteService* g_cassetteDiag = nullptr;  // diagnostics only (fix-cinta-data-in-65xe)
 EspTapeDeck* g_tape = nullptr;                     // finish() creates it; then the SIO task only
 bool g_tapeApplied = false;                        // SIO task only
+bool g_tapeLogged = false;                         // SIO task only
 std::atomic<bool> g_sdMounted{false};              // finish() sets it; the web panel reads it (E1)
 std::atomic<uint32_t> g_sdMb{0};                   // finish() sets it; the web panel reads it (E1 rev. 4)
 rb::host::StartupFlags g_startup;                  // finish(): publishTape(), then publishPlan()
@@ -628,6 +631,9 @@ void sioTask(void*)
                 g_control->setTape(&g_tape->deck());
             }
             g_tapeApplied = true;
+        }
+        if (g_tapeApplied && !g_tapeLogged && g_mainDone.load(std::memory_order_acquire)) {
+            g_tapeLogged = true;  // the deck is applied above at once; only its lines wait for app_main
             ESP_LOGI(kTag, "cas: deck en el menu (puertas %s)", g_tape->deck().gatesOpen() ? "abiertas" : "cerradas");
             if (!g_tape->deck().gatesOpen()) {
                 ESP_LOGW(kTag, "cas: sin M3a o sin DATA IN, la cinta no se reproduce; DATA IN queda para el disco");
@@ -1254,6 +1260,7 @@ void finish(bool sdMounted, uint32_t sdMb, const rb::hwdiag::BootRecord& boot, r
         ESP_LOGW(kTag, "boot record task not created");
     }
     ESP_LOGI(kTag, "app_main stack: %u B never used", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+    g_mainDone.store(true, std::memory_order_release);
 }
 
 }  // namespace rb::menusio

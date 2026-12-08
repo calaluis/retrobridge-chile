@@ -76,6 +76,8 @@ public:
     // Runs this output ended before their end (ran dry, or could not play), counted since it was
     // built and never reset. idle() cannot tell a cut from an end; this can (review H1, PR #121).
     virtual uint32_t cuts() const { return 0; }
+    // Portions taken by push() and not played yet (panel-cinta-fsk, display only). 0: plays at once.
+    virtual uint32_t queued() const { return 0; }
 
 protected:
     ~WaveOut() = default;
@@ -124,9 +126,9 @@ public:
     bool atEnd() const noexcept { return segment_ >= segments_.size(); }
     uint32_t segment() const noexcept { return segment_; }
     uint32_t segmentCount() const noexcept { return static_cast<uint32_t>(segments_.size()); }
-    // panel-cinta-fsk (display only): the share, 0..100, of the current FSK run's values WaveOut took whole (every
-    // portion pushed; N2, PR #141); 0 in its gap, before its gate or after a replay restarts it. kNoRun on a
-    // record, at the end or with no tape.
+    // panel-cinta-fsk (display only): the share, 0..100, of the current FSK run's values played: taken whole by
+    // WaveOut (N2, PR #141) less the portions still in its queue (queued(), of the last tick's output); 0 in its
+    // gap, before its gate or after a replay restarts it. kNoRun on a record, at the end or with no tape.
     static constexpr uint32_t kNoRun = 0xff;
     uint32_t runPercent() const noexcept;
     PlayerPhase phase() const noexcept { return atEnd() ? PlayerPhase::End : phase_; }
@@ -190,6 +192,7 @@ private:
     uint32_t fskRestarts_ = 0;
     uint32_t fskUnderruns_ = 0;
     FskCutLog* cutLog_ = nullptr;
+    const WaveOut* lastWave_ = nullptr;  // the last tick's output, read by runPercent() only
     uint32_t cuts_[kFskCutCauses] = {};
     uint32_t cutsTotal_ = 0;
     bool blocked_ = false;

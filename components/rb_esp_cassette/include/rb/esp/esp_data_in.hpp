@@ -99,6 +99,7 @@ public:
     // WaveOut
     bool push(const rb::cassette::FskPortion& portion) override;
     bool idle() const override;
+    uint32_t queued() const override { return feed_.size(); }  // portions the RMT has not taken yet
     void stop() override;
     bool realTime() const override { return true; }  // the RMT plays at the signal's pace
     uint32_t cuts() const override { return underruns_ + failures_; }  // runs cut or dropped

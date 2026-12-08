@@ -165,6 +165,7 @@ public:
         return true;
     }
     bool idle() const override { return pending == 0; }
+    uint32_t queued() const override { return static_cast<uint32_t>(pending); }  // portions not played yet
     bool realTime() const override { return live; }
     void stop() override
     {
@@ -513,14 +514,16 @@ void test_run_percent_follows_the_values_handed_out()
     }
     rig.advance(1);
     TEST_ASSERT_EQUAL_size_t(1536, rig.wave.pushed.size());
+    rig.wave.pending = 0;  // played (the queue is empty)
     TEST_ASSERT_EQUAL_UINT32(17, rig.player.runPercent());  // 1536 of 9000
     (void)rig.loader.step();
     rig.advance(1);
+    rig.wave.pending = 0;
     TEST_ASSERT_EQUAL_UINT32(19, rig.player.runPercent());  // 1792 of 9000
     rig.pump = true;
     rig.advance(1);
-    TEST_ASSERT_EQUAL_UINT32(100, rig.player.runPercent());
     rig.wave.pending = 0;
+    TEST_ASSERT_EQUAL_UINT32(100, rig.player.runPercent());
     rig.advance(1);
     TEST_ASSERT_EQUAL_UINT32(1, rig.player.segment());  // the record: no run
     TEST_ASSERT_EQUAL_UINT32(CassettePlayer::kNoRun, rig.player.runPercent());
@@ -531,27 +534,33 @@ void test_run_percent_starts_again_on_a_replay()
 {
     Rig rig(fuji() + chunk("fsk ", 20, values({3, 5, 7})) + chunk("data", 0, {9}));
     rig.advance(20000);
-    TEST_ASSERT_EQUAL_UINT32(100, rig.player.runPercent());
+    TEST_ASSERT_EQUAL_UINT32(0, rig.player.runPercent());  // all 3 taken, none played yet
+    rig.wave.pending = 1;                                     // 2 played, 1 still queued
+    TEST_ASSERT_EQUAL_UINT32(66, rig.player.runPercent());
     rig.motor.motor = false;
     rig.advance(1000);
     TEST_ASSERT_EQUAL_UINT32(1, rig.player.fskRestarts());
     TEST_ASSERT_EQUAL_UINT32(0, rig.player.runPercent());
 }
 
-// N2 (PR #141): only values WaveOut took whole count. A full queue holds back the rest, and a value split by
-// size counts once its last portion is taken.
+// N2 (PR #141): only values WaveOut took whole count, less what still waits in its queue (bench: the RMT
+// queue held ~23 s of tt_river_raid.cas, the panel said 100 % at block 6 of 66). A value split by size counts
+// once its last portion has played.
 void test_run_percent_counts_only_what_the_output_took()
 {
     Rig rig(fuji() + chunk("fsk ", 0, values({1, 2, 3, 4, 5})));
     rig.wave.capacity = 2;
     rig.advance(1);
     TEST_ASSERT_EQUAL_size_t(2, rig.wave.pushed.size());
-    TEST_ASSERT_EQUAL_UINT32(40, rig.player.runPercent());  // 2 of 5, not the 5 already prepared
+    TEST_ASSERT_EQUAL_UINT32(0, rig.player.runPercent());  // 2 taken, both still queued
+    rig.wave.pending = 0;
+    TEST_ASSERT_EQUAL_UINT32(40, rig.player.runPercent());  // 2 of 5 played, not the 5 already prepared
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(40, rig.player.runPercent());  // 4 taken, 2 queued
     rig.wave.pending = 0;
     rig.advance(1);
-    TEST_ASSERT_EQUAL_UINT32(80, rig.player.runPercent());
+    TEST_ASSERT_EQUAL_UINT32(80, rig.player.runPercent());  // 5 taken, 1 queued
     rig.wave.pending = 0;
-    rig.advance(1);
     TEST_ASSERT_EQUAL_UINT32(100, rig.player.runPercent());
 
     Rig split(fuji() + chunk("fsk ", 0, values({400, 3})));
@@ -561,7 +570,9 @@ void test_run_percent_counts_only_what_the_output_took()
     TEST_ASSERT_EQUAL_UINT32(0, split.player.runPercent());
     split.wave.pending = 0;
     split.advance(1);
-    TEST_ASSERT_EQUAL_UINT32(50, split.player.runPercent());  // 400 whole, 3 still waiting
+    TEST_ASSERT_EQUAL_UINT32(0, split.player.runPercent());  // 400 whole but its last portion still queued
+    split.wave.pending = 0;
+    TEST_ASSERT_EQUAL_UINT32(50, split.player.runPercent());  // 400 played, 3 still waiting
 }
 
 // Records only: never a run, so the panel keeps "bloque n/total" alone.

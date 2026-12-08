@@ -53,6 +53,8 @@ uint32_t CassettePlayer::runPercent() const noexcept
     if (taken != 0 && (havePortion_ || wave_.midValue())) {
         --taken;  // the value WaveOut has not taken whole yet
     }
+    const uint32_t waiting = lastWave_ != nullptr ? lastWave_->queued() : 0u;
+    taken = taken > waiting ? taken - waiting : 0u;  // a portion is a value but for long ones: never ahead
     const uint64_t runValues = segments_[segment_].length / 2u;
     if (runValues == 0 || taken >= runValues) {
         return 100;
@@ -104,6 +106,7 @@ void CassettePlayer::cutFsk(WaveOut& wave) noexcept
 
 void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, WaveOut& wave) noexcept
 {
+    lastWave_ = &wave;
     const bool on = motor.on();
     // Only time with MOTOR on at both ends counts; a clock that goes back counts nothing.
     const uint64_t delta = haveNow_ && motorWasOn_ && on && nowUs > lastNowUs_ ? nowUs - lastNowUs_ : 0;

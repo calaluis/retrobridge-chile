@@ -8,12 +8,12 @@ comprobaciones OK. `write_flash` 3/3 y `verify_flash` 3/3 por COM3 a 115200, sin
 
 | `menu-sio` | E1 `3e42a46` | E2 `0c85363` | Diferencia | Tope |
 |---|---|---|---|---|
-| Imagen (`retrobridge.bin`) | 1 275 296 | 1 299 456 | +24 160 | +16 384: **excedido en 7 776** |
+| Imagen (`retrobridge.bin`) | 1 275 296 | 1 299 456 | +24 160 | +24 576 (antes +16 384; aceptado por el responsable el 2026-12-08): OK |
 | DRAM estática | 117 059 | 117 107 | +48 | ≤ +1 024: OK |
 | IRAM | 119 267 | 119 267 | +0 | +0: OK |
 
 Por componente: `rb_diag_log` +16 317 (`.rodata` +10 422, la página; código +5 895), `main` +3 041,
-`rb_menu` +2 699. Decisión del exceso: pendiente del responsable. `menu-sio-cinta` sin medir aún.
+`rb_menu` +2 699. `menu-sio-cinta` (artefacto 16137625528, sin flashear): 1 299 840 B, +24 128 frente a 1 275 712; DRAM 117 107, IRAM 119 267. El responsable aceptó subir el tope a +24 KiB («Aceptar +24 KiB», 2026-12-08).
 
 ## Memoria en la placa
 

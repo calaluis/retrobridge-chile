@@ -17,7 +17,7 @@ status: approved
 ## 0. Decisiones aceptadas (revisión 1)
 
 1. Token de escritura en `/sd/retrobridge-diag-escritura.txt`, una línea de 16–64 caracteres.
-2. Tope de imagen de E2: +16 KiB frente a E1 (`3e42a46`) en cada paquete.
+2. Tope de imagen de E2: +24 KiB (24 576 B) frente a E1 (`3e42a46`) en cada paquete. Antes +16 KiB; el responsable aceptó +24 KiB el 2026-12-08 tras medir T6 (`menu-sio` +24 160 B, `menu-sio-cinta` +24 128 B).
 3. CA7 en placa queda pendiente hasta T9b (no se flashea `menu-sio-cinta` en E2).
 
 Se conservan los presupuestos de memoria de E1, las restricciones eléctricas (solo `menu-sio`, USB; H4, M3a y DATA IN
@@ -143,7 +143,7 @@ corriendo, «Montar en…» con selector, confirmaciones, progreso y resultado, 
 
 ## 3. Presupuesto (frente a E1, `3e42a46`)
 
-- Imagen: +16 KiB en cada paquete. DRAM estática: ≤ +1 024 B (cola 2 × ~280 B, registro 8 × ~56 B). IRAM: +0.
+- Imagen: +24 KiB (24 576 B) en cada paquete (decisión del responsable, 2026-12-08; antes +16 KiB). DRAM estática: ≤ +1 024 B (cola 2 × ~280 B, registro 8 × ~56 B). IRAM: +0.
 - Heap por orden: ≤ 2 KB, en PSRAM. `internal` ≥ 74 000 al arrancar, ≥ 73 000 tras uso; `min8` ≥ 1 920 000; pila HTTP
   libre ≥ 1 024 B.
 - Tarea SIO: `serve` no bloquea; su captura máxima no sube más de 10 % frente a E1.

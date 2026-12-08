@@ -143,6 +143,23 @@ arranque y lo pone a cero. Desde ahí, el máximo es el de la operación:
 - Los dos diagnósticos (`7693975`, `da41cb6`) cambian lo que muestra `/logs`. Antes de fusionar hay que decidir si se
   quitan.
 
+**Medición equivalente E1/E2** (autorizada, USB, SIO desconectado, 65XE apagado, misma placa y mismo estado: D1 y D2
+con imagen). Misma instrumentación en los dos: E1 `3e42a46` con los dos diagnósticos (`b677e01`, rama
+`diag/e1-sio-medida`, nunca se fusiona, 1 275 440 B) y E2 `da41cb6`. 6 arranques + 1 arranque con 200 s de reposo cada uno:
+
+| Fase | E1 `b677e01` | E2 `da41cb6` | E2 frente a E1 |
+|---|---|---|---|
+| Arranque, 7 muestras (µs) | 990, 999, 1 004, 1 007, 1 009, 1 011, 1 035 | 1 023, 1 044, 1 072, 1 076, 1 079, 1 096, 1 125 | mediana 1 007 → 1 076 (+6,9 %); máx 1 035 → 1 125 (+8,7 %) |
+| Línea que fija el máximo | `cas: deck en el menu` (7/7) | `cas: deck en el menu` (7/7) | la misma |
+| Líneas de la tarea SIO | 12 | 12 | igual |
+| Reposo, 200 s tras el arranque | 0 líneas | 0 líneas | sin medida |
+| Operación | no comparable por USB (E1 no tiene órdenes web) | 874 µs con 5 órdenes web (arriba) | sin comparación |
+
+- **Contra el criterio vigente** (E1 937 µs, tope 1 030,7 µs): E2 lo **excede** en 6 de 7 arranques. No se acepta.
+- Con este estado, E1 con el mismo diagnóstico también da 990–1 035 µs (1 de 7 sobre el tope). La referencia de 937 µs
+  se midió en otro estado (D2 vacía, 10 líneas). Que el criterio se mantenga o se cambie lo decide el responsable.
+- En los dos, el máximo lo fija la misma primera línea de la tarea SIO, en el arranque. El reposo no escribe líneas.
+
 UI-1e en el simulador con la página de `d93a0f3`: (A) recarga a mitad de una orden: retoma por `rid` y dice «Hecho»;
 (B) la FujiNet se reinicia (registro borrado) con ticket: «Resultado ya no disponible…», un solo POST; (C) sin ticket
 y registro borrado: «No se sabe si la orden llegó a la FujiNet…», ningún POST nuevo.

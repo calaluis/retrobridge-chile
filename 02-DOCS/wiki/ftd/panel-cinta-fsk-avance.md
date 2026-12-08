@@ -44,6 +44,17 @@ puertas H4/M3a/DATA-IN; GPIO. Sin IRAM_ATTR.
 - [x] Grabado en la placa (2026-12-08, autorizado por el responsable: «sí, adelante»): `menu-sio-cinta` `fd7ba1c`,
   artefacto CI 16224983853 (run 48180164967), `firmware_package.py verify` todo OK, SHA256SUMS OK; `write_flash`
   3/3 y `verify_flash` 3/3 por COM3 a 115200, sin `erase_flash`, NVS sin tocar. Antes: `f3f2c12`.
+- [x] Banco 1 (`fd7ba1c`, `tt_river_raid.cas`): el % se ve, pero llega a 100 % en el bloque 6 de 66 del cargador
+  turbo y vuelve a 0 tras «PROGRAMA CARGADO» (MOTOR cae con cola pendiente: corte y vuelta al hueco, conducta ya
+  aceptada). Causa: la cola de la RMT (4 096 porciones) guarda ~23 s del final de esta cinta (serie única de
+  65 888 valores, 253 s). «bloque 1/1» no informa (responsable).
+- [x] Corrección `04cf451`: `WaveOut::queued()`; el % resta las porciones aún en cola; la página dice «lectura N%»
+  mientras suena una serie FSK. RED (esperado 0, daba 100/40), GREEN 128/128. Tamaños (CI 48184898841):
+  `menu-sio` 1 300 304 B (margen 592 B), `menu-sio-cinta` 1 300 688 B (margen 624 B).
+- [x] Grabado `04cf451` (artefacto 16226989172, `verify` OK, SHA256SUMS OK; `write_flash` y `verify_flash` 3/3
+  por COM3, sin `erase_flash`), autorizado («probemos»).
+- [ ] Banco 2: ver la «lectura N%» con `tt_river_raid.cas`
+- [ ] Pedido del responsable (siguiente paso posible): barra y tiempo transcurrido/total, estilo control de casete.
 - [ ] Ver en la placa (requiere autorización del responsable para grabar).
 
 ## Evidence

@@ -23,9 +23,10 @@ puertas H4/M3a/DATA-IN; GPIO. Sin IRAM_ATTR.
 
 ## Medida (honesta)
 
-- Porcentaje = valores de la serie entregados a la salida de onda / valores de la serie (`length / 2`), 0..100.
-- Es lo entregado a `WaveOut`, no lo ya sonado: va unos portions por delante del sonido.
-- En el hueco de la serie: 0 %. Si la serie se corta y se repite desde su hueco (MOTOR, salida seca, cambio de
+- Porcentaje = valores de la serie que `WaveOut` tomó enteros / valores de la serie (`length / 2`), 0..100.
+  Una porción rechazada por cola llena o un valor partido a medias no cuentan (N2, PR #141).
+- Es lo que tomó `WaveOut`, no lo ya sonado: va lo que dura su cola por delante del sonido.
+- En el hueco de la serie y antes de su puerta de arranque: 0 %. Si la serie se corta y se repite desde su hueco (MOTOR, salida seca, cambio de
   salida), vuelve a 0 %: es lo que pasa en la línea.
 - Registros normales: sin `"run"`; el JSON y el texto quedan como antes (pruebas existentes sin cambio).
 - Lectura sin mezclar ticks: el porcentaje viaja con su segmento; si no coincide con el de la posición, no se
@@ -37,6 +38,9 @@ puertas H4/M3a/DATA-IN; GPIO. Sin IRAM_ATTR.
 - [x] GREEN: 128/128 pruebas de host (`ctest --test-dir build/host-t0 -j8`).
 - [x] Mutante: `* 99u` en lugar de `* 100u` en `runPercent()` hace fallar `test_rb_cassette_player`.
 - [x] Tamaños de imagen: dentro del tope de +25 KiB autorizado por el responsable el 2026-12-08 (ver Evidence).
+- [x] N2 (PR #141): `runPercent()` usaba `valueAt_` (valores preparados), que avanza antes de que `WaveOut`
+  acepte la porción. Corregido (`fd7ba1c`): RED (esperado 40, daba 100), GREEN 128/128, mutante sin la resta
+  del valor a medias falla (40 esperado, 60).
 - [ ] Ver en la placa (requiere autorización del responsable para grabar).
 
 ## Evidence
@@ -47,6 +51,8 @@ Pruebas nuevas:
   `kNoRun` en el registro siguiente.
 - `test_run_percent_starts_again_on_a_replay`: 100, MOTOR cae, la serie se repite: 0.
 - `test_run_percent_is_none_on_records`: cinta de registros, siempre `kNoRun`.
+- `test_run_percent_counts_only_what_the_output_took` (N2): cola de 2 sobre 5 valores: 40, 80, 100; valor de
+  400 partido (32 767 de 40 000 ticks): 0, y 50 con él entero y el siguiente en espera.
 - `test_run_percent_travels_with_its_segment`: sin serie, con serie (43), registro (0xff), valor por defecto,
   tope 100.
 - `test_an_fsk_run_shows_its_percent`: JSON `"segment":0,"total":1,"run":43}`.
@@ -60,6 +66,9 @@ Tamaños (`retrobridge.bin`, CI del PR #141, run 48177742652, `806e391`):
 | `menu-sio-cinta` | 1 301 312 B | 1 300 496 B | +288 B | 816 B |
 
 Con el tope anterior (+24 576 B) se pasaba por 224 B y 208 B.
+
+Tras N2 (`fd7ba1c`, CI del PR run 48180164967, verde): `menu-sio` 1 300 144 B (+48, **margen 752 B**),
+`menu-sio-cinta` 1 300 544 B (+48, **margen 768 B**).
 
 ## Decisión del responsable (2026-12-08)
 

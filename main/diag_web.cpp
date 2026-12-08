@@ -329,6 +329,9 @@ void summaryTask(void*)
             char line[240];
             rb::diag::formatSummary(ring, status, line, sizeof line);
             ESP_LOGI(kTag, "%s", line);
+            if (first || now[1] != last[1]) {  // N2: which SIO line set the maximum (redacted, 40 bytes)
+                ESP_LOGI(kTag, "diag web: tarea SIO, linea mas lenta: %s", g_capture.sioSlowestText());
+            }
             std::memcpy(last, now, sizeof now);
             first = false;
         }

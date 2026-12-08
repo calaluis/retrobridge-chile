@@ -109,6 +109,10 @@ exportado de `/logs` a 2 332 s):
 - **Decisión del responsable (2026-12-08): criterio SIO cumplido.** Se da por cumplido con la evidencia de cargas reales
   (arranque con A, descarga TNFS de 133 KB; 0 reintentos, 0 ACK fallidos, 0 checksum malos, 0 errores de línea). El
   objetivo de fondo es CA11 (sin «EL HOST NO RESPONDE» usando la página durante una carga), que se prueba aparte.
+- **CA11 con disco (`f3f2c12`, `menu-sio`, 2026-12-08): cumplido según el responsable.** Arrancó `BRUCELEE.ATR` desde la
+  fuente TNFS 2 con A mientras usaba el panel: «el juego cargó sin errores». Consola: 51 órdenes, 0 reintentos, 0 ACK
+  fallidos, 0 checksum malos, 0 errores de línea. Las peticiones HTTP no dejan línea propia: el uso del panel durante la
+  carga lo afirma el responsable.
 
 - **Comprobado:** el exceso. **No comprobado:** la causa. Las dos sesiones no hicieron lo mismo (E2 con órdenes web
   y líneas `web_op`), y una captura mide cuánto tarda la tarea SIO en dejar una línea de registro.

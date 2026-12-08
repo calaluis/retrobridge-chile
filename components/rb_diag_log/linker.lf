@@ -1,8 +1,0 @@
-# rb_diag_log: the esp_log capture path (LineCapture::capture, Redactor::apply, LogRing::push) is called
-# by the SIO task for every line it logs. From IRAM it does not wait on a cold flash cache (E2, tarea SIO).
-[mapping:rb_diag_log]
-archive: librb_diag_log.a
-entries:
-    line_capture (noflash)
-    log_ring (noflash)
-    redactor (noflash)

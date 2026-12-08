@@ -17,8 +17,7 @@ set(rb_srcs
     "src/redactor.cpp")
 
 if(ESP_PLATFORM)
-    # Tarea SIO (E2, criterio +10 %): the capture path runs from IRAM, not from a cold flash cache.
-    idf_component_register(SRCS ${rb_srcs} INCLUDE_DIRS "include" LDFRAGMENTS "linker.lf")
+    idf_component_register(SRCS ${rb_srcs} INCLUDE_DIRS "include")
     rb_apply_build_flags(${COMPONENT_LIB})
 else()
     add_library(rb_diag_log STATIC ${rb_srcs})

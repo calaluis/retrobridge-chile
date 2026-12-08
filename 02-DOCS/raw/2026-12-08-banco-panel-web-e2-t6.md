@@ -40,3 +40,15 @@ Por componente: `rb_diag_log` +16 317 (`.rodata` +10 422, la página; código +5
 - Tercer registro (790 s, 05:35:50Z): `web_op ticket=<boot>.3 op=unmount drive=2 result=done` (784,4 s, `menu_mount D2=empty`,
   memoria versión 3). No hay línea `op=menu`. El montaje web en D1 no escribió `menu_mount D1=…` (D2 sí): por revisar si
   D1 siguió sirviendo el menú con el 65XE apagado. `.cas` en `C:`: «no se reproduce en este paquete», correcto en `menu-sio`.
+
+## `c1ddb53` (textos de D1), 2026-12-08
+
+Defecto visto en la placa: montar en D1 mientras sirve el menú solo asigna la imagen (arranca con A en el menú), pero
+la tarjeta D1 decía solo «Menú RetroBridge» y la confirmación decía que D1 deja el menú. Corregido en `c1ddb53`.
+Autorizado por el responsable («Sí, flashea»). CI manual 47996010804, artefacto 16139796132, digest `dddb724f…0b902`
+igual al de la CI; `verify` OK. `write_flash` 3/3 y `verify_flash` 3/3 por COM3, sin `erase_flash`.
+
+- Imagen 1 299 504 B: +24 208 frente a E1 (tope +24 576). DRAM 117 107, IRAM 119 267.
+- Arranque: `App version c1ddb53`, panics 0, `actions on`. `mem` a los 25 s: `internal` 74 503, `min8` 1 939 680.
+- Aviso `fase drive-memory lenta, 68 ms` en este arranque (antes 67 ms sin aviso); no es de este cambio.
+- Pendiente: el responsable ve en la placa la tarjeta D1 con la imagen asignada.

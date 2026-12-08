@@ -1,7 +1,7 @@
 ---
 author: Calaluis
 branch: claude/panel-cinta-fsk-avance-bf6087
-status: review
+status: done
 ---
 # Panel web: avance real de una cinta FSK
 
@@ -53,9 +53,9 @@ puertas H4/M3a/DATA-IN; GPIO. Sin IRAM_ATTR.
   `menu-sio` 1 300 304 B (margen 592 B), `menu-sio-cinta` 1 300 688 B (margen 624 B).
 - [x] Grabado `04cf451` (artefacto 16226989172, `verify` OK, SHA256SUMS OK; `write_flash` y `verify_flash` 3/3
   por COM3, sin `erase_flash`), autorizado («probemos»).
-- [ ] Banco 2: ver la «lectura N%» con `tt_river_raid.cas`
+- [x] Banco 2 (`04cf451` en la placa, 2026-12-08): el responsable ve la «lectura N%» con `tt_river_raid.cas`:
+  «Quedó perfecto.»
 - [ ] Pedido del responsable (siguiente paso posible): barra y tiempo transcurrido/total, estilo control de casete.
-- [ ] Ver en la placa (requiere autorización del responsable para grabar).
 
 ## Evidence
 
@@ -96,6 +96,5 @@ CI 6/6 verde (la CI no comprueba el tope).
 
 ## Next step
 
-Revisión y aprobación del PR por el responsable. Después, cuando lo autorice, grabar `menu-sio-cinta` y ver el
-avance con `tt_river_raid.cas`. Después, ver el avance
-en el panel con `tt_river_raid.cas` cuando el responsable autorice grabar la placa.
+Aprobación del PR #141 y fusión por el responsable (CI verde en `04cf451`). Etapa aparte, si el responsable la
+pide: barra de avance y tiempo transcurrido/total, estilo control de casete.

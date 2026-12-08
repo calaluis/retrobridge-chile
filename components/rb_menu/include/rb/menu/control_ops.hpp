@@ -137,9 +137,14 @@ public:
             lost_ = true;  // blind from the last good read
         }
         failing_ = false;
+        stale_ = false;
         readOnce_ = true;
         lastOkUs_ = nowUs;
     }
+    // N2 H1 (incremental): each SIO loop, before any order or web job is applied. No good read for kMaxBlindUs
+    // (none tried, or all failed) is not a current state: unknown until the next good read. Reads are skipped
+    // only while the 65XE answers frames, so that gap hides no power cycle (failed reads do: onRead).
+    void onTick(uint64_t nowUs) noexcept { stale_ = !readOnce_ || nowUs - lastOkUs_ >= kMaxBlindUs; }
     // Each SIO loop, after the step.
     void onLoop(bool menuOnD1, bool motorOn, uint32_t menuCommands) noexcept
     {
@@ -150,7 +155,7 @@ public:
     }
     AtariState atariState() const noexcept override
     {
-        if (!powerSeen_ || failing_ || lost_) {
+        if (!powerSeen_ || failing_ || lost_ || stale_) {
             return AtariState::Unknown;
         }
         if (off_) {
@@ -166,6 +171,7 @@ private:
     bool powerSeen_ = false;
     bool failing_ = false;  // the last +5 V read failed
     bool lost_ = false;     // blind long enough to miss a power cycle
+    bool stale_ = false;    // no good read for kMaxBlindUs (onTick)
     bool readOnce_ = false;
     uint64_t lastOkUs_ = 0;  // the last good read
     bool off_ = false;

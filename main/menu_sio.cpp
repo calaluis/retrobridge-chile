@@ -642,6 +642,7 @@ void sioTask(void*)
             }
         }
         int64_t phaseStart = esp_timer_get_time();
+        g_gate.onTick(static_cast<uint64_t>(phaseStart));  // N2 H1: web jobs applied by the step see a current state
         serviceDriveMemory(g_station->controller(), published.plan, planSeen, restoreLogged);
         notePhase(rb::menusio::LoopPhase::DriveMemory, phaseStart);
         {
@@ -700,9 +701,6 @@ void sioTask(void*)
             g_tape->deck().pump();  // takes `cas` replies and sends what waits; never blocks
             notePhase(rb::menusio::LoopPhase::Pump, phaseStart);
         }
-        // control-rebobinado-cas T5: a rewind of R ends even with the 65XE off. E2 T3: then one web order.
-        g_control->serve(*g_controlBox, g_motor != nullptr && g_motor->on());
-
         const bool down = gpio_get_level(kButtonA) == 0;
         const int64_t now = esp_timer_get_time();
         // +5 V only after a step that sent nothing: the 8 ADC reads (~0.2 ms) never delay an answer.
@@ -764,6 +762,10 @@ void sioTask(void*)
                 }
             }
         }
+        // control-rebobinado-cas T5: a rewind of R ends even with the 65XE off. E2 T3: then one web order,
+        // N2 H1: after this loop's +5 V sample, with the state's age checked.
+        g_gate.onTick(static_cast<uint64_t>(now));
+        g_control->serve(*g_controlBox, g_motor != nullptr && g_motor->on());
         if (g_tapeApplied) {
             // DATA IN between two frames (T7). Inert until T9: the gates stay closed (kTapeOutput).
             rb::host::DataInReadings readings;

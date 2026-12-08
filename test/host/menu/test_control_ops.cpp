@@ -504,6 +504,52 @@ void test_the_atari_state_is_unknown_while_the_power_cannot_be_read()
     TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
 }
 
+// N2 H1 (incremental review): no +5 V read for kMaxBlindUs, tried or not, is not a current state. A good read
+// makes it current again (no read was tried, so no power cycle went by unseen: the 65XE kept answering frames).
+void test_the_atari_state_is_unknown_without_recent_samples()
+{
+    using rb::host::AtariState;
+    rb::host::AtariStateTracker gate;
+    gate.onRead(true, 0);
+    gate.onPower(false, 0);
+    gate.onTick(99999);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onTick(100000);  // 100 ms without a read: stale
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+    gate.onRead(true, 400000);
+    gate.onTick(400000);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+}
+
+// The tracker as the menu's gate (as MenuController::gate()).
+struct TrackerOps final : rb::host::MenuOps {
+    explicit TrackerOps(const rb::host::AtariGate& g) : gate_(g) {}
+    ControlResult startWeb(const rb::host::ControlRequest&) noexcept override { return ControlResult::Refused; }
+    ControlResult pollWeb() noexcept override { return ControlResult::Idle; }
+    ControlResult gate() const noexcept override { return rb::host::gateOf(&gate_); }
+    const rb::host::AtariGate& gate_;
+};
+
+// N2 H1: the 65XE is switched on and the order comes before any +5 V read: it is refused as unknown, never
+// applied as with the 65XE off.
+void test_an_order_after_an_unsampled_power_on_is_refused()
+{
+    Rig rig;
+    rb::host::AtariStateTracker tracker;
+    TrackerOps ops(tracker);
+    rig.ops.setMenuOps(&ops);
+    tracker.onRead(true, 0);
+    tracker.onPower(false, 0);
+    tracker.onTick(200000);  // switched on meanwhile; frames answered, no sample taken
+    uint32_t ticket = 0;
+    ControlResult result = ControlResult::Pending;
+    TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
+    rig.ops.serve(rig.box, false);
+    TEST_ASSERT_TRUE(rig.box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::AtariUnknown);
+    TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);  // not rewound
+}
+
 // E2 T3: the 65XE state, as the SIO task tells it.
 void test_the_atari_state_tracker()
 {
@@ -686,6 +732,8 @@ int main(void)
     RUN_TEST(test_the_atari_state_tracker);
     RUN_TEST(test_a_busy_lock_keeps_the_answer_until_the_next_take);
     RUN_TEST(test_the_atari_state_is_unknown_while_the_power_cannot_be_read);
+    RUN_TEST(test_the_atari_state_is_unknown_without_recent_samples);
+    RUN_TEST(test_an_order_after_an_unsampled_power_on_is_refused);
     RUN_TEST(test_the_mailbox_rewind_with_motor_turning_on_is_refused);
     RUN_TEST(test_the_mailbox_waits_for_the_menus_operation);
     RUN_TEST(test_a_full_mailbox_refuses);

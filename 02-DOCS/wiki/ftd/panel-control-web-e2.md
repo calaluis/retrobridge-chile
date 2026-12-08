@@ -159,6 +159,8 @@ con imagen). Misma instrumentación en los dos: E1 `3e42a46` con los dos diagnó
 - Con este estado, E1 con el mismo diagnóstico también da 990–1 035 µs (1 de 7 sobre el tope). La referencia de 937 µs
   se midió en otro estado (D2 vacía, 10 líneas). Que el criterio se mantenga o se cambie lo decide el responsable.
 - En los dos, el máximo lo fija la misma primera línea de la tarea SIO, en el arranque. El reposo no escribe líneas.
+- Intento de optimización `8c1ebeb` (ruta de captura en IRAM): **rechazado por la CI** («IRAM within the plan»). El plan
+  E2 fija IRAM +0 y E1 §3 prohíbe `IRAM_ATTR`. Revertido en `98201a0`; sin flashear.
 
 UI-1e en el simulador con la página de `d93a0f3`: (A) recarga a mitad de una orden: retoma por `rid` y dice «Hecho»;
 (B) la FujiNet se reinicia (registro borrado) con ticket: «Resultado ya no disponible…», un solo POST; (C) sin ticket

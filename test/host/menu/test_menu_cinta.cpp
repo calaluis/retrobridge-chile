@@ -279,6 +279,11 @@ void test_c_mounts_the_tape_and_the_c_line_shows_it()
         TEST_ASSERT_EQUAL_STRING("KARATE.CAS", state.tape.name);
         TEST_ASSERT_EQUAL_UINT32(1, state.tape.segment);
         TEST_ASSERT_EQUAL_UINT32(4, state.tape.total);
+        TEST_ASSERT_FALSE(state.tape.fsk);  // a record: no run percent
+        in.tapeAt = rb::host::TapeProgress::Position{0, 1, true, 43};  // panel-cinta-fsk: a run at 43 %
+        rb::menusio::buildPanel(state, *rig.controller, in);
+        TEST_ASSERT_TRUE(state.tape.fsk);
+        TEST_ASSERT_EQUAL_UINT32(43, state.tape.percent);
         TEST_ASSERT_FALSE(state.drives[0].present);
         in.tapeOnMenu = false;
         rb::menusio::buildPanel(state, *rig.controller, in);
@@ -287,6 +292,7 @@ void test_c_mounts_the_tape_and_the_c_line_shows_it()
         TEST_ASSERT_EQUAL_STRING("", state.tape.name);
         TEST_ASSERT_EQUAL_UINT32(0, state.tape.segment);
         TEST_ASSERT_EQUAL_UINT32(0, state.tape.total);
+        TEST_ASSERT_FALSE(state.tape.fsk);
     }
     for (unsigned n = 1; n <= 8; ++n) {
         TEST_ASSERT_NULL(rig.controller->driveName(n));

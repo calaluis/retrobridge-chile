@@ -30,7 +30,7 @@ class ProgressSink final : public rb::cassette::EndSink {
 public:
     explicit ProgressSink(rb::host::TapeProgress& progress) noexcept : progress_(progress) {}
     void publish(bool ended) noexcept override;
-    void position(uint32_t segment, uint32_t total) noexcept override;
+    void position(uint32_t segment, uint32_t total, uint32_t run) noexcept override;
 
 private:
     rb::host::TapeProgress& progress_;

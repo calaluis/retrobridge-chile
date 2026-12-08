@@ -26,22 +26,33 @@ public:
     struct Position {
         uint32_t segment;  // from 0: the record that plays, or the next one; total once the tape has ended
         uint32_t total;
+        bool fsk = false;      // panel-cinta-fsk: an FSK run plays at `segment`
+        uint32_t percent = 0;  // its share handed to the output, 0..100
     };
-    void publishPosition(uint32_t segment, uint32_t total) noexcept
+    // panel-cinta-fsk: `run` is the FSK run's percent (above 100: 100), or 0xff for none. It goes in a second word
+    // with its segment, and is read only with the same segment: never the percent of one segment on another.
+    void publishPosition(uint32_t segment, uint32_t total, uint32_t run = 0xff) noexcept
     {
         const uint32_t s = segment < 0xffffu ? segment : 0xffffu;
         const uint32_t t = total < 0xffffu ? total : 0xffffu;
+        const uint32_t r = run == 0xffu ? 0xffu : (run < 100u ? run : 100u);
+        run_.store((s << 8) | r, std::memory_order_release);
         position_.store((s << 16) | t, std::memory_order_release);
     }
     Position position() const noexcept
     {
         const uint32_t word = position_.load(std::memory_order_acquire);
-        return Position{word >> 16, word & 0xffffu};
+        const uint32_t run = run_.load(std::memory_order_acquire);
+        Position p{word >> 16, word & 0xffffu};
+        p.fsk = (run >> 8) == p.segment && (run & 0xffu) != 0xffu;
+        p.percent = p.fsk ? (run & 0xffu) : 0;
+        return p;
     }
 
 private:
     std::atomic<bool> ended_{false};
     std::atomic<uint32_t> position_{0};
+    std::atomic<uint32_t> run_{0xff};
 };
 
 #ifndef ESP_PLATFORM

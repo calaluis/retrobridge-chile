@@ -587,6 +587,29 @@ void test_tape_position_travels_as_one_word()
     TEST_ASSERT_TRUE(progress.ended());
 }
 
+// panel-cinta-fsk: the share of the FSK run travels with its segment, so a reader never puts the percent of one
+// segment on another; no run (kNoRun) or another segment's percent reads as no run.
+void test_run_percent_travels_with_its_segment()
+{
+    rb::host::TapeProgress progress;
+    rb::host::TapeProgress::Position p = progress.position();
+    TEST_ASSERT_FALSE(p.fsk);
+    progress.publishPosition(0, 1, 43);
+    p = progress.position();
+    TEST_ASSERT_TRUE(p.fsk);
+    TEST_ASSERT_EQUAL_UINT32(43, p.percent);
+    TEST_ASSERT_EQUAL_UINT32(0, p.segment);
+    TEST_ASSERT_EQUAL_UINT32(1, p.total);
+    progress.publishPosition(1, 3, 0xff);  // a record
+    p = progress.position();
+    TEST_ASSERT_FALSE(p.fsk);
+    TEST_ASSERT_EQUAL_UINT32(1, p.segment);
+    progress.publishPosition(2, 3);  // no run given: none
+    TEST_ASSERT_FALSE(progress.position().fsk);
+    progress.publishPosition(2, 3, 150);  // never above 100
+    TEST_ASSERT_EQUAL_UINT32(100, progress.position().percent);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -610,5 +633,6 @@ int main(void)
     RUN_TEST(test_rule_3_waits_for_the_published_end);
     RUN_TEST(test_a_published_end_goes_back_to_false);
     RUN_TEST(test_tape_position_travels_as_one_word);
+    RUN_TEST(test_run_percent_travels_with_its_segment);
     return UNITY_END();
 }

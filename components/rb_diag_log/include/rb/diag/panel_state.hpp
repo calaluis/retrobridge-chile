@@ -30,6 +30,8 @@ struct PanelState {
         bool motor;  // the MOTOR line of the 65XE, read (GPIO36 input, M3a): on while the Atari asks for tape
         uint16_t segment;
         uint16_t total;
+        bool fsk;         // panel-cinta-fsk: an FSK run plays at `segment`
+        uint8_t percent;  // its share handed to the output, 0..100
     };
 
     char package[24];  // "menu-sio" or "menu-sio-cinta"

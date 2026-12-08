@@ -133,6 +133,20 @@ void test_menu_sio_shows_its_tape_that_does_not_play(void)
         "\"tape_capable\":false,\"tape\":{\"name\":\"KARATE.CAS\",\"mounted\":true,\"plays\":false,\"motor\":true,\"segment\":0,\"total\":12}"));
 }
 
+// panel-cinta-fsk: an FSK run that plays adds its percent; a record keeps the tape as before (no "run").
+void test_an_fsk_run_shows_its_percent(void)
+{
+    Redactor r;
+    PanelState s = sample(true);
+    s.tape.segment = 0;
+    s.tape.total = 1;
+    s.tape.fsk = true;
+    s.tape.percent = 43;
+    const std::string j = format(s, r);
+    TEST_ASSERT_TRUE_MESSAGE(looksLikeJson(j), j.c_str());
+    TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(j.c_str(), "\"segment\":0,\"total\":1,\"run\":43}"), j.c_str());
+}
+
 void test_menu_sio_cinta_shows_the_tape(void)
 {
     Redactor r;
@@ -335,6 +349,7 @@ int main(void)
     RUN_TEST(test_html_characters_are_escaped);
     RUN_TEST(test_a_full_field_hides_a_secret_cut_at_its_end);
     RUN_TEST(test_the_document_fits_exactly_its_length_plus_one);
+    RUN_TEST(test_an_fsk_run_shows_its_percent);
     RUN_TEST(test_names_of_html_characters_give_nothing_rather_than_a_cut_document);
     return UNITY_END();
 }

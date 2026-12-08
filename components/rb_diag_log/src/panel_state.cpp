@@ -95,6 +95,10 @@ std::size_t formatState(const PanelState& s, const Redactor& redactor, char* out
         o.number(s.tape.segment);
         o.raw(",\"total\":");
         o.number(s.tape.total);
+        if (s.tape.fsk) {
+            o.raw(",\"run\":");
+            o.number(s.tape.percent);
+        }
         o.raw("}");
     }
     o.raw("}");

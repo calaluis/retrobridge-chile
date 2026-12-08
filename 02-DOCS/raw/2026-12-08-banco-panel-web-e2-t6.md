@@ -51,4 +51,5 @@ igual al de la CI; `verify` OK. `write_flash` 3/3 y `verify_flash` 3/3 por COM3,
 - Imagen 1 299 504 B: +24 208 frente a E1 (tope +24 576). DRAM 117 107, IRAM 119 267.
 - Arranque: `App version c1ddb53`, panics 0, `actions on`. `mem` a los 25 s: `internal` 74 503, `min8` 1 939 680.
 - Aviso `fase drive-memory lenta, 68 ms` en este arranque (antes 67 ms sin aviso); no es de este cambio.
-- Pendiente: el responsable ve en la placa la tarjeta D1 con la imagen asignada.
+- Visto por el responsable en la placa (captura del panel): D1 «Menú RetroBridge · arranca Congo Bongo.atr con A»; la
+  imagen asignada sobrevivió al reinicio (memoria de unidades).

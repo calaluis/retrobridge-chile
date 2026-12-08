@@ -75,6 +75,11 @@ Línea de estado de `/logs`, exportada por el responsable con su token:
 
 Referencia de aceptación (se conserva, responsable 2026-12-08): E1 937 µs; tope +10 % = **1 030,7 µs**.
 
+**Final `f3f2c12`** (optimización `f1c4b49`, sin diagnósticos; mismo instrumento que la referencia E1; USB, SIO
+desconectado, 65XE apagado, D1 y D2 con imagen; autorizado): 7 arranques, resumen de los 30 s: 594, 597, 639, 651, 657,
+660 y 663 µs, 12 líneas. **Dentro del tope en 7 de 7** (máx 663 µs, −29 % frente a 937). Operación (navegación por
+SIO) no medida. Detalle de la investigación: «Medición N2», abajo. Aceptación: **pendiente del responsable**.
+
 - **Comprobado:** el exceso. **No comprobado:** la causa. Las dos sesiones no hicieron lo mismo (E2 con órdenes web
   y líneas `web_op`), y una captura mide cuánto tarda la tarea SIO en dejar una línea de registro.
 - `serve` no espera: `take` y ahora `answer` (N2 H2) usan `lock(0)`.

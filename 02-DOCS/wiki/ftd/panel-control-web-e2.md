@@ -106,6 +106,9 @@ exportado de `/logs` a 2 332 s):
   menú y D1–D8 conservadas. 0 descartadas, 0 cortadas.
 - La razón de reinicio `OtherWatchdog` sale en cada reinicio por RTS desde el USB (también en E1 `b677e01`): no es un fallo.
 - UI-1f (pausa con un programa corriendo): no hay captura del panel. **Pendiente.**
+- **Decisión del responsable (2026-12-08): criterio SIO cumplido.** Se da por cumplido con la evidencia de cargas reales
+  (arranque con A, descarga TNFS de 133 KB; 0 reintentos, 0 ACK fallidos, 0 checksum malos, 0 errores de línea). El
+  objetivo de fondo es CA11 (sin «EL HOST NO RESPONDE» usando la página durante una carga), que se prueba aparte.
 
 - **Comprobado:** el exceso. **No comprobado:** la causa. Las dos sesiones no hicieron lo mismo (E2 con órdenes web
   y líneas `web_op`), y una captura mide cuánto tarda la tarea SIO en dejar una línea de registro.

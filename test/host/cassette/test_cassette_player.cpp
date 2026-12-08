@@ -538,6 +538,32 @@ void test_run_percent_starts_again_on_a_replay()
     TEST_ASSERT_EQUAL_UINT32(0, rig.player.runPercent());
 }
 
+// N2 (PR #141): only values WaveOut took whole count. A full queue holds back the rest, and a value split by
+// size counts once its last portion is taken.
+void test_run_percent_counts_only_what_the_output_took()
+{
+    Rig rig(fuji() + chunk("fsk ", 0, values({1, 2, 3, 4, 5})));
+    rig.wave.capacity = 2;
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_size_t(2, rig.wave.pushed.size());
+    TEST_ASSERT_EQUAL_UINT32(40, rig.player.runPercent());  // 2 of 5, not the 5 already prepared
+    rig.wave.pending = 0;
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(80, rig.player.runPercent());
+    rig.wave.pending = 0;
+    rig.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(100, rig.player.runPercent());
+
+    Rig split(fuji() + chunk("fsk ", 0, values({400, 3})));
+    split.wave.capacity = 1;
+    split.advance(1);
+    TEST_ASSERT_EQUAL_size_t(1, split.wave.pushed.size());  // 32767 of 40000 ticks
+    TEST_ASSERT_EQUAL_UINT32(0, split.player.runPercent());
+    split.wave.pending = 0;
+    split.advance(1);
+    TEST_ASSERT_EQUAL_UINT32(50, split.player.runPercent());  // 400 whole, 3 still waiting
+}
+
 // Records only: never a run, so the panel keeps "bloque n/total" alone.
 void test_run_percent_is_none_on_records()
 {
@@ -1557,6 +1583,7 @@ int main()
     RUN_TEST(test_run_percent_follows_the_values_handed_out);
     RUN_TEST(test_run_percent_starts_again_on_a_replay);
     RUN_TEST(test_run_percent_is_none_on_records);
+    RUN_TEST(test_run_percent_counts_only_what_the_output_took);
     RUN_TEST(test_full_wave_queue_loses_nothing);
     RUN_TEST(test_motor_drop_in_a_run_stops_and_replays_it);
     RUN_TEST(test_motor_off_while_waiting_keeps_loading);

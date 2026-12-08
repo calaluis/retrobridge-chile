@@ -44,6 +44,8 @@ public:
 
     // Values consumed since reset().
     uint64_t valuesDone() const noexcept { return index_; }
+    // The last value consumed still has portions to give (split by size).
+    bool midValue() const noexcept { return remaining_ != 0; }
 
     // Exact length of a piece's signal, in ticks.
     static uint64_t sumTicks(rb::core::Span<const uint8_t> le16Values) noexcept;

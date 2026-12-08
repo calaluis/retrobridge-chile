@@ -46,11 +46,18 @@ uint32_t CassettePlayer::runPercent() const noexcept
     if (atEnd() || segments_[segment_].kind != SegmentKind::Fsk) {
         return kNoRun;
     }
+    if (phase_ != PlayerPhase::FskPlay && phase_ != PlayerPhase::FskDrain) {
+        return 0;  // wave_ is reset when the signal starts
+    }
+    uint64_t taken = wave_.valuesDone();
+    if (taken != 0 && (havePortion_ || wave_.midValue())) {
+        --taken;  // the value WaveOut has not taken whole yet
+    }
     const uint64_t runValues = segments_[segment_].length / 2u;
-    if (runValues == 0 || valueAt_ >= runValues) {
+    if (runValues == 0 || taken >= runValues) {
         return 100;
     }
-    return static_cast<uint32_t>(uint64_t{valueAt_} * 100u / runValues);
+    return static_cast<uint32_t>(taken * 100u / runValues);
 }
 
 void CassettePlayer::enterSegment() noexcept

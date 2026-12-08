@@ -124,8 +124,9 @@ public:
     bool atEnd() const noexcept { return segment_ >= segments_.size(); }
     uint32_t segment() const noexcept { return segment_; }
     uint32_t segmentCount() const noexcept { return static_cast<uint32_t>(segments_.size()); }
-    // panel-cinta-fsk (display only): the share, 0..100, of the current FSK run's values handed to the output;
-    // 0 in its gap or after a replay restarts it. kNoRun on a record, at the end or with no tape.
+    // panel-cinta-fsk (display only): the share, 0..100, of the current FSK run's values WaveOut took whole (every
+    // portion pushed; N2, PR #141); 0 in its gap, before its gate or after a replay restarts it. kNoRun on a
+    // record, at the end or with no tape.
     static constexpr uint32_t kNoRun = 0xff;
     uint32_t runPercent() const noexcept;
     PlayerPhase phase() const noexcept { return atEnd() ? PlayerPhase::End : phase_; }

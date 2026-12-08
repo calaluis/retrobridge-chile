@@ -37,3 +37,6 @@ Por componente: `rb_diag_log` +16 317 (`.rodata` +10 422, la página; código +5
   `web_op ticket=<boot>.2 op=mount drive=2 result=done` (424,7 s, `menu_mount D2=mounted`); memoria de unidades guardada
   tras cada una (versiones 1 y 2). Las líneas no llevan ruta ni token. Pila HTTP libre mínima 3 188 B; panics 0;
   descartadas 0. 65XE apagado durante las órdenes.
+- Tercer registro (790 s, 05:35:50Z): `web_op ticket=<boot>.3 op=unmount drive=2 result=done` (784,4 s, `menu_mount D2=empty`,
+  memoria versión 3). No hay línea `op=menu`. El montaje web en D1 no escribió `menu_mount D1=…` (D2 sí): por revisar si
+  D1 siguió sirviendo el menú con el 65XE apagado. `.cas` en `C:`: «no se reproduce en este paquete», correcto en `menu-sio`.

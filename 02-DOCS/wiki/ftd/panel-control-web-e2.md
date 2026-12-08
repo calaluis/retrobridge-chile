@@ -51,6 +51,11 @@ de la CI. Margen casi agotado: cualquier cambio posterior lo pasa.
 Final sin diagnósticos (`f3f2c12`, CI del PR 48147650510, 6/6 verde, `verify` OK): `menu-sio` 1 299 792 B (+24 496,
 margen 80 B), `menu-sio-cinta` 1 300 208 B (+24 496, margen 80 B), DRAM 117 131 B (+72), IRAM dentro de la comprobación.
 
+Final tras la revisión N2 incremental (`eadf7d6`, CI del PR 48165837313, 6/6 verde, `verify` OK): `menu-sio`
+1 299 712 B (+24 416, **margen 160 B**), `menu-sio-cinta` 1 300 144 B (+24 432, **margen 144 B**), DRAM 117 147 B (+88),
+IRAM 119 267 B (+0). `be9bb08` (H1) dejó +24 672 B; se recuperó quitando saltos de línea del CSS, del sprite SVG y
+del JavaScript tras `;` o `{` (`b682bd1`, `eadf7d6`; `node --check` OK, 128 pruebas). `be9bb08`–`eadf7d6` sin grabar.
+
 El tope del plan era +16 KiB. El responsable lo subió a +24 KiB el 2026-12-08 tras medir T6.
 
 ### Memoria en la placa (`menu-sio`, USB, 65XE apagado, SIO desconectado)
@@ -264,6 +269,31 @@ a la vez y una sola forma de enviar `POST` en la página. Quedan como límites:
   ≥ 100 ms, queda desconocido hasta el próximo encendido o apagado.
 - Al restaurar tras un reinicio, una unidad TNFS registra su ruta completa (`net start`), sea del menú o de la web:
   comportamiento anterior a E2. Sin prueba propia: `netTapeFetched` y «not started» (usan la misma función).
+
+### Revisión N2 incremental (HEAD `5b99c57`): H1
+
+- `AtariStateTracker::onTick(now)`: sin una lectura buena de +5 V en 100 ms (`kMaxBlindUs`), intentada o no, el estado
+  es desconocido hasta la próxima lectura buena. Las lecturas solo se saltan mientras el 65XE responde tramas; un
+  apagado produce `TransportFailed` y vuelve a muestrear, así que ese hueco no oculta un ciclo de alimentación.
+- En el bucle SIO, `serve()` va ahora después de la muestra de +5 V, con `onTick` justo antes. Otro `onTick` al inicio
+  del bucle: los trabajos web asíncronos se revalidan con `gate()` al aplicarse (`menu_controller.cpp`) y ven el
+  estado vigente.
+- RED/GREEN: `test_the_atari_state_is_unknown_without_recent_samples` y
+  `test_an_order_after_an_unsampled_power_on_is_refused` (no compilaban; con `stale_` quitado de `atariState()`
+  fallan las dos). 128 pruebas de host.
+- Efecto: durante una carga larga sin muestras, las órdenes web se rechazan como estado desconocido (el plan ya excluye
+  acciones con una carga activa). Sin medir en la placa: `be9bb08` no se grabó.
+
+### Autorización eléctrica de las pruebas físicas
+
+- Todas las grabaciones, por USB y autorizadas una a una por el responsable: `d93a0f3`, `3e42a46`, `7693975`, `da41cb6`,
+  `b677e01`, `f1c4b49`, `f3f2c12` (`menu-sio`), y `f3f2c12` `menu-sio-cinta` (2026-12-08, para CA11 con cinta).
+- Mediciones de tiempo y memoria: SIO desconectado y 65XE apagado, como se autorizó.
+- Pruebas con el 65XE (CA11, menú, cinta): SIO conectado y 65XE encendido por el responsable, que pidió continuarlas
+  con el firmware instalado; placa alimentada por USB.
+- Ninguna puerta se amplió: H4 sigue sin aprobar (R2 y R7 no aceptados; R6 solo con alimentación USB); M3a por la
+  aceptación de riesgo de R1 (MOTOR en GPIO36, entrada). DATA IN solo lo usa `menu-sio-cinta`, por la aceptación de
+  riesgo vigente para la FN32ROV-1.3-Q24 del responsable. Ninguna salida GPIO nueva. CA6b/T7 sigue sin decisión.
 
 ### Pendiente fuera de E2
 

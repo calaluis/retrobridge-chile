@@ -284,6 +284,24 @@ a la vez y una sola forma de enviar `POST` en la página. Quedan como límites:
 - Efecto: durante una carga larga sin muestras, las órdenes web se rechazan como estado desconocido (el plan ya excluye
   acciones con una carga activa). Sin medir en la placa: `be9bb08` no se grabó.
 
+### Revisión N2 incremental (HEAD `02a9cdd`): H1 integral
+
+- Hallazgo: `MenuStation::step()` ejecuta `session_.step()` y luego `controller_.service()`, que aplica los trabajos
+  web asíncronos. La compuerta solo se actualizaba después, en el bucle. Una trama del 65XE recién encendido (aún en
+  Off, dentro de los 100 ms de vigencia) y una imagen TNFS que llega en el mismo paso: se aplicaba como con el 65XE
+  apagado.
+- Corrección (`5adcd01`): `step()` avisa a la compuerta (`AtariStateTracker::onFrame`) entre `session_.step()` y
+  `controller_.service()`. Cuenta toda trama: atendida (`Completed`), rechazada (`Nacked`), de otro dispositivo
+  (`Ignored`) y teclas del menú (`menuCommands`). Con el estado en Off pasa a desconocido hasta el próximo evento de
+  alimentación; el trabajo web se descarta y la imagen se recicla. Reemplaza la guarda de `02a9cdd` en `onLoop`.
+  El MOTOR sigue excluido. El SIO no se bloquea: el aviso es un booleano.
+- Prueba de integración del orden real: `test_an_atari_frame_reaches_the_gate_before_a_web_job_applies`
+  (`MenuStation` real, montaje TNFS pendiente, trama y llegada de la imagen en un solo `step()`). RED: no compilaba
+  sin `setActivity`; mutante sin el aviso: falla (`AtariUnknown` esperado). 128 pruebas de host.
+- Sin grabar: `be9bb08`–`5adcd01`. Tamaños (CI del PR 48170017148, 6/6 verde, `verify` OK): `menu-sio`
+  1 299 776 B (+24 480, **margen 96 B**), `menu-sio-cinta` 1 300 208 B (+24 496, **margen 80 B**), DRAM 117 147 B
+  (+88), IRAM 119 267 B (+0).
+
 ### Autorización eléctrica de las pruebas físicas
 
 - Todas las grabaciones, por USB y autorizadas una a una por el responsable: `d93a0f3`, `3e42a46`, `7693975`, `da41cb6`,

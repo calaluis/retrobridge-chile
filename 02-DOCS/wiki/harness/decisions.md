@@ -42,5 +42,7 @@ Detalle: `02-DOCS/raw/worklog/2026-12-07-panel-web-e1.md`.
 - El responsable autorizó grabar `menu-sio-cinta` por USB el 2026-12-08 para CA11 con cinta.
 - El responsable considera excesivo el token de escritura en LAN; UI-1a no se prueba en la placa (el token se mantiene).
 - Avance de cinta FSK en el panel: etapa aparte, fuera de E2.
+- H1 (N2): toda trama del 65XE con el estado en Off lo vuelve desconocido antes de aplicar una orden o un trabajo
+  web; ante la duda se rechaza, nunca se bloquea el SIO. El MOTOR no cuenta como actividad.
 
 Detalle: `02-DOCS/raw/worklog/2026-12-08-panel-web-e2.md`.

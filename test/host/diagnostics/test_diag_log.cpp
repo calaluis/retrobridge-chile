@@ -900,7 +900,7 @@ void test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key(void)
     TEST_ASSERT_NOT_NULL(std::strstr(page, "async function poll(){clearTimeout(timer);if(!tok||busy)return;const g=gen;busy=true;"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "if(g!==gen){if(tok)poll();return}if(!tok)return;"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "timer=setTimeout(poll,2000)}"));
-    TEST_ASSERT_NOT_NULL(std::strstr(page, "function start(){st=null;err=\"\";ex=null;render();poll()}"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "st=null;err=\"\";ex=null;render();poll();actions();if(op)track()}"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "a.classList.toggle(\"on\",k===v)"));  // UI-A2: the active entry
     const char* logs = rb::diag::logsPage();
     TEST_ASSERT_NOT_NULL(std::strstr(logs, "async function poll(){clearTimeout(timer);if(paused||!tok||busy)return;const g=gen;busy=true;"));
@@ -994,15 +994,88 @@ void test_the_views_explore_folders_read_only(void)
                               "Cambiar la red llega en E5."}) {
         TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(page, later), later);
     }
-    // Read-only: no buttons but the shell's (menu, Entrar); no write method.
+    // No buttons in the HTML but the shell's (menu, Entrar): E2's are built by the script, only with the write
+    // token. The one write is the POST to /api/op with both tokens; nothing else writes.
     std::size_t buttons = 0;
     for (const char* at = page; (at = std::strstr(at, "<button")) != nullptr; ++at) {
         ++buttons;
     }
     TEST_ASSERT_EQUAL_size_t(2, buttons);
-    for (const char* banned : {"method:", "POST", "PUT", "DELETE"}) {
+    const char* post = std::strstr(page, "method:");
+    TEST_ASSERT_NOT_NULL(post);
+    TEST_ASSERT_NULL(std::strstr(post + 1, "method:"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "fetch(\"/api/op\",{method:\"POST\",cache:\"no-store\",headers:{\"X-RB-Token\":tok,\"X-RB-Write\":wtok,"));
+    for (const char* banned : {"PUT", "DELETE"}) {
         TEST_ASSERT_NULL_MESSAGE(std::strstr(page, banned), banned);
     }
+}
+
+// panel-control-web E2 T5: the page follows the mockups (UI-1a to UI-1g), checked by its closed strings.
+void test_the_panel_actions_follow_ui_1(void)
+{
+    const char* page = rb::diag::panelPage();
+    // UI-1a: actions only with the write token and the FujiNet's yes; a wrong token locks them again.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "function can(){return !!wtok&&acts===true}"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "Acciones bloqueadas. Para montar, desmontar o rebobinar, escribe el token de escritura"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "Token de escritura incorrecto. Las acciones vuelven a quedar bloqueadas."));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(!can())return;"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "sessionStorage.removeItem(\"rbtok\");sessionStorage.removeItem(\"rbwtok\")"));  // Salir
+    // UI-1b: what replaces or cuts asks first; Cancelar sends nothing.
+    for (const char* q : {"\\u00bfVolver al men\\u00fa?", "\\u00bfExpulsar C:?", "\\u00bfMontar \"+name+\" en D\"+d.n+\"?",
+                          "\\u00bfMontar \"+name+\" en C:?"}) {
+        TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(page, q), q);
+    }
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(await ask("));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "no=btn(\"Cancelar\",false,()=>end(false))"));
+    // UI-1c: one order at a time, its rid random and kept: a retry sends the same rid, never a new order.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "async function act(f,label,drv){if(op)return;"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "crypto.getRandomValues(a)"));
+    // N2 H5: the POST leaves once, from the click; never again by itself (a reboot or an expired record would
+    // run it twice). The definition and the one call: two.
+    {
+        int posts = 0;
+        for (const char* at = std::strstr(page, "postOp(o)"); at != nullptr; at = std::strstr(at + 1, "postOp(o)")) {
+            ++posts;
+        }
+        TEST_ASSERT_EQUAL_INT(2, posts);
+    }
+    TEST_ASSERT_NULL(std::strstr(page, "o.re"));
+    {
+        int methods = 0;
+        for (const char* at = std::strstr(page, "POST"); at != nullptr; at = std::strstr(at + 1, "POST")) {
+            ++methods;
+        }
+        TEST_ASSERT_EQUAL_INT(1, methods);  // one way to send an order, in any spelling
+    }
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "No se sabe si la orden lleg\\u00f3 a la FujiNet."));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "sessionStorage.removeItem(\"rbop\")"));  // Salir drops the pending order
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(m&&!await ask("));  // D1 serving the menu asks too
+    // T6 on the board: a mount on D1 while it serves the menu only assigns the image (A boots it); D1 keeps the menu.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"Men\\u00fa RetroBridge \\u00b7 arranca \"+d.name+\" con A\""));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"men\\u00fa \\u00b7 arranca con A\""));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "queda asignada y arranca al pulsar A en el men\\u00fa del 65XE."));
+    TEST_ASSERT_NULL(std::strstr(page, "deja de servir el men"));
+    TEST_ASSERT_NULL(std::strstr(page, "arranca al encender"));
+    // UI-1d: one text per result; none shows a path, an address or a token.
+    for (const char* r : {"atari_busy:", "atari_unknown:", "tape_in_use:", "not_found:", "refused:", "busy:", "no_tape:",
+                          "unavailable:", "failed:", "409:", "413:", "414:", "422:", "429:", "503:"}) {
+        TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(page, r), r);
+    }
+    // UI-1e: a pending order is kept in the tab and asked for by its rid after a reload.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "op=JSON.parse(sessionStorage.getItem(\"rbop\")||\"null\")"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "fetch(\"/api/op?rid=\"+o.rid,"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "Resultado ya no disponible (termin\\u00f3 hace m\\u00e1s de 2 minutos o la FujiNet se reinici\\u00f3)."));
+    // UI-1f: running or unknown pauses drives and tape; "Volver al men\u00fa" stays and does not unlock.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "function paused(){return !st||st.atari===\"running\"||st.atari===\"unknown\"}"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "btn(\"Volver al men\\u00fa\",!!op,"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "btn(\"Desmontar\",!!op||paused(),"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "\\u00abVolver al men\\u00fa\\u00bb no las desbloquea."));
+    // UI-1g: E1's look: the same cards, icons and pager; no new external resource (the test above).
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"card drv\"+(full?\" full\":\"\")+(hi===d.n?\" hi\":\"\")"));
+    // microSD: root only (the menu's catalog); .xex only on D1; .cas only on C: where it plays.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(can()&&k&&(r.src>1||!r.path.length))"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(k===\"XEX\"&&d.n!==1)continue;"));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "C: no se reproduce en este paquete"));
 }
 
 int main(void)
@@ -1043,5 +1116,6 @@ int main(void)
     RUN_TEST(test_no_page_has_html_sinks_external_resources_or_the_token);
     RUN_TEST(test_the_panel_follows_the_mockup_and_builds_tape_only_from_the_key);
     RUN_TEST(test_the_views_explore_folders_read_only);
+    RUN_TEST(test_the_panel_actions_follow_ui_1);
     return UNITY_END();
 }

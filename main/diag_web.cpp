@@ -30,6 +30,11 @@
 #include "rb/diag/line_capture.hpp"
 #include "rb/diag/lock_stats.hpp"
 #include "rb/diag/log_ring.hpp"
+#include "rb/diag/op_api.hpp"
+#include "rb/diag/op_registry.hpp"
+#include "rb/menu/control_ops.hpp"
+#include "esp_heap_caps.h"
+#include "esp_random.h"
 #include "rb/diag/panel_slot.hpp"
 #include "rb/diag/redactor.hpp"
 #include "panel_tnfs.hpp"
@@ -43,6 +48,7 @@ namespace {
 
 constexpr const char* kTag = "rb_diag_web";
 constexpr const char* kTokenPath = "/sd/retrobridge-diag.txt";
+constexpr const char* kWriteTokenPath = "/sd/retrobridge-diag-escritura.txt";  // E2: the actions' own token
 constexpr std::size_t kTokenHeader = rb::diag::DiagApi::kMaxToken + 2;  // one byte over: a longer token fails
 
 constexpr uint32_t kSummaryPeriodMs = 30000;
@@ -94,6 +100,91 @@ std::atomic<uint32_t> g_httpStackFreeMin{0};  // plan E1 section 3: written by t
 std::atomic<bool> g_serving{false};  // set once the server listens; read by the SIO task
 
 void yieldToOthers() { taskYIELD(); }
+
+// panel-control-web E2 T4: /api/op. The codes of OpApi are those of ControlOps.
+using rb::host::ControlOp;
+using rb::host::ControlResult;
+static_assert(static_cast<int>(ControlOp::ReturnToMenu) == static_cast<int>(rb::diag::OpCode::Menu) &&
+                  static_cast<int>(ControlOp::RewindTape) == static_cast<int>(rb::diag::OpCode::Rewind) &&
+                  static_cast<int>(ControlOp::MountDrive) == static_cast<int>(rb::diag::OpCode::Mount) &&
+                  static_cast<int>(ControlOp::UnmountDrive) == static_cast<int>(rb::diag::OpCode::Unmount) &&
+                  static_cast<int>(ControlOp::MountTape) == static_cast<int>(rb::diag::OpCode::Tape) &&
+                  static_cast<int>(ControlOp::EjectTape) == static_cast<int>(rb::diag::OpCode::Eject),
+              "OpCode follows ControlOp");
+static_assert(static_cast<int>(ControlResult::Done) == 2 && static_cast<int>(ControlResult::Failed) == 7 &&
+                  static_cast<int>(ControlResult::AtariUnknown) + 1 == static_cast<int>(rb::diag::kOpResults),
+              "OpApi's result names follow ControlResult");
+static_assert(rb::diag::OpOrder::kMaxPath == rb::host::ControlRequest::kMaxPath, "one path limit");
+
+std::atomic<rb::host::ControlMailbox*> g_box{nullptr};  // set once by the SIO side before the first IP
+
+// One order's memory, PSRAM, taken per POST and freed after the answer (plan 3: heap per order <= 2 KB).
+struct OpWork {
+    rb::diag::OpApi::Work api;
+    rb::host::ControlRequest request;
+};
+
+class MailboxSink final : public rb::diag::OpSink {
+public:
+    bool available(uint8_t op) const noexcept override
+    {
+        if (g_box.load(std::memory_order_acquire) == nullptr) {
+            return false;
+        }
+        const auto code = static_cast<ControlOp>(op);
+        if (code == ControlOp::RewindTape || code == ControlOp::MountTape || code == ControlOp::EjectTape) {
+            return g_panel.read(g_panelRead, yieldToOthers) && g_panelRead.hasTape;  // the package has C:
+        }
+        return true;
+    }
+    bool post(const rb::diag::OpOrder& order, uint32_t& boxTicket) noexcept override
+    {
+        rb::host::ControlMailbox* box = g_box.load(std::memory_order_acquire);
+        if (box == nullptr || scratch == nullptr) {
+            return false;
+        }
+        rb::host::ControlRequest& request = *scratch;
+        request.op = static_cast<ControlOp>(order.op);
+        request.drive = order.drive;
+        request.source = order.source;
+        request.pathLength = order.pathLength;
+        std::memcpy(request.path, order.path, sizeof request.path);
+        return box->post(request, boxTicket);
+    }
+    bool result(uint32_t boxTicket, uint8_t& out) noexcept override
+    {
+        rb::host::ControlMailbox* box = g_box.load(std::memory_order_acquire);
+        ControlResult result = ControlResult::Idle;
+        if (box == nullptr || !box->result(boxTicket, result)) {
+            return false;
+        }
+        out = static_cast<uint8_t>(result);
+        return true;
+    }
+    rb::host::ControlRequest* scratch = nullptr;  // the POST's OpWork, while it runs
+};
+
+MailboxSink g_sink;
+rb::diag::OpRegistry* g_registry = nullptr;  // PSRAM; the HTTP task only, once started
+rb::diag::OpApi* g_ops = nullptr;
+
+template <typename T, typename... Args>
+T* inPsram(Args&&... args)
+{
+    void* memory = heap_caps_malloc(sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (memory == nullptr) {
+        memory = heap_caps_malloc(sizeof(T), MALLOC_CAP_8BIT);
+    }
+    return memory != nullptr ? new (memory) T(static_cast<Args&&>(args)...) : nullptr;
+}
+
+void logFinished(uint32_t boot, uint32_t ticket, uint8_t op, uint8_t drive, uint8_t result)
+{
+    // CA3: ticket, operation, drive and result; never the path nor a token.
+    ESP_LOGI(kTag, "web_op ticket=%lu.%lu op=%s drive=%u result=%s", static_cast<unsigned long>(boot),
+             static_cast<unsigned long>(ticket), rb::diag::OpApi::opName(op), static_cast<unsigned>(drive),
+             rb::diag::OpApi::resultName(result));
+}
 
 // The TNFS client's clock on the HTTP task.
 class EspTnfsClock final : public rb::net_tnfs::TnfsClock {
@@ -339,6 +430,10 @@ const char* statusLine(int code)
 {
     switch (code) {
     case 200: return "200 OK";
+    case 202: return "202 Accepted";
+    case 409: return "409 Conflict";
+    case 413: return "413 Payload Too Large";
+    case 422: return "422 Unprocessable Entity";
     case 400: return "400 Bad Request";
     case 401: return "401 Unauthorized";
     case 403: return "403 Forbidden";
@@ -350,6 +445,8 @@ const char* statusLine(int code)
     default: return "503 Service Unavailable";
     }
 }
+
+esp_err_t sendResponse(httpd_req_t* req, const rb::diag::DiagApi::Response& response);
 
 esp_err_t serve(httpd_req_t* req)
 {
@@ -397,6 +494,109 @@ esp_err_t serve(httpd_req_t* req)
     const rb::diag::StatusInfo status = currentStatus();
     const rb::diag::DiagApi::Response response = g_api.handle(request, status, g_out, sizeof g_out);
     std::memset(token, 0, sizeof token);
+    return sendResponse(req, response);
+}
+
+// A header into `out`. False and `tooLong` set when it does not fit; absent: out = "".
+bool header(httpd_req_t* req, const char* name, char* out, std::size_t cap, bool& tooLong)
+{
+    out[0] = '\0';
+    const esp_err_t got = httpd_req_get_hdr_value_str(req, name, out, cap);
+    if (got == ESP_ERR_HTTPD_RESULT_TRUNC) {
+        tooLong = true;
+        out[0] = '\0';
+    }
+    return got == ESP_OK;
+}
+
+// E2 T4: POST /api/op. Head checked first; the body is read only then, into PSRAM.
+esp_err_t servePost(httpd_req_t* req)
+{
+    if (g_ops == nullptr) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_send(req, nullptr, 0);
+    }
+    char token[kTokenHeader + 1] = {};
+    char write[kTokenHeader + 1] = {};
+    char origin[80] = {};
+    char host[64] = {};
+    bool tooLong = false;
+    rb::diag::OpApi::Head head;
+    head.readToken = header(req, "X-RB-Token", token, sizeof token, tooLong) ? token : nullptr;
+    head.writeToken = header(req, "X-RB-Write", write, sizeof write, tooLong) ? write : nullptr;
+    head.origin = header(req, "Origin", origin, sizeof origin, tooLong) ? origin : nullptr;
+    head.host = header(req, "Host", host, sizeof host, tooLong) ? host : nullptr;
+    head.headerTooLong = tooLong;
+    head.peerKnown = peerIpv4(req, head.peerIpv4);
+    head.nowUs = nowUs();
+    head.contentLength = req->content_len;
+    rb::diag::DiagApi::Response response = g_ops->precheck(head, g_out, sizeof g_out);
+    bool bodyRead = false;
+    if (response.status == 0) {
+        OpWork* work = inPsram<OpWork>();
+        if (work == nullptr) {
+            response = {503, "text/plain; charset=utf-8", g_out, 0};
+        } else {
+            std::size_t got = 0;
+            bool readOk = true;
+            int timeouts = 0;
+            while (got < head.contentLength) {
+                const int n = httpd_req_recv(req, work->api.body + got, head.contentLength - got);
+                if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 2) {
+                    continue;  // one more wait (recv_wait_timeout), then the order is dropped
+                }
+                if (n <= 0) {
+                    readOk = false;
+                    break;
+                }
+                got += static_cast<std::size_t>(n);
+            }
+            if (readOk) {
+                bodyRead = true;
+                g_sink.scratch = &work->request;
+                response = g_ops->post(head, work->api, got, g_out, sizeof g_out);
+                g_sink.scratch = nullptr;
+            } else {
+                response = {400, "text/plain; charset=utf-8", g_out, 0};
+            }
+            work->~OpWork();
+            heap_caps_free(work);
+        }
+    }
+    std::memset(token, 0, sizeof token);
+    std::memset(write, 0, sizeof write);
+    g_httpStackFreeMin.store(static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)), std::memory_order_relaxed);
+    if (!bodyRead) {
+        // Review T4: a body not read (refused head, or cut) is never drained: the socket closes after the answer.
+        httpd_resp_set_hdr(req, "Connection", "close");
+        sendResponse(req, response);
+        return ESP_FAIL;
+    }
+    return sendResponse(req, response);
+}
+
+// E2 T4: GET /api/op (actions on?), ?ticket=<boot>.<n> or ?rid=<32 hex>. The read token only.
+esp_err_t serveOpGet(httpd_req_t* req)
+{
+    if (g_ops == nullptr) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_send(req, nullptr, 0);
+    }
+    char query[64] = {};
+    const esp_err_t got = httpd_req_get_url_query_str(req, query, sizeof query);
+    char token[kTokenHeader + 1] = {};
+    const bool hasToken = httpd_req_get_hdr_value_str(req, "X-RB-Token", token, sizeof token) != ESP_ERR_NOT_FOUND;
+    uint32_t peer = 0;
+    const bool peerKnown = peerIpv4(req, peer);
+    const char* q = got == ESP_OK ? query : got == ESP_ERR_HTTPD_RESULT_TRUNC ? "?" : nullptr;  // too long: 400
+    const rb::diag::DiagApi::Response response =
+        g_ops->get(q, hasToken ? token : nullptr, peerKnown, peer, nowUs(), g_out, sizeof g_out);
+    std::memset(token, 0, sizeof token);
+    return sendResponse(req, response);
+}
+
+esp_err_t sendResponse(httpd_req_t* req, const rb::diag::DiagApi::Response& response)
+{
     httpd_resp_set_status(req, statusLine(response.status));
     httpd_resp_set_type(req, response.type);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -405,6 +605,41 @@ esp_err_t serve(httpd_req_t* req)
     httpd_resp_set_hdr(req, "Content-Security-Policy",
                        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'");
     return httpd_resp_send(req, response.body, static_cast<ssize_t>(response.length));
+}
+
+// E2 T4: the write token file, one line of 16..64 bytes. Its text never reaches a log.
+void readWriteToken()
+{
+    g_registry = inPsram<rb::diag::OpRegistry>(esp_random() | 1u);  // the boot number: a ticket names its boot
+    g_ops = g_registry != nullptr ? inPsram<rb::diag::OpApi>(g_api, *g_registry, g_sink) : nullptr;
+    if (g_ops == nullptr) {
+        ESP_LOGW(kTag, "diag web: no memory for the actions; they stay off");
+        return;
+    }
+    g_ops->setRedactor(&g_redactor);
+    g_ops->setLog(logFinished);
+    std::FILE* file = std::fopen(kWriteTokenPath, "rb");
+    if (file == nullptr) {
+        ESP_LOGI(kTag, "diag web: actions off (no %s)", kWriteTokenPath);
+        return;
+    }
+    char text[rb::diag::DiagApi::kMaxToken + 8] = {};
+    const std::size_t length = std::fread(text, 1, sizeof text, file);
+    std::fclose(file);
+    const rb::diag::OpApi::Config config = g_ops->configure(text, length);
+    std::memset(text, 0, sizeof text);
+    switch (config) {
+    case rb::diag::OpApi::Config::Enabled:
+        ESP_LOGI(kTag, "diag web: actions on (write token required)");
+        break;
+    case rb::diag::OpApi::Config::SameAsRead:
+        ESP_LOGW(kTag, "diag web: actions off: the write token must differ from the read token");
+        break;
+    default:
+        ESP_LOGW(kTag, "diag web: actions off: %s must hold one line of 16..64 bytes (A-Z a-z 0-9 . _ ~ -)",
+                 kWriteTokenPath);
+        break;
+    }
 }
 
 // The token file: one line. Its text never reaches a log.
@@ -460,12 +695,13 @@ void startServer() noexcept
     if (!readToken()) {
         return;
     }
+    readWriteToken();
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.core_id = 0;                            // the SIO task is on core 1
     config.task_priority = tskIDLE_PRIORITY + 1;   // below rb_net, far below rb_sio_menu
     config.stack_size = 6144;
     config.max_open_sockets = 3;
-    config.max_uri_handlers = 6;
+    config.max_uri_handlers = 8;  // E2: GET and POST /api/op
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 5;
     config.send_wait_timeout = 5;
@@ -483,12 +719,23 @@ void startServer() noexcept
             ESP_LOGE(kTag, "diag web: %s not registered", path);
         }
     }
+    for (const httpd_method_t method : {HTTP_GET, HTTP_POST}) {
+        httpd_uri_t uri{};
+        uri.uri = "/api/op";
+        uri.method = method;
+        uri.handler = method == HTTP_POST ? servePost : serveOpGet;
+        if (httpd_register_uri_handler(server, &uri) != ESP_OK) {
+            ESP_LOGE(kTag, "diag web: /api/op not registered");
+        }
+    }
     g_serving.store(true, std::memory_order_release);
     ESP_LOGI(kTag, "diag web on: panel / and /logs on port 80, local network, token required (%u lines in RAM)",
              static_cast<unsigned>(CONFIG_RB_DIAG_WEB_LINES));
 }
 
 bool panelWanted() noexcept { return g_serving.load(std::memory_order_acquire); }
+
+void setControlMailbox(rb::host::ControlMailbox* box) noexcept { g_box.store(box, std::memory_order_release); }
 
 void publishPanel(rb::diag::PanelState& state) noexcept
 {
@@ -512,6 +759,7 @@ void installCapture() noexcept {}
 void watchSioTask(void*) noexcept {}
 void addSecret(const char*, std::size_t) noexcept {}
 void startServer() noexcept {}
+void setControlMailbox(rb::host::ControlMailbox*) noexcept {}
 bool panelWanted() noexcept { return false; }
 void publishPanel(rb::diag::PanelState&) noexcept {}
 }  // namespace rb::menusio::diagweb

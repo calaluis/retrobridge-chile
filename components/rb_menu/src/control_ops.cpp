@@ -24,14 +24,36 @@ ControlResult fromRewind(RewindState state) noexcept
 
 }  // namespace
 
+uint64_t fingerprint(const ControlRequest& request) noexcept
+{
+    uint64_t hash = 14695981039346656037ULL;
+    const auto mix = [&hash](uint8_t byte) {
+        hash ^= byte;
+        hash *= 1099511628211ULL;
+    };
+    mix(static_cast<uint8_t>(request.op));
+    mix(request.drive);
+    mix(static_cast<uint8_t>(request.source & 0xFF));
+    mix(static_cast<uint8_t>(request.source >> 8));
+    // The length as sent first (review of T1: two oversize paths must not look alike); the bytes read stop
+    // at kMaxPath. The producer sets pathLength = strlen(path) and refuses longer paths (T4).
+    mix(static_cast<uint8_t>(request.pathLength & 0xFF));
+    mix(static_cast<uint8_t>(request.pathLength >> 8));
+    const std::size_t length = request.pathLength <= ControlRequest::kMaxPath ? request.pathLength : ControlRequest::kMaxPath;
+    for (std::size_t i = 0; i < length; ++i) {
+        mix(static_cast<uint8_t>(request.path[i]));
+    }
+    return hash;
+}
+
 // ---- InlineControlMailbox ----
 
-bool InlineControlMailbox::post(ControlOp op, uint32_t& ticket) noexcept
+bool InlineControlMailbox::post(const ControlRequest& request, uint32_t& ticket) noexcept
 {
     for (Entry& entry : entries_) {
         if (entry.slot == Slot::Free) {
             entry.slot = Slot::Asked;
-            entry.op = op;
+            entry.request = request;
             entry.ticket = next_;
             entry.result = ControlResult::Idle;
             ticket = next_;
@@ -42,7 +64,7 @@ bool InlineControlMailbox::post(ControlOp op, uint32_t& ticket) noexcept
     return false;
 }
 
-bool InlineControlMailbox::take(ControlOp& op, uint32_t& ticket) noexcept
+bool InlineControlMailbox::take(ControlRequest& request, uint32_t& ticket) noexcept
 {
     Entry* oldest = nullptr;
     for (Entry& entry : entries_) {
@@ -55,7 +77,7 @@ bool InlineControlMailbox::take(ControlOp& op, uint32_t& ticket) noexcept
         return false;
     }
     oldest->slot = Slot::Taken;
-    op = oldest->op;
+    request = oldest->request;
     ticket = oldest->ticket;
     return true;
 }
@@ -85,8 +107,12 @@ bool InlineControlMailbox::result(uint32_t ticket, ControlResult& out) noexcept
 
 // ---- ControlOps ----
 
-ControlResult ControlOps::start(ControlOp op, bool motorOn) noexcept
+ControlResult ControlOps::start(const ControlRequest& request, bool motorOn) noexcept
 {
+    const ControlOp op = request.op;
+    if (op != ControlOp::ReturnToMenu && !available(op)) {
+        return ControlResult::Unavailable;
+    }
     switch (op) {
     case ControlOp::ReturnToMenu:
         menu_.returnToMenu();
@@ -94,6 +120,16 @@ ControlResult ControlOps::start(ControlOp op, bool motorOn) noexcept
     case ControlOp::RewindTape:
         if (tape_ == nullptr) {
             return ControlResult::Unavailable;
+        }
+        if (fromBox_) {
+            // E2 (plan 2.2): the web rewinds only with the 65XE off or in the menu, as the menu's R.
+            if (menuOps_ == nullptr) {
+                return ControlResult::AtariUnknown;  // no gate to ask: refuse
+            }
+            const ControlResult gate = menuOps_->gate();
+            if (gate != ControlResult::Idle) {
+                return gate;
+            }
         }
         if (motorOn) {
             return ControlResult::TapeInUse;  // quick refusal; the cassette checks again when it runs
@@ -103,6 +139,21 @@ ControlResult ControlOps::start(ControlOp op, bool motorOn) noexcept
         }
         inFlight_ = true;
         return running();
+    case ControlOp::MountTape:
+    case ControlOp::EjectTape:
+        if (motorOn) {
+            return ControlResult::TapeInUse;  // the tape plays: untouched
+        }
+        [[fallthrough]];
+    case ControlOp::MountDrive:
+    case ControlOp::UnmountDrive: {
+        const ControlResult result = menuOps_->startWeb(request);  // checks the 65XE state itself
+        if (result == ControlResult::Pending) {
+            web_ = true;
+            inFlight_ = true;
+        }
+        return result;
+    }
     default:
         return ControlResult::Unavailable;
     }
@@ -110,23 +161,26 @@ ControlResult ControlOps::start(ControlOp op, bool motorOn) noexcept
 
 ControlResult ControlOps::running() noexcept
 {
-    const ControlResult result = fromRewind(tape_->pollRewind());
+    const ControlResult result = web_ ? menuOps_->pollWeb() : fromRewind(tape_->pollRewind());
     if (result != ControlResult::Pending) {
         inFlight_ = false;
+        web_ = false;
     }
     return result;
 }
 
 ControlResult ControlOps::request(ControlOp op, bool motorOn) noexcept
 {
+    ControlRequest request;
+    request.op = op;
     if (op == ControlOp::ReturnToMenu) {
-        return start(op, motorOn);  // never waits for a rewind: it does not touch the tape (T5)
+        return start(request, motorOn);  // never waits for a rewind: it does not touch the tape (T5)
     }
     if (inFlight_ || report_ != ControlResult::Idle) {
         return ControlResult::Busy;
     }
     fromBox_ = false;
-    return start(op, motorOn);
+    return start(request, motorOn);
 }
 
 ControlResult ControlOps::poll() noexcept
@@ -162,14 +216,14 @@ void ControlOps::serve(ControlMailbox& box, bool motorOn) noexcept
     if (inFlight_) {
         return;  // the menu's operation runs: the mailbox waits
     }
-    ControlOp op = ControlOp::ReturnToMenu;
+    ControlRequest request;
     uint32_t ticket = 0;
-    if (!box.take(op, ticket)) {
+    if (!box.take(request, ticket)) {
         return;
     }
     fromBox_ = true;
     ticket_ = ticket;
-    const ControlResult result = start(op, motorOn);
+    const ControlResult result = start(request, motorOn);
     if (result != ControlResult::Pending) {
         box.answer(ticket, result);
     }

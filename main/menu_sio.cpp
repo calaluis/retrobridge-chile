@@ -157,6 +157,8 @@ rb::host::MenuStation* g_station = nullptr;
 rb::host::MenuCatalog* g_loaded = nullptr;
 std::atomic<bool> g_catalogPublished{false};
 std::atomic<bool> g_catalogApplied{false};  // written by the SIO task only
+// E2, tarea SIO (+10 % frente a E1): app_main has ended; until then the SIO task keeps its boot lines.
+std::atomic<bool> g_mainDone{false};
 
 // Boot timing (esp_timer: microseconds since the application started; the ROM and the bootloader come first).
 int64_t g_readyUs = 0;                     // D1 served
@@ -191,6 +193,7 @@ const rb::board::BoardProfile* g_board = nullptr;  // start(): the gates come fr
 const rb::esp::CassetteService* g_cassetteDiag = nullptr;  // diagnostics only (fix-cinta-data-in-65xe)
 EspTapeDeck* g_tape = nullptr;                     // finish() creates it; then the SIO task only
 bool g_tapeApplied = false;                        // SIO task only
+bool g_tapeLogged = false;                         // SIO task only
 std::atomic<bool> g_sdMounted{false};              // finish() sets it; the web panel reads it (E1)
 std::atomic<uint32_t> g_sdMb{0};                   // finish() sets it; the web panel reads it (E1 rev. 4)
 rb::host::StartupFlags g_startup;                  // finish(): publishTape(), then publishPlan()
@@ -223,6 +226,28 @@ UartDiskLine g_diskLine;  // start() attaches the line
 rb::host::HandoverTapeLine g_tapeLine{g_handover};
 rb::host::DataInArbiter g_arbiter{g_diskLine, g_tapeLine};  // SIO task only
 bool g_atariOff = false;                                     // SIO task only: SioPowerWatch's last event
+rb::host::AtariStateTracker g_gate;  // E2 T3 (plan rev. 3, 2.2): the 65XE state for the web; SIO task only
+
+// The mutex of the control mailbox (E2 T3): the web task asks, the SIO task serves.
+class EspControlLock final : public rb::host::ControlLock {
+public:
+    bool init() noexcept
+    {
+        mutex_ = xSemaphoreCreateMutex();
+        return mutex_ != nullptr;
+    }
+    bool lock(uint32_t waitMs) noexcept override
+    {
+        const TickType_t wait = waitMs == kForever ? portMAX_DELAY : pdMS_TO_TICKS(waitMs);
+        return xSemaphoreTake(mutex_, wait) == pdTRUE;
+    }
+    void unlock() noexcept override { xSemaphoreGive(mutex_); }
+
+private:
+    SemaphoreHandle_t mutex_ = nullptr;
+};
+EspControlLock g_controlLock;
+rb::host::GuardedControlMailbox* g_controlBox = nullptr;  // PSRAM (createOnce); set before the SIO task runs
 
 rb::host::DriveMemoryPlan g_plan;            // written by finish() before g_startup.publishPlan()
 rb::host::DriveMemoryLink g_link;            // SIO task only (~1 KB: not on its stack)
@@ -556,6 +581,8 @@ __attribute__((noinline)) void publishPanelState()
     in.tapePlays = g_tape != nullptr && g_tape->deck().gatesOpen();
     in.motorOn = g_motor != nullptr && g_motor->on();  // the same read as the SIO diag lines
     in.tapeAt = rb::menusio::tapePosition(g_progress);
+    in.atari = static_cast<uint8_t>(g_gate.atariState());  // E2 T5: why the page pauses its actions
+    in.d1Menu = g_station->menuOnD1();
     rb::menusio::buildPanel(state, g_station->controller(), in);
     rb::menusio::diagweb::publishPanel(state);
 }
@@ -604,6 +631,9 @@ void sioTask(void*)
                 g_control->setTape(&g_tape->deck());
             }
             g_tapeApplied = true;
+        }
+        if (g_tapeApplied && !g_tapeLogged && g_mainDone.load(std::memory_order_acquire)) {
+            g_tapeLogged = true;  // the deck is applied above at once; only its lines wait for app_main
             ESP_LOGI(kTag, "cas: deck en el menu (puertas %s)", g_tape->deck().gatesOpen() ? "abiertas" : "cerradas");
             if (!g_tape->deck().gatesOpen()) {
                 ESP_LOGW(kTag, "cas: sin M3a o sin DATA IN, la cinta no se reproduce; DATA IN queda para el disco");
@@ -612,6 +642,7 @@ void sioTask(void*)
             }
         }
         int64_t phaseStart = esp_timer_get_time();
+        g_gate.onTick(static_cast<uint64_t>(phaseStart));  // N2 H1: web jobs applied by the step see a current state
         serviceDriveMemory(g_station->controller(), published.plan, planSeen, restoreLogged);
         notePhase(rb::menusio::LoopPhase::DriveMemory, phaseStart);
         {
@@ -626,6 +657,9 @@ void sioTask(void*)
         phaseStart = esp_timer_get_time();
         const rb::sio::StepOutcome stepped = g_station->step();
         notePhase(rb::menusio::LoopPhase::Step, phaseStart);
+        // E2 T3: D1 not the menu, or the motor on, while the 65XE is on: a program runs or may.
+        g_gate.onLoop(g_station->menuOnD1(), g_motor != nullptr && g_motor->on(),
+                      g_station->stats().menuCommands);
         {
             // Issue #125: what the Atari sees as "EL HOST NO RESPONDE", said when it happens.
             static uint32_t sendFailuresSeen = 0;
@@ -667,8 +701,6 @@ void sioTask(void*)
             g_tape->deck().pump();  // takes `cas` replies and sends what waits; never blocks
             notePhase(rb::menusio::LoopPhase::Pump, phaseStart);
         }
-        g_control->step();  // control-rebobinado-cas T5: a rewind of R ends even with the 65XE off
-
         const bool down = gpio_get_level(kButtonA) == 0;
         const int64_t now = esp_timer_get_time();
         // +5 V only after a step that sent nothing: the 8 ADC reads (~0.2 ms) never delay an answer.
@@ -677,7 +709,9 @@ void sioTask(void*)
             lastPowerSample = now;
             int pinMv = 0;
             int sioMv = 0;
-            if (readSio5v(pinMv, sioMv, false)) {
+            const bool read = readSio5v(pinMv, sioMv, false);
+            g_gate.onRead(read, static_cast<uint64_t>(now));  // N2 H1: a failed read is not a current state
+            if (read) {
                 switch (power.sample(sioMv, static_cast<uint64_t>(now))) {
                 case rb::host::SioPowerWatch::Event::PoweredOff:
                     // Review PR #124 (M2): the totals and the slowest phases, also when no line was logged.
@@ -710,12 +744,15 @@ void sioTask(void*)
                     g_station->returnToMenu();  // ready before the next power-on reads D1; drives kept
                     poweredOnUs = 0;
                     g_atariOff = true;  // the arbiter gives DATA IN back to the disk (rule 3)
+                    g_gate.onPower(false, g_station->stats().menuCommands);
                     ESP_LOGI(kTag, "65XE off at %lld ms (SIO +5V %d mV): D1 back to the menu, D1-D8 kept",
                              msOf(now), sioMv);
                     break;
                 case rb::host::SioPowerWatch::Event::PoweredOn:
                     poweredOnUs = now;
                     g_atariOff = false;
+                    // E2 T3: D1 is the menu at power-on (returned at power-off); InMenu once the menu speaks.
+                    g_gate.onPower(true, g_station->stats().menuCommands);
                     framesAtPowerOn = framesSoFar();
                     g_loopDiag.poweredOn();
                     ESP_LOGI(kTag, "65XE on at %lld ms (SIO +5V %d mV)", msOf(now), sioMv);
@@ -725,6 +762,10 @@ void sioTask(void*)
                 }
             }
         }
+        // control-rebobinado-cas T5: a rewind of R ends even with the 65XE off. E2 T3: then one web order,
+        // N2 H1: after this loop's +5 V sample, with the state's age checked.
+        g_gate.onTick(static_cast<uint64_t>(now));
+        g_control->serve(*g_controlBox, g_motor != nullptr && g_motor->on());
         if (g_tapeApplied) {
             // DATA IN between two frames (T7). Inert until T9: the gates stay closed (kTapeOutput).
             rb::host::DataInReadings readings;
@@ -1048,6 +1089,21 @@ bool start(const rb::board::BoardProfile& board)
         return false;
     }
     g_station->controller().setControl(g_control);
+    if (!g_controlLock.init()) {
+        ESP_LOGE(kTag, "no memory for the control lock");
+        line.end();
+        return false;
+    }
+    g_controlBox = createOnce<rb::host::GuardedControlMailbox>(g_controlLock);  // ~1.1 KB: PSRAM
+    if (g_controlBox == nullptr) {
+        ESP_LOGE(kTag, "no memory for the control mailbox");
+        line.end();
+        return false;
+    }
+    g_station->controller().setGate(&g_gate);
+    g_station->setActivity(&g_gate);  // N2 H1: frames reach the gate before a web job applies
+    g_control->setMenuOps(&g_station->controller());
+    rb::menusio::diagweb::setControlMailbox(g_controlBox);  // E2 T4: /api/op posts here
     g_station->start();  // D1 = menu: the next boot of the Atari loads it
     g_station->controller().beginRestore();  // RESTAURANDO UNIDADES until finish() has read the microSD
     // menu-tnfs-persistente T6: the network restore asks the Wi-Fi before its first job and measures
@@ -1207,6 +1263,7 @@ void finish(bool sdMounted, uint32_t sdMb, const rb::hwdiag::BootRecord& boot, r
         ESP_LOGW(kTag, "boot record task not created");
     }
     ESP_LOGI(kTag, "app_main stack: %u B never used", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+    g_mainDone.store(true, std::memory_order_release);
 }
 
 }  // namespace rb::menusio

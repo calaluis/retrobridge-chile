@@ -73,8 +73,10 @@ bool decode(const char* value, std::size_t length, char* out, std::size_t cap, s
     return true;
 }
 
+}  // namespace
+
 // "/" or "/A/B" (a trailing '/' already dropped): every component non-empty, printable, without '\', and not
-// starting with '.' (so no "." or "..").
+// starting with '.' (so no "." or ".."). N2 H3: /api/op checks its paths with it too.
 bool validPath(const char* path, std::size_t length) noexcept
 {
     if (length == 0 || path[0] != '/') {
@@ -100,8 +102,6 @@ bool validPath(const char* path, std::size_t length) noexcept
     }
     return !start;
 }
-
-}  // namespace
 
 bool listableName(const char* name, std::size_t length, bool dir, bool tapes) noexcept
 {

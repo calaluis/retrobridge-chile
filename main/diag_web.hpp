@@ -17,12 +17,18 @@
 
 #include "rb/diag/panel_state.hpp"
 
+namespace rb::host {
+class ControlMailbox;
+}
+
 namespace rb::menusio::diagweb {
 
 void installCapture() noexcept;
 void watchSioTask(void* task) noexcept;  // a TaskHandle_t
 void addSecret(const char* secret, std::size_t length) noexcept;
 void startServer() noexcept;
+// E2 T4: the mailbox the web orders go through (the SIO task serves it). Before the first IP.
+void setControlMailbox(rb::host::ControlMailbox* box) noexcept;
 bool panelWanted() noexcept;                               // the server listens: worth building a state
 // Fills `state.wifi` (the station's state word), then publishes unless the slot already holds it.
 void publishPanel(rb::diag::PanelState& state) noexcept;  // the SIO task only

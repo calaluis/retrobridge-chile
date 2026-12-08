@@ -69,7 +69,14 @@ public:
 
     rb::sio::StepOutcome step()
     {
+        const uint32_t menuBefore = transport_.stats().menuCommands;
         const rb::sio::StepOutcome outcome = session_.step();
+        if (activity_ != nullptr && (transport_.stats().menuCommands != menuBefore ||
+                                     outcome == rb::sio::StepOutcome::Ignored ||
+                                     outcome == rb::sio::StepOutcome::Nacked ||
+                                     outcome == rb::sio::StepOutcome::Completed)) {
+            activity_->onFrame();  // N2 H1: the gate learns of the frame before service() applies a web job
+        }
         controller_.service();
         if (controller_.menuOnD1()) {
             returning_ = false;
@@ -89,6 +96,7 @@ public:
     // previous image.
     bool menuOnD1() const noexcept { return returning_ || controller_.menuOnD1(); }
 
+    void setActivity(AtariStateTracker* tracker) noexcept { activity_ = tracker; }
     MenuController& controller() noexcept { return controller_; }
     rb::app::DriveBay& bay() noexcept { return bay_; }
     rb::sio::SioSession& session() noexcept { return session_; }
@@ -103,6 +111,7 @@ private:
     rb::app::ApplyDriveRequest apply_;
     rb::sio::SioSession session_;
     bool returning_ = false;
+    AtariStateTracker* activity_ = nullptr;
 };
 
 }  // namespace rb::host

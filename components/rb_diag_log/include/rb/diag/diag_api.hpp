@@ -88,6 +88,27 @@ public:
     // The text of retrobridge-diag.txt: one line, an optional CR/LF. Anything else leaves the API off.
     Config configure(const char* fileText, std::size_t length) noexcept;
     bool enabled() const noexcept { return tokenLength_ != 0; }
+    // E2 T4: the read token, for /api/op (constant time). Never a way to learn it.
+    bool readTokenMatches(const char* token) const noexcept { return tokenMatches(token); }
+    // E2 T4 (review): one lockout for every token check, /api/op included: 5 failures in a row, 60 s.
+    bool lockedOut(uint64_t nowUs) const noexcept { return nowUs < lockedUntilUs_; }
+    void noteFailure(uint64_t nowUs) noexcept
+    {
+        if (++failures_ >= kMaxFailures) {
+            failures_ = 0;
+            lockedUntilUs_ = nowUs + kLockoutUs;
+        }
+    }
+    void noteSuccess() noexcept { failures_ = 0; }
+    // N2 H4: the write token's failures count apart: a good read token never clears them. Five lock both.
+    void noteWriteFailure(uint64_t nowUs) noexcept
+    {
+        if (++writeFailures_ >= kMaxFailures) {
+            writeFailures_ = 0;
+            lockedUntilUs_ = nowUs + kLockoutUs;
+        }
+    }
+    void noteWriteSuccess() noexcept { writeFailures_ = 0; }
 
     // `status` is read only for /api/status. `out` gets every body but the page (terminated when cap allows).
     Response handle(const Request& request, const StatusInfo& status, char* out, std::size_t cap) noexcept;
@@ -104,6 +125,7 @@ private:
     char token_[kMaxToken + 1] = {};
     std::size_t tokenLength_ = 0;
     uint32_t failures_ = 0;
+    uint32_t writeFailures_ = 0;
     uint64_t lockedUntilUs_ = 0;
     uint32_t requests_ = 0;
     uint32_t refused_ = 0;

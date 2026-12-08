@@ -102,6 +102,20 @@ void test_menu_sio_has_no_tape_key(void)
 }
 
 // CA5 as changed by the owner in T4: menu-sio shows C: too, saying it does not play, with the MOTOR as read.
+// E2 T5: the 65XE state and D1, for the page's paused actions (UI-1f).
+void test_the_atari_state_and_d1_are_named(void)
+{
+    Redactor r;
+    PanelState s = sample(false);
+    s.atari = 3;
+    s.d1Menu = true;
+    TEST_ASSERT_NOT_NULL(std::strstr(format(s, r).c_str(), "\"atari\":\"running\",\"d1_menu\":true,\"drives\":["));
+    s.atari = 2;
+    TEST_ASSERT_NOT_NULL(std::strstr(format(s, r).c_str(), "\"atari\":\"menu\""));
+    s.atari = 9;  // never a value outside the four
+    TEST_ASSERT_NOT_NULL(std::strstr(format(s, r).c_str(), "\"atari\":\"unknown\""));
+}
+
 void test_menu_sio_shows_its_tape_that_does_not_play(void)
 {
     Redactor r;
@@ -309,6 +323,7 @@ int main(void)
     RUN_TEST(test_state_is_json_with_drives_sources_and_capabilities);
     RUN_TEST(test_menu_sio_has_no_tape_key);
     RUN_TEST(test_menu_sio_shows_its_tape_that_does_not_play);
+    RUN_TEST(test_the_atari_state_and_d1_are_named);
     RUN_TEST(test_menu_sio_cinta_shows_the_tape);
     RUN_TEST(test_quotes_backslashes_and_odd_bytes_stay_inside_their_string);
     RUN_TEST(test_network_looking_names_are_redacted);

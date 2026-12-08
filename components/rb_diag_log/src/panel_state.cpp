@@ -54,6 +54,11 @@ std::size_t formatState(const PanelState& s, const Redactor& redactor, char* out
         o.raw(",\"sd_mb\":");
         o.number(s.sdMb);
     }
+    static constexpr const char* kAtari[] = {"unknown", "off", "menu", "running"};
+    o.raw(",\"atari\":\"");
+    o.raw(kAtari[s.atari < 4 ? s.atari : 0]);
+    o.raw("\",\"d1_menu\":");
+    o.boolean(s.d1Menu);
     o.raw(",\"drives\":[");
     for (std::size_t i = 0; i < PanelState::kDrives; ++i) {
         const PanelState::Drive& d = s.drives[i];

@@ -23,3 +23,26 @@ Detalle: `02-DOCS/raw/worklog/2026-11-20-menu-xex.md`.
 - Fusión como integración parcial: H5 (teléfono), CA11 y validación física SIO siguen pendientes.
 
 Detalle: `02-DOCS/raw/worklog/2026-12-07-panel-web-e1.md`.
+
+## 2026-12-08 — panel-control-web E2 (acciones)
+
+- Token de escritura en `/sd/retrobridge-diag-escritura.txt`, aparte del de lectura; si son iguales, sin acciones.
+- Compuerta por el estado del 65XE (`AtariStateTracker`): solo apagado o en el menú; desconocido y con programa se
+  rechazan; «Volver al menú» nunca desbloquea.
+- Un solo bloqueo por tokens incorrectos para lectura y escritura; `Host` solo como dirección IPv4.
+- Orden rechazada antes de leer el cuerpo: `Connection: close`, nunca se drena.
+- `/api/state` informa `atari` y `d1_menu`.
+- Montar en D1 con el menú solo asigna la imagen (arranca con A); el panel lo dice así.
+- Tope de imagen de E2 subido por el responsable a +24 KiB por paquete (antes +16 KiB).
+- T7 (CA6b) queda pendiente: sin decisión eléctrica escrita sobre R2, R6 y R7.
+
+- Criterio SIO de E2 cumplido por decisión del responsable con cargas reales (disco y cinta, CA11); referencia E1
+  937 µs conservada; final 594–663 µs en el arranque.
+- Código en IRAM sigue prohibido (+0): optimizar sin IRAM.
+- El responsable autorizó grabar `menu-sio-cinta` por USB el 2026-12-08 para CA11 con cinta.
+- El responsable considera excesivo el token de escritura en LAN; UI-1a no se prueba en la placa (el token se mantiene).
+- Avance de cinta FSK en el panel: etapa aparte, fuera de E2.
+- H1 (N2): toda trama del 65XE con el estado en Off lo vuelve desconocido antes de aplicar una orden o un trabajo
+  web; ante la duda se rechaza, nunca se bloquea el SIO. El MOTOR no cuenta como actividad.
+
+Detalle: `02-DOCS/raw/worklog/2026-12-08-panel-web-e2.md`.

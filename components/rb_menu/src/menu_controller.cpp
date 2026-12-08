@@ -250,6 +250,10 @@ void MenuController::collect()
     const bool fromNet = netDrive_ == number && inFlight_ == InFlight::Mount;  // T6
     restoreDrive_ = 0;
     netDrive_ = 0;
+    if (webWait_ == WebWait::Drive && webDrive_ == number
+        && (inFlight_ == InFlight::Mount || inFlight_ == InFlight::Unmount)) {
+        finishWeb(outcome->error ? ControlResult::Failed : ControlResult::Done);  // E2: the web's drive
+    }
     if (outcome->error) {
         std::snprintf(detail, sizeof detail, "D%u not applied: error %u", number,
                       static_cast<unsigned>(*outcome->error));
@@ -313,6 +317,7 @@ void MenuController::collect()
 void MenuController::service()
 {
     collect();
+    serviceWeb();
     if (coldResetPending_ && mailbox_.idle()) {
         if (menuOnD1_) {
             coldResetPending_ = false;  // a cold reset with the menu already on D1 changes nothing
@@ -810,6 +815,11 @@ void MenuController::chooseTape(EntryIndex entry)
 void MenuController::tapeDone(TapeState state)
 {
     job_ = Job::None;
+    if (webWait_ == WebWait::Tape) {
+        finishWeb(state == TapeState::Ready     ? ControlResult::Done
+                  : state == TapeState::Invalid ? ControlResult::Refused
+                                                : ControlResult::Failed);
+    }
     char detail[MenuCatalog::kMaxName + 64];
     switch (state) {
     case TapeState::Ready: {
@@ -1678,6 +1688,8 @@ void MenuController::onFolderPick(uint8_t key, int digit)
 
 void MenuController::startJob(Job job, unsigned source, const char* path, std::size_t length)
 {
+    jobFromWeb_ = webStarts_;
+    webStarts_ = false;
     if (length > kTnfsMaxPath) {
         length = kTnfsMaxPath + 1;  // the loader refuses it: NoSePudoAbrir
     } else {
@@ -1697,7 +1709,7 @@ void MenuController::startJob(Job job, unsigned source, const char* path, std::s
         jobNumber_ = 0;
         say("%s", networkText(network));
         char detail[kTnfsMaxPath + 64];
-        std::snprintf(detail, sizeof detail, "source=%u path=%s not started: %s", source, jobPath_,
+        std::snprintf(detail, sizeof detail, "source=%u path=%s not started: %s", source, loggedPath(),
                       networkName(network));
         event("menu_tnfs", detail);
         return;
@@ -1851,6 +1863,12 @@ void MenuController::listed(unsigned unanswered)
 void MenuController::failed(const LoaderStatus& status)
 {
     job_ = Job::None;
+    if (webWait_ == WebWait::Job) {
+        finishWeb(status.error == LoaderError::NoExiste ? ControlResult::NotFound
+                  : status.error == LoaderError::XexNoValido || status.error == LoaderError::XexNoCompatible
+                      ? ControlResult::Refused
+                      : ControlResult::Failed);
+    }
     say("%s", loaderText(status.error));  // the view stays where it was; the cause goes to the log only
     if (status.error == LoaderError::XexNoValido || status.error == LoaderError::XexNoCompatible) {
         char refused[TnfsFolder::kDisplayWidth + 96];
@@ -1860,7 +1878,7 @@ void MenuController::failed(const LoaderStatus& status)
         event("menu_select", refused);
     }
     char detail[kTnfsMaxPath + LoaderStatus::kCauseSize + 48];
-    std::snprintf(detail, sizeof detail, "source=%u path=%s %s: %s", jobSource_, jobPath_, loaderName(status.error),
+    std::snprintf(detail, sizeof detail, "source=%u path=%s %s: %s", jobSource_, loggedPath(), loaderName(status.error),
                   status.cause);
     event("menu_tnfs", detail);
 }
@@ -1873,10 +1891,19 @@ void MenuController::fetched(const LoaderStatus& status)
         std::snprintf(sha + 2 * i, 3, "%02x", status.sha256[i]);
     }
     char detail[kTnfsMaxPath + 160];
-    std::snprintf(detail, sizeof detail, "source=%u path=%s bytes=%lu sha256=%s slot=%u", jobSource_, jobPath_,
+    std::snprintf(detail, sizeof detail, "source=%u path=%s bytes=%lu sha256=%s slot=%u", jobSource_, loggedPath(),
                   static_cast<unsigned long>(status.bytes), sha, static_cast<unsigned>(status.slot));
     event("menu_fetch", detail);
 
+    if (webWait_ == WebWait::Job) {
+        const ControlResult allowed = gate();
+        if (allowed != ControlResult::Idle) {
+            loader_->recycle(status.slot);  // the drive does not change: the image is dropped
+            finishWeb(allowed);
+            event("web_op", "fetched image dropped: the 65XE is not off nor in the menu");
+            return;
+        }
+    }
     Shown image;
     image.kind = Shown::Kind::Tnfs;
     image.slot = status.slot;
@@ -1887,6 +1914,16 @@ void MenuController::fetched(const LoaderStatus& status)
         image.xex = status.xex;
     }
     place(jobDrive_, image, status.xex ? &status : nullptr);
+    if (webWait_ == WebWait::Job) {
+        const Shown& now = shown_[jobDrive_ - 1];
+        const bool placed = now.kind == Shown::Kind::Tnfs && now.slot == status.slot;
+        if (placed && jobDrive_ >= 2 && inFlight_ == InFlight::Mount) {
+            webWait_ = WebWait::Drive;  // the bay answers in collect()
+            webDrive_ = jobDrive_;
+        } else {
+            finishWeb(placed ? ControlResult::Done : ControlResult::Failed);  // D1 is assigned at once
+        }
+    }
 }
 
 // menu-cinta-red (CA3.1): the tape is whole in its slot; the deck reads it by the slot's name, as a tape
@@ -1895,9 +1932,18 @@ void MenuController::netTapeFetched(const LoaderStatus& status)
 {
     job_ = Job::None;
     char detail[kTnfsMaxPath + 96];
-    std::snprintf(detail, sizeof detail, "source=%u path=%s bytes=%lu slot=%u tape=1", jobSource_, jobPath_,
+    std::snprintf(detail, sizeof detail, "source=%u path=%s bytes=%lu slot=%u tape=1", jobSource_, loggedPath(),
                   static_cast<unsigned long>(status.bytes), static_cast<unsigned>(status.slot));
     event("menu_fetch", detail);
+    if (webWait_ == WebWait::Job) {
+        const ControlResult allowed = gate();
+        if (allowed != ControlResult::Idle) {
+            loader_->recycle(status.slot);  // C: does not change: the tape is dropped
+            finishWeb(allowed);
+            event("web_op", "fetched tape dropped: the 65XE is not off nor in the menu");
+            return;
+        }
+    }
     std::size_t slot = status.slot;
     char name[16];
     std::snprintf(name, sizeof name, "%s%u", kTnfsLocationPrefix, static_cast<unsigned>(slot));
@@ -1914,6 +1960,9 @@ void MenuController::netTapeFetched(const LoaderStatus& status)
     tapeRestore_ = TapeRestore::None;  // the deck answers for this load now
     message_[0] = '\0';
     job_ = Job::Tape;
+    if (webWait_ == WebWait::Job) {
+        webWait_ = WebWait::Tape;  // the deck answers in tapeDone()
+    }
 }
 
 // Gives a tape's slot back to the loader, which frees it once the cassette has closed it.
@@ -2486,6 +2535,248 @@ void MenuController::place(unsigned number, const Shown& image, const LoaderStat
         std::snprintf(detail, sizeof detail, "D%u name=%s %s", number, image.name, verb);
     }
     event("menu_select", detail);
+}
+
+// ---------------------------------------------------------------------------
+// panel-control-web E2 (plan rev. 3, 2.1-2.2): the web's drive and tape operations.
+
+namespace {
+
+// The file name of a path: what the menu shows and the catalog holds.
+const char* baseName(const char* path) noexcept
+{
+    const char* slash = std::strrchr(path, '/');
+    return slash != nullptr ? slash + 1 : path;
+}
+
+}  // namespace
+
+const char* MenuController::loggedPath() const noexcept
+{
+    return jobFromWeb_ ? baseName(jobPath_) : jobPath_;
+}
+
+namespace {
+
+// A microSD path the menu's catalog can hold: "/NAME", the root only (the menu lists no microSD folders).
+bool atRoot(const ControlRequest& request) noexcept
+{
+    return request.path[0] == '/' && request.path[1] != '\0' && std::strchr(request.path + 1, '/') == nullptr;
+}
+
+}  // namespace
+
+void MenuController::finishWeb(ControlResult result) noexcept
+{
+    webWait_ = WebWait::None;
+    webDrive_ = 0;
+    webResult_ = result;
+}
+
+ControlResult MenuController::pollWeb() noexcept
+{
+    if (webWait_ != WebWait::None) {
+        return ControlResult::Pending;
+    }
+    const ControlResult result = webResult_;
+    webResult_ = ControlResult::Idle;
+    return result;
+}
+
+ControlResult MenuController::startWeb(const ControlRequest& request) noexcept
+{
+    if (webWait_ != WebWait::None || webResult_ != ControlResult::Idle) {
+        return ControlResult::Busy;
+    }
+    const ControlResult allowed = gate();
+    if (allowed != ControlResult::Idle) {
+        return allowed;  // AtariUnknown or AtariBusy: nothing changes
+    }
+    if (job_ != Job::None || inFlight_ != InFlight::None || restoring_ || remountDrive_ != 0 || view_ != View::Main) {
+        return ControlResult::Busy;  // the person is in a list, a folder or an edit: the menu stays theirs
+    }
+    if (request.pathLength > ControlRequest::kMaxPath || request.path[request.pathLength] != '\0') {
+        return ControlResult::Refused;
+    }
+    for (uint16_t i = 0; i < request.pathLength; ++i) {
+        const auto byte = static_cast<unsigned char>(request.path[i]);
+        if (byte < 0x20 || byte > 0x7E) {
+            return ControlResult::Refused;  // an inner NUL or a control byte: the name logged is the path used
+        }
+    }
+    const char* name = baseName(request.path);
+    char detail[ControlRequest::kMaxPath + 48];
+    std::snprintf(detail, sizeof detail, "op=%u drive=%u source=%u name=%s", static_cast<unsigned>(request.op),
+                  static_cast<unsigned>(request.drive), static_cast<unsigned>(request.source), name);
+    event("web_op", detail);
+    switch (request.op) {
+    case ControlOp::MountDrive:
+        return webMount(request, name);
+    case ControlOp::UnmountDrive:
+        return webUnmount(request.drive);
+    case ControlOp::MountTape:
+        return webMountTape(request, name);
+    case ControlOp::EjectTape:
+        if (tape_ == nullptr) {
+            return ControlResult::Unavailable;
+        }
+        if (tapeName_[0] == '\0') {
+            return ControlResult::Refused;  // nothing on C:
+        }
+        ejectTape();
+        return ControlResult::Done;
+    default:
+        return ControlResult::Refused;
+    }
+}
+
+ControlResult MenuController::webMount(const ControlRequest& request, const char* name)
+{
+    const unsigned number = request.drive;
+    if (number < 1 || number > kDrives || name[0] == '\0' || hasCasExtension(name)) {
+        return ControlResult::Refused;  // a tape never goes on a disk drive
+    }
+    const bool xex = hasXexExtension(name);
+    if (xex && number != 1) {
+        return ControlResult::Refused;  // a .xex only goes on D1
+    }
+    if (request.source == 1) {
+        if (!atRoot(request)) {
+            return ControlResult::NotFound;
+        }
+        const EntryIndex entry = findEntry(name);
+        if (entry == kNoEntry) {
+            return ControlResult::NotFound;
+        }
+        if (xex) {
+            chooseXex(1, 1, name, std::strlen(name), name);
+            if (job_ == Job::None) {
+                return ControlResult::Failed;
+            }
+            webJob_ = jobNumber_;
+            webWait_ = WebWait::Job;
+            return ControlResult::Pending;
+        }
+        const Shown& current = shown_[number - 1];
+        if (current.kind == Shown::Kind::Local && current.entry == entry) {
+            return ControlResult::Done;  // already there: nothing to change
+        }
+        const auto failure = number == 1 ? assignD1(entry) : mountOn(number, entry);
+        if (failure) {
+            return *failure == rb::core::ErrorCode::MailboxBusy ? ControlResult::Busy : ControlResult::Failed;
+        }
+        if (number == 1) {
+            return ControlResult::Done;
+        }
+        webWait_ = WebWait::Drive;  // the bay answers in collect()
+        webDrive_ = number;
+        return ControlResult::Pending;
+    }
+    std::snprintf(jobName_, sizeof jobName_, "%s", name);
+    jobDrive_ = number;
+    message_[0] = '\0';
+    webStarts_ = true;
+    startJob(xex ? Job::Xex : Job::Fetch, request.source, request.path, request.pathLength);
+    if (job_ == Job::None) {
+        return ControlResult::Failed;  // not started (no network): nothing changed
+    }
+    webJob_ = jobNumber_;
+    webWait_ = WebWait::Job;
+    return ControlResult::Pending;
+}
+
+ControlResult MenuController::webUnmount(unsigned number)
+{
+    if (number < 2 || number > kDrives) {
+        return ControlResult::Refused;  // D1 goes back to the menu with ReturnToMenu
+    }
+    if (shown_[number - 1].kind == Shown::Kind::None) {
+        return ControlResult::Refused;  // already empty
+    }
+    emptyDrive(number);
+    if (inFlight_ == InFlight::Unmount) {
+        webWait_ = WebWait::Drive;
+        webDrive_ = number;
+        return ControlResult::Pending;
+    }
+    return shown_[number - 1].kind == Shown::Kind::None ? ControlResult::Done : ControlResult::Failed;
+}
+
+ControlResult MenuController::webMountTape(const ControlRequest& request, const char* name)
+{
+    if (tape_ == nullptr) {
+        return ControlResult::Unavailable;
+    }
+    if (name[0] == '\0' || !hasCasExtension(name)) {
+        return ControlResult::Refused;  // a disk does not go on C:
+    }
+    if (request.source == 1) {
+        if (!atRoot(request)) {
+            return ControlResult::NotFound;
+        }
+        const EntryIndex entry = findEntry(name);
+        if (entry == kNoEntry) {
+            return ControlResult::NotFound;
+        }
+        chooseTape(entry);
+        if (job_ != Job::Tape) {
+            return ControlResult::Busy;  // the deck refused it now
+        }
+        webWait_ = WebWait::Tape;
+        return ControlResult::Pending;
+    }
+    std::snprintf(jobName_, sizeof jobName_, "%s", name);
+    jobDrive_ = 0;
+    message_[0] = '\0';
+    webStarts_ = true;
+    startJob(Job::NetTape, request.source, request.path, request.pathLength);
+    if (job_ == Job::None) {
+        return ControlResult::Failed;
+    }
+    webJob_ = jobNumber_;
+    webWait_ = WebWait::Job;
+    return ControlResult::Pending;
+}
+
+void MenuController::serviceWeb()
+{
+    if (webWait_ == WebWait::Job) {
+        if ((job_ != Job::Fetch && job_ != Job::Xex && job_ != Job::NetTape) || jobNumber_ != webJob_) {
+            finishWeb(ControlResult::Failed);  // cancelled from the menu, or a new job is the person's own
+            return;
+        }
+        const LoaderStatus status = loader_->poll(jobNumber_, folder_);  // never waits: the SIO task runs on
+        switch (status.kind) {
+        case LoaderStatus::Kind::InProgress:
+            percent_ = status.percent;
+            break;
+        case LoaderStatus::Kind::Image:
+            if (job_ == Job::NetTape) {
+                netTapeFetched(status);
+            } else {
+                fetched(status);
+            }
+            break;
+        case LoaderStatus::Kind::Error:
+            failed(status);
+            break;
+        case LoaderStatus::Kind::Folder:
+        case LoaderStatus::Kind::Unknown:
+        default:
+            job_ = Job::None;
+            finishWeb(ControlResult::Failed);
+            break;
+        }
+    } else if (webWait_ == WebWait::Tape) {
+        if (job_ != Job::Tape) {
+            finishWeb(ControlResult::Failed);
+            return;
+        }
+        const TapeState state = tape_->poll();
+        if (state != TapeState::Pending) {
+            tapeDone(state);
+        }
+    }
 }
 
 }  // namespace rb::host

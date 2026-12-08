@@ -149,6 +149,14 @@ public:
     uint64_t now = 0;
 };
 
+// E2: the menu's web operations, only its gate matters here (the web rewinds as the menu's R).
+struct GateOnly final : rb::host::MenuOps {
+    ControlResult startWeb(const rb::host::ControlRequest&) noexcept override { return ControlResult::Refused; }
+    ControlResult pollWeb() noexcept override { return ControlResult::Idle; }
+    ControlResult gate() const noexcept override { return answer; }
+    ControlResult answer = ControlResult::Idle;
+};
+
 struct FakeMenu final : rb::host::MenuReturn {
     void returnToMenu() noexcept override { ++returns; }
     int returns = 0;
@@ -299,6 +307,8 @@ void test_step_finishes_the_menus_rewind_without_the_menu()
 void test_the_mailbox_gives_each_asker_its_own_result()
 {
     Rig rig;
+    GateOnly open;
+    rig.ops.setMenuOps(&open);
     uint32_t first = 0;
     uint32_t second = 0;
     TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, first));
@@ -322,6 +332,8 @@ void test_the_mailbox_gives_each_asker_its_own_result()
 void test_the_mailbox_rewind_with_motor_turning_on_is_refused()
 {
     Rig rig;
+    GateOnly open;
+    rig.ops.setMenuOps(&open);
     uint32_t ticket = 0;
     TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
     rig.cassette.held = true;
@@ -335,6 +347,282 @@ void test_the_mailbox_rewind_with_motor_turning_on_is_refused()
     TEST_ASSERT_TRUE(rig.box.result(ticket, result));
     TEST_ASSERT_TRUE(result == ControlResult::TapeInUse);
     TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);
+}
+
+// E2 (plan 2.2), security review T2: a mailbox rewind asks the gate; with no gate it is refused.
+void test_the_mailbox_rewind_asks_the_gate()
+{
+    Rig rig;
+    uint32_t ticket = 0;
+    ControlResult result = ControlResult::Pending;
+    TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
+    rig.ops.serve(rig.box, false);
+    TEST_ASSERT_TRUE(rig.box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::AtariUnknown);
+    GateOnly running;
+    running.answer = ControlResult::AtariBusy;
+    rig.ops.setMenuOps(&running);
+    TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
+    rig.ops.serve(rig.box, false);
+    TEST_ASSERT_TRUE(rig.box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::AtariBusy);
+    TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);  // not rewound
+}
+
+// E2 T3: the mailbox shared by the web task and the SIO task, behind a lock.
+struct FakeLock final : rb::host::ControlLock {
+    bool lock(uint32_t waitMs) noexcept override
+    {
+        waits[calls++ % 8] = waitMs;
+        if (busy) {
+            return false;
+        }
+        ++held;
+        return true;
+    }
+    void unlock() noexcept override { --held; }
+    bool busy = false;
+    int held = 0;
+    int calls = 0;
+    uint32_t waits[8] = {};
+};
+
+void test_the_guarded_mailbox_takes_nothing_while_the_lock_is_busy()
+{
+    FakeLock lock;
+    rb::host::GuardedControlMailbox box(lock);
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, ticket));
+    TEST_ASSERT_EQUAL_UINT32(rb::host::GuardedControlMailbox::kAskerWaitMs, lock.waits[0]);
+    lock.busy = true;
+    rb::host::ControlRequest request;
+    uint32_t taken = 0;
+    TEST_ASSERT_FALSE(box.take(request, taken));  // the SIO task does not wait: next step
+    TEST_ASSERT_EQUAL_UINT32(0, lock.waits[1]);
+    uint32_t other = 0;
+    TEST_ASSERT_FALSE(box.post(ControlOp::ReturnToMenu, other));  // the asker gives up: nothing posted
+    lock.busy = false;
+    TEST_ASSERT_TRUE(box.take(request, taken));
+    TEST_ASSERT_EQUAL_UINT32(ticket, taken);
+    TEST_ASSERT_FALSE(box.take(request, taken));  // only one was posted
+    TEST_ASSERT_EQUAL_UINT32(0, lock.waits[3]);
+    TEST_ASSERT_EQUAL_UINT32(0, lock.waits[4]);
+    box.answer(taken, ControlResult::Done);
+    TEST_ASSERT_EQUAL_UINT32(0, lock.waits[5]);  // N2 H2: the SIO task never waits for the lock
+    ControlResult result = ControlResult::Idle;
+    TEST_ASSERT_TRUE(box.result(ticket, result));
+    TEST_ASSERT_EQUAL_UINT32(rb::host::GuardedControlMailbox::kAskerWaitMs, lock.waits[6]);  // never forever
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
+    TEST_ASSERT_FALSE(box.result(ticket, result));  // not ready (handed out): the lock is given back too
+    TEST_ASSERT_EQUAL_INT(0, lock.held);  // every lock was given back
+}
+
+void test_the_guarded_mailbox_gives_the_lock_back_when_full()
+{
+    FakeLock lock;
+    rb::host::GuardedControlMailbox box(lock);
+    uint32_t ticket = 0;
+    for (std::size_t i = 0; i < rb::host::InlineControlMailbox::kSlots; ++i) {
+        TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, ticket));
+    }
+    TEST_ASSERT_FALSE(box.post(ControlOp::ReturnToMenu, ticket));  // full
+    ControlResult result = ControlResult::Idle;
+    TEST_ASSERT_FALSE(box.result(ticket, result));  // not answered
+    TEST_ASSERT_EQUAL_INT(0, lock.held);
+}
+
+// N2 H2: the lock busy when the SIO task answers: the answer waits in the mailbox, never lost, and goes in
+// the next time the SIO task holds the lock (its next take).
+void test_a_busy_lock_keeps_the_answer_until_the_next_take()
+{
+    FakeLock lock;
+    rb::host::GuardedControlMailbox box(lock);
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, ticket));
+    rb::host::ControlRequest request;
+    uint32_t taken = 0;
+    TEST_ASSERT_TRUE(box.take(request, taken));
+    lock.busy = true;
+    box.answer(taken, ControlResult::Done);
+    TEST_ASSERT_EQUAL_UINT32(0, lock.waits[(lock.calls - 1) % 8]);  // no wait
+    lock.busy = false;
+    ControlResult result = ControlResult::Idle;
+    TEST_ASSERT_FALSE(box.result(ticket, result));  // not in yet
+    TEST_ASSERT_FALSE(box.take(request, taken));    // nothing new; the kept answer goes in
+    TEST_ASSERT_TRUE(box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
+    TEST_ASSERT_EQUAL_INT(0, lock.held);
+
+    // Two answers kept at once, then a new answer with the lock free: all three go in, each once.
+    uint32_t t1 = 0, t2 = 0, t3 = 0, k1 = 0, k2 = 0, k3 = 0;
+    TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, t1));
+    TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, t2));
+    TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, t3));
+    TEST_ASSERT_TRUE(box.take(request, k1));
+    TEST_ASSERT_TRUE(box.take(request, k2));
+    TEST_ASSERT_TRUE(box.take(request, k3));
+    lock.busy = true;
+    box.answer(k1, ControlResult::Done);
+    box.answer(k2, ControlResult::Failed);
+    lock.busy = false;
+    box.answer(k3, ControlResult::Busy);
+    TEST_ASSERT_TRUE(box.result(t1, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
+    TEST_ASSERT_TRUE(box.result(t2, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Failed);
+    TEST_ASSERT_TRUE(box.result(t3, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Busy);
+    TEST_ASSERT_FALSE(box.result(t1, result));  // handed out once
+    TEST_ASSERT_EQUAL_INT(0, lock.held);
+}
+
+// N2 H1: a failed +5 V read makes the state unknown; a blind stretch long enough to hide a power cycle keeps
+// it unknown until the next power event.
+void test_the_atari_state_is_unknown_while_the_power_cannot_be_read()
+{
+    using rb::host::AtariState;
+    rb::host::AtariStateTracker gate;
+    gate.onRead(true, 0);
+    gate.onPower(false, 0);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onRead(false, 1000);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+    gate.onRead(true, 50000);  // blind 50 ms since the last good read: no power-off fits
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onRead(false, 100000);
+    gate.onRead(false, 150000);
+    gate.onRead(true, 200000);  // blind 100 ms: a power cycle may have gone by unseen
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+    gate.onLoop(true, false, 3);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+    gate.onPower(true, 3);
+    gate.onLoop(true, false, 4);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::InMenu);  // a power event: known again
+    gate.onRead(true, 300000);
+    gate.onRead(false, 350000);  // one failed read at the 50 ms pace...
+    gate.onRead(true, 400000);   // ...is 100 ms blind since the last good one
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+}
+
+// N2 H1 (incremental review): no +5 V read for kMaxBlindUs, tried or not, is not a current state. A good read
+// makes it current again (no read was tried, so no power cycle went by unseen: the 65XE kept answering frames).
+void test_the_atari_state_is_unknown_without_recent_samples()
+{
+    using rb::host::AtariState;
+    rb::host::AtariStateTracker gate;
+    gate.onRead(true, 0);
+    gate.onPower(false, 0);
+    gate.onTick(99999);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onTick(100000);  // 100 ms without a read: stale
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+    gate.onRead(true, 400000);
+    gate.onTick(400000);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+}
+
+// The tracker as the menu's gate (as MenuController::gate()).
+struct TrackerOps final : rb::host::MenuOps {
+    explicit TrackerOps(const rb::host::AtariGate& g) : gate_(g) {}
+    ControlResult startWeb(const rb::host::ControlRequest&) noexcept override { return ControlResult::Refused; }
+    ControlResult pollWeb() noexcept override { return ControlResult::Idle; }
+    ControlResult gate() const noexcept override { return rb::host::gateOf(&gate_); }
+    const rb::host::AtariGate& gate_;
+};
+
+// N2 H1: the 65XE is switched on and the order comes before any +5 V read: it is refused as unknown, never
+// applied as with the 65XE off.
+void test_an_order_after_an_unsampled_power_on_is_refused()
+{
+    Rig rig;
+    rb::host::AtariStateTracker tracker;
+    TrackerOps ops(tracker);
+    rig.ops.setMenuOps(&ops);
+    tracker.onRead(true, 0);
+    tracker.onPower(false, 0);
+    tracker.onTick(200000);  // switched on meanwhile; frames answered, no sample taken
+    uint32_t ticket = 0;
+    ControlResult result = ControlResult::Pending;
+    TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
+    rig.ops.serve(rig.box, false);
+    TEST_ASSERT_TRUE(rig.box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::AtariUnknown);
+    TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);  // not rewound
+}
+
+// N2 H1 (incremental, residual): the 65XE is switched on inside the 100 ms an Off state stays current. Until
+// it uses the SIO or the MOTOR nothing it read can change, so an order still acts as with the 65XE off; its
+// first menu command before the next +5 V sample makes the state unknown until the power-on event. (The MOTOR
+// read is not trusted while off: test_the_atari_state_tracker.)
+void test_the_atari_speaking_while_off_makes_the_state_unknown()
+{
+    using rb::host::AtariState;
+    rb::host::AtariStateTracker gate;
+    gate.onRead(true, 0);
+    gate.onPower(false, 7);
+    gate.onTick(20000);
+    gate.onLoop(true, false, 7);  // switched on, silent: as off
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onFrame();  // its first frame, before any sample sees the +5 V
+    gate.onLoop(true, false, 8);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+    gate.onRead(true, 50000);
+    gate.onPower(true, 8);
+    gate.onLoop(true, false, 9);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::InMenu);  // the power-on event: known again
+}
+
+// E2 T3: the 65XE state, as the SIO task tells it.
+void test_the_atari_state_tracker()
+{
+    using rb::host::AtariState;
+    rb::host::AtariStateTracker gate;
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);  // on before the ESP32: not known
+    gate.onLoop(true, false, 5);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+    gate.onPower(false, 5);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onLoop(false, true, 5);  // off: nothing runs, whatever D1 or the motor say
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onPower(true, 5);
+    gate.onLoop(true, false, 5);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Running);  // the menu has not spoken: a cartridge may run
+    gate.onLoop(true, false, 6);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::InMenu);
+    gate.onLoop(false, false, 7);  // an image (or a tape) on D1
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Running);
+    gate.onLoop(true, false, 8);  // "Volver al menú": still running until a power event
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Running);
+    gate.onPower(false, 8);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onPower(true, 8);
+    gate.onLoop(true, false, 9);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::InMenu);
+    gate.onLoop(true, true, 10);  // the cassette motor on: a tape boots
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Running);
+    gate.onPower(true, 10);  // a new power-on clears it
+    gate.onLoop(true, false, 11);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::InMenu);
+}
+
+// Through ControlOps::serve, as the SIO task runs it with the web's request.
+void test_the_guarded_mailbox_serves_through_controlops()
+{
+    Rig rig;
+    FakeLock lock;
+    rb::host::GuardedControlMailbox box(lock);
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, ticket));
+    lock.busy = true;
+    rig.ops.serve(box, false);
+    TEST_ASSERT_EQUAL_INT(0, rig.menu.returns);  // lock busy: not taken this step
+    lock.busy = false;
+    rig.ops.serve(box, false);
+    TEST_ASSERT_EQUAL_INT(1, rig.menu.returns);
+    ControlResult result = ControlResult::Idle;
+    TEST_ASSERT_TRUE(box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
+    TEST_ASSERT_EQUAL_INT(0, lock.held);
 }
 
 // The menu and the mailbox share one slot: a mailbox request waits while the menu's rewind runs.
@@ -378,6 +666,75 @@ void test_a_full_mailbox_refuses()
     TEST_ASSERT_FALSE(box.post(ControlOp::ReturnToMenu, ticket));
 }
 
+// panel-control-web E2, T1: an operation travels with its data (drive, source, path).
+void test_the_mailbox_carries_the_request_data()
+{
+    rb::host::InlineControlMailbox box;
+    rb::host::ControlRequest sent;
+    sent.op = ControlOp::MountDrive;
+    sent.drive = 2;
+    sent.source = 3;
+    std::snprintf(sent.path, sizeof sent.path, "/Juegos/BRUCELEE.ATR");
+    sent.pathLength = 20;
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(box.post(sent, ticket));
+    rb::host::ControlRequest got;
+    uint32_t taken = 0;
+    TEST_ASSERT_TRUE(box.take(got, taken));
+    TEST_ASSERT_EQUAL_UINT32(ticket, taken);
+    TEST_ASSERT_TRUE(got.op == ControlOp::MountDrive);
+    TEST_ASSERT_EQUAL_UINT8(2, got.drive);
+    TEST_ASSERT_EQUAL_UINT16(3, got.source);
+    TEST_ASSERT_EQUAL_UINT16(20, got.pathLength);
+    TEST_ASSERT_EQUAL_STRING("/Juegos/BRUCELEE.ATR", got.path);
+}
+
+void test_the_fingerprint_tells_requests_apart()
+{
+    rb::host::ControlRequest a;
+    a.op = ControlOp::MountDrive;
+    a.drive = 2;
+    a.source = 1;
+    std::snprintf(a.path, sizeof a.path, "/A.ATR");
+    a.pathLength = 6;
+    rb::host::ControlRequest b = a;
+    TEST_ASSERT_TRUE(rb::host::fingerprint(a) == rb::host::fingerprint(b));
+    b.drive = 3;
+    TEST_ASSERT_TRUE(rb::host::fingerprint(a) != rb::host::fingerprint(b));
+    b = a;
+    b.source = 2;
+    TEST_ASSERT_TRUE(rb::host::fingerprint(a) != rb::host::fingerprint(b));
+    b = a;
+    b.path[1] = 'B';
+    TEST_ASSERT_TRUE(rb::host::fingerprint(a) != rb::host::fingerprint(b));
+    b = a;
+    b.op = ControlOp::MountTape;
+    TEST_ASSERT_TRUE(rb::host::fingerprint(a) != rb::host::fingerprint(b));
+    b = a;
+    b.path[6] = 'X';  // past the length: not part of the request
+    TEST_ASSERT_TRUE(rb::host::fingerprint(a) == rb::host::fingerprint(b));
+    // Two oversize lengths (refused later by the producer) never look like each other or like empty.
+    rb::host::ControlRequest c = a;
+    rb::host::ControlRequest d = a;
+    rb::host::ControlRequest e = a;
+    c.pathLength = 300;
+    d.pathLength = 400;
+    e.pathLength = 0;
+    TEST_ASSERT_TRUE(rb::host::fingerprint(c) != rb::host::fingerprint(d));
+    TEST_ASSERT_TRUE(rb::host::fingerprint(c) != rb::host::fingerprint(e));
+}
+
+// Until T2 gives the menu's operations to the layer, they answer "not available" and nothing runs.
+void test_a_new_operation_without_its_menu_is_unavailable()
+{
+    FakeMenu menu;
+    rb::host::ControlOps ops(nullptr, menu);
+    for (ControlOp op : {ControlOp::MountDrive, ControlOp::UnmountDrive, ControlOp::MountTape, ControlOp::EjectTape}) {
+        TEST_ASSERT_TRUE(ops.request(op, false) == ControlResult::Unavailable);
+    }
+    TEST_ASSERT_EQUAL_INT(0, menu.returns);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -390,9 +747,22 @@ int main(void)
     RUN_TEST(test_a_second_rewind_is_busy_but_return_to_menu_is_not);
     RUN_TEST(test_step_finishes_the_menus_rewind_without_the_menu);
     RUN_TEST(test_the_mailbox_gives_each_asker_its_own_result);
+    RUN_TEST(test_the_mailbox_rewind_asks_the_gate);
+    RUN_TEST(test_the_guarded_mailbox_takes_nothing_while_the_lock_is_busy);
+    RUN_TEST(test_the_guarded_mailbox_serves_through_controlops);
+    RUN_TEST(test_the_guarded_mailbox_gives_the_lock_back_when_full);
+    RUN_TEST(test_the_atari_state_tracker);
+    RUN_TEST(test_a_busy_lock_keeps_the_answer_until_the_next_take);
+    RUN_TEST(test_the_atari_state_is_unknown_while_the_power_cannot_be_read);
+    RUN_TEST(test_the_atari_state_is_unknown_without_recent_samples);
+    RUN_TEST(test_an_order_after_an_unsampled_power_on_is_refused);
+    RUN_TEST(test_the_atari_speaking_while_off_makes_the_state_unknown);
     RUN_TEST(test_the_mailbox_rewind_with_motor_turning_on_is_refused);
     RUN_TEST(test_the_mailbox_waits_for_the_menus_operation);
     RUN_TEST(test_a_full_mailbox_refuses);
     RUN_TEST(test_the_tape_can_be_given_later);
+    RUN_TEST(test_the_mailbox_carries_the_request_data);
+    RUN_TEST(test_the_fingerprint_tells_requests_apart);
+    RUN_TEST(test_a_new_operation_without_its_menu_is_unavailable);
     return UNITY_END();
 }

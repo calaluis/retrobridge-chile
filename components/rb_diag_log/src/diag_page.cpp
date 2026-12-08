@@ -149,7 +149,7 @@ function card(lbl,icon,val,cls){const c=el("div","card"),h=el("div","lbl");h.app
 function wifiWord(s){return WIFI[s.wifi]||[s.wifi,"warn"]}
 function kind(n){const m=/\.(atr|xex|cas)$/i.exec(n);return m?m[1].toUpperCase():""}
 function drive(d,full){const c=el("div","card drv"+(full?" full":"")+(hi===d.n?" hi":"")),l=el("span","dn");l.append(ic("i-disc"),el("b",null,"D"+d.n+":"));
-const v=el("span","dv",d.n===1&&st&&st.d1_menu?"Men\u00fa RetroBridge":d.present?d.name:"Vac\u00eda");if(d.present&&full&&kind(d.name))v.append(" ",el("span","tag",kind(d.name)));
+const v=el("span","dv",d.n===1&&st&&st.d1_menu?(d.present?"Men\u00fa RetroBridge \u00b7 arranca "+d.name+" con A":"Men\u00fa RetroBridge"):d.present?d.name:"Vac\u00eda");if(d.present&&full&&kind(d.name))v.append(" ",el("span","tag",kind(d.name)));
 if(d.present&&d.ro)v.append(el("span","ro","solo lectura"));c.append(l,v);return c}
 function tapeCard(t){const c=el("div","card drv"+(hi===9?" hi":"")),l=el("span","dn");l.append(ic("i-tape"),el("b",null,"C:"));
 const v=el("span","dv",t.mounted?t.name:"Vac\u00eda");if(t.mounted&&t.total>0)v.append(el("span","ro","bloque "+Math.min(t.segment+1,t.total)+"/"+t.total));
@@ -251,9 +251,9 @@ if(k==="CAS"){const t=st.tape;if(t&&t.plays)b.append(btn("C: "+(t.mounted?t.name
 if(c.mounted&&!await ask("\u00bfMontar "+name+" en C:?","Reemplaza a "+c.name+".","Montar"))return;act({op:"tape",src:r.src,path:full},name+" en C:",9)}));
 else b.append(el("span","lbl","C: no se reproduce en este paquete"))}
 else for(const d of st.drives){if(k==="XEX"&&d.n!==1)continue;const menu=d.n===1&&st.d1_menu,re=d.present&&!menu;
-b.append(btn("D"+d.n+" "+(menu?"men\u00fa \u00b7 arranca al encender":re?d.name+" \u00b7 se reemplaza":"vac\u00eda"),off,async()=>{
+b.append(btn("D"+d.n+" "+(menu?"men\u00fa \u00b7 arranca con A":re?d.name+" \u00b7 se reemplaza":"vac\u00eda"),off,async()=>{
 const c=st.drives[d.n-1]||d,m=d.n===1&&st.d1_menu;
-if(m&&!await ask("\u00bfMontar "+name+" en D1?","D1 deja de servir el men\u00fa de RetroBridge: el 65XE arranca "+name+" la pr\u00f3xima vez que se encienda. Para volver al men\u00fa usa \u00abVolver al men\u00fa\u00bb.","Montar"))return;
+if(m&&!await ask("\u00bfMontar "+name+" en D1?","D1 sigue sirviendo el men\u00fa de RetroBridge. "+name+" queda asignada y arranca al pulsar A en el men\u00fa del 65XE."+(c.present?" Reemplaza a "+c.name+".":""),"Montar"))return;
 if(!m&&c.present&&!await ask("\u00bfMontar "+name+" en D"+d.n+"?","Reemplaza a "+c.name+". El 65XE la ver\u00e1 la pr\u00f3xima vez que lea D"+d.n+". Se guarda como el men\u00fa (memoria de unidades).","Montar"))return;
 act({op:"mount",drive:d.n,src:r.src,path:full},name+" en D"+d.n,d.n)}))}
 if(paused())b.append(el("span","lbl",(GATE[st.atari]||GATE.unknown)[1]));return b}

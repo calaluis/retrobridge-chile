@@ -1033,6 +1033,12 @@ void test_the_panel_actions_follow_ui_1(void)
     TEST_ASSERT_NOT_NULL(std::strstr(page, "if(!o.n&&!o.re){o.re=1;saveOp();postOp(o)"));  // one retry, its answer read
     TEST_ASSERT_NOT_NULL(std::strstr(page, "sessionStorage.removeItem(\"rbop\")"));  // Salir drops the pending order
     TEST_ASSERT_NOT_NULL(std::strstr(page, "if(m&&!await ask("));  // D1 serving the menu asks too
+    // T6 on the board: a mount on D1 while it serves the menu only assigns the image (A boots it); D1 keeps the menu.
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"Men\\u00fa RetroBridge \\u00b7 arranca \"+d.name+\" con A\""));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "\"men\\u00fa \\u00b7 arranca con A\""));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "queda asignada y arranca al pulsar A en el men\\u00fa del 65XE."));
+    TEST_ASSERT_NULL(std::strstr(page, "deja de servir el men"));
+    TEST_ASSERT_NULL(std::strstr(page, "arranca al encender"));
     // UI-1d: one text per result; none shows a path, an address or a token.
     for (const char* r : {"atari_busy:", "atari_unknown:", "tape_in_use:", "not_found:", "refused:", "busy:", "no_tape:",
                           "unavailable:", "failed:", "409:", "413:", "414:", "422:", "429:", "503:"}) {

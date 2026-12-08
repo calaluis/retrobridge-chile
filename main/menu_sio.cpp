@@ -705,7 +705,9 @@ void sioTask(void*)
             lastPowerSample = now;
             int pinMv = 0;
             int sioMv = 0;
-            if (readSio5v(pinMv, sioMv, false)) {
+            const bool read = readSio5v(pinMv, sioMv, false);
+            g_gate.onRead(read, static_cast<uint64_t>(now));  // N2 H1: a failed read is not a current state
+            if (read) {
                 switch (power.sample(sioMv, static_cast<uint64_t>(now))) {
                 case rb::host::SioPowerWatch::Event::PoweredOff:
                     // Review PR #124 (M2): the totals and the slowest phases, also when no line was logged.

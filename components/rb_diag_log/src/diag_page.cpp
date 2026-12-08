@@ -227,9 +227,7 @@ if(op!==o)return;
 if(j&&j.state==="done"){op=null;saveOp();if(j.result==="done"){msg=["ok","Hecho: "+o.label+"."+num(o)];hi=o.drv;setTimeout(()=>{hi=0;render()},5000);poll()}
 else msg=RES[j.result]||["err","Resultado: "+j.result+"."];render();return}
 if(j&&!o.n){o.n=j.ticket;saveOp()}
-if(c===404){if(!o.n&&!o.re){o.re=1;saveOp();postOp(o).then(async r=>{if(op!==o)return;if(r.status===202){try{o.n=(await r.json()).ticket;saveOp()}catch(_){}return}
-op=null;saveOp();msg=["err",r.status===403?"Acciones no permitidas o token de escritura incorrecto. Nada cambi\u00f3.":HERR[r.status]||"Error HTTP "+r.status+". Nada cambi\u00f3."];render()}).catch(()=>{})}
-else if(!o.n&&Date.now()-o.t<15000){}else{op=null;saveOp();msg=["warn","Resultado ya no disponible (termin\u00f3 hace m\u00e1s de 2 minutos). Mira el estado de las unidades: es el que vale."];render();return}}
+if(c===404){if(!o.n&&Date.now()-o.t<15000){}else{op=null;saveOp();msg=["warn",o.n?"Resultado ya no disponible (termin\u00f3 hace m\u00e1s de 2 minutos o la FujiNet se reinici\u00f3). Mira el estado de las unidades: es el que vale.":"No se sabe si la orden lleg\u00f3 a la FujiNet. Mira el estado de las unidades antes de repetirla."];render();return}}
 render();trk=setTimeout(track,800)}
 function ask(h,p,ok){return new Promise(res=>{const bg=el("div","dlg"),c=el("div","card"),row=el("div","act"),no=btn("Cancelar",false,()=>end(false)),yes=btn(ok,false,()=>end(true));
 const end=v=>{bg.remove();res(v)};bg.onclick=e=>{if(e.target===bg)end(false)};row.append(no,yes);c.append(el("h3",null,h),el("p",null,p),row);bg.append(c);document.body.append(bg);no.focus()})}

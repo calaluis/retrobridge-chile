@@ -37,6 +37,9 @@ struct DirQuery {
 // defaults to "/". A trailing '/' is dropped ("/A/" is "/A").
 bool parseDirQuery(const char* query, DirQuery& out) noexcept;
 
+// "/" or "/A/B": absolute, every component non-empty, printable, without '\', not starting with '.'.
+bool validPath(const char* path, std::size_t length) noexcept;
+
 // The filter above, without the redaction check.
 bool listableName(const char* name, std::size_t length, bool dir, bool tapes) noexcept;
 

@@ -408,7 +408,7 @@ void test_the_guarded_mailbox_takes_nothing_while_the_lock_is_busy()
     TEST_ASSERT_EQUAL_UINT32(0, lock.waits[3]);
     TEST_ASSERT_EQUAL_UINT32(0, lock.waits[4]);
     box.answer(taken, ControlResult::Done);
-    TEST_ASSERT_EQUAL_UINT32(rb::host::ControlLock::kForever, lock.waits[5]);  // an answer is never lost
+    TEST_ASSERT_EQUAL_UINT32(0, lock.waits[5]);  // N2 H2: the SIO task never waits for the lock
     ControlResult result = ControlResult::Idle;
     TEST_ASSERT_TRUE(box.result(ticket, result));
     TEST_ASSERT_EQUAL_UINT32(rb::host::GuardedControlMailbox::kAskerWaitMs, lock.waits[6]);  // never forever
@@ -429,6 +429,79 @@ void test_the_guarded_mailbox_gives_the_lock_back_when_full()
     ControlResult result = ControlResult::Idle;
     TEST_ASSERT_FALSE(box.result(ticket, result));  // not answered
     TEST_ASSERT_EQUAL_INT(0, lock.held);
+}
+
+// N2 H2: the lock busy when the SIO task answers: the answer waits in the mailbox, never lost, and goes in
+// the next time the SIO task holds the lock (its next take).
+void test_a_busy_lock_keeps_the_answer_until_the_next_take()
+{
+    FakeLock lock;
+    rb::host::GuardedControlMailbox box(lock);
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, ticket));
+    rb::host::ControlRequest request;
+    uint32_t taken = 0;
+    TEST_ASSERT_TRUE(box.take(request, taken));
+    lock.busy = true;
+    box.answer(taken, ControlResult::Done);
+    TEST_ASSERT_EQUAL_UINT32(0, lock.waits[(lock.calls - 1) % 8]);  // no wait
+    lock.busy = false;
+    ControlResult result = ControlResult::Idle;
+    TEST_ASSERT_FALSE(box.result(ticket, result));  // not in yet
+    TEST_ASSERT_FALSE(box.take(request, taken));    // nothing new; the kept answer goes in
+    TEST_ASSERT_TRUE(box.result(ticket, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
+    TEST_ASSERT_EQUAL_INT(0, lock.held);
+
+    // Two answers kept at once, then a new answer with the lock free: all three go in, each once.
+    uint32_t t1 = 0, t2 = 0, t3 = 0, k1 = 0, k2 = 0, k3 = 0;
+    TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, t1));
+    TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, t2));
+    TEST_ASSERT_TRUE(box.post(ControlOp::ReturnToMenu, t3));
+    TEST_ASSERT_TRUE(box.take(request, k1));
+    TEST_ASSERT_TRUE(box.take(request, k2));
+    TEST_ASSERT_TRUE(box.take(request, k3));
+    lock.busy = true;
+    box.answer(k1, ControlResult::Done);
+    box.answer(k2, ControlResult::Failed);
+    lock.busy = false;
+    box.answer(k3, ControlResult::Busy);
+    TEST_ASSERT_TRUE(box.result(t1, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
+    TEST_ASSERT_TRUE(box.result(t2, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Failed);
+    TEST_ASSERT_TRUE(box.result(t3, result));
+    TEST_ASSERT_TRUE(result == ControlResult::Busy);
+    TEST_ASSERT_FALSE(box.result(t1, result));  // handed out once
+    TEST_ASSERT_EQUAL_INT(0, lock.held);
+}
+
+// N2 H1: a failed +5 V read makes the state unknown; a blind stretch long enough to hide a power cycle keeps
+// it unknown until the next power event.
+void test_the_atari_state_is_unknown_while_the_power_cannot_be_read()
+{
+    using rb::host::AtariState;
+    rb::host::AtariStateTracker gate;
+    gate.onRead(true, 0);
+    gate.onPower(false, 0);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onRead(false, 1000);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+    gate.onRead(true, 50000);  // blind 50 ms since the last good read: no power-off fits
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onRead(false, 100000);
+    gate.onRead(false, 150000);
+    gate.onRead(true, 200000);  // blind 100 ms: a power cycle may have gone by unseen
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+    gate.onLoop(true, false, 3);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+    gate.onPower(true, 3);
+    gate.onLoop(true, false, 4);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::InMenu);  // a power event: known again
+    gate.onRead(true, 300000);
+    gate.onRead(false, 350000);  // one failed read at the 50 ms pace...
+    gate.onRead(true, 400000);   // ...is 100 ms blind since the last good one
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
 }
 
 // E2 T3: the 65XE state, as the SIO task tells it.
@@ -611,6 +684,8 @@ int main(void)
     RUN_TEST(test_the_guarded_mailbox_serves_through_controlops);
     RUN_TEST(test_the_guarded_mailbox_gives_the_lock_back_when_full);
     RUN_TEST(test_the_atari_state_tracker);
+    RUN_TEST(test_a_busy_lock_keeps_the_answer_until_the_next_take);
+    RUN_TEST(test_the_atari_state_is_unknown_while_the_power_cannot_be_read);
     RUN_TEST(test_the_mailbox_rewind_with_motor_turning_on_is_refused);
     RUN_TEST(test_the_mailbox_waits_for_the_menus_operation);
     RUN_TEST(test_a_full_mailbox_refuses);

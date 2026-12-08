@@ -1030,7 +1030,24 @@ void test_the_panel_actions_follow_ui_1(void)
     // UI-1c: one order at a time, its rid random and kept: a retry sends the same rid, never a new order.
     TEST_ASSERT_NOT_NULL(std::strstr(page, "async function act(f,label,drv){if(op)return;"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "crypto.getRandomValues(a)"));
-    TEST_ASSERT_NOT_NULL(std::strstr(page, "if(!o.n&&!o.re){o.re=1;saveOp();postOp(o)"));  // one retry, its answer read
+    // N2 H5: the POST leaves once, from the click; never again by itself (a reboot or an expired record would
+    // run it twice). The definition and the one call: two.
+    {
+        int posts = 0;
+        for (const char* at = std::strstr(page, "postOp(o)"); at != nullptr; at = std::strstr(at + 1, "postOp(o)")) {
+            ++posts;
+        }
+        TEST_ASSERT_EQUAL_INT(2, posts);
+    }
+    TEST_ASSERT_NULL(std::strstr(page, "o.re"));
+    {
+        int methods = 0;
+        for (const char* at = std::strstr(page, "POST"); at != nullptr; at = std::strstr(at + 1, "POST")) {
+            ++methods;
+        }
+        TEST_ASSERT_EQUAL_INT(1, methods);  // one way to send an order, in any spelling
+    }
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "No se sabe si la orden lleg\\u00f3 a la FujiNet."));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "sessionStorage.removeItem(\"rbop\")"));  // Salir drops the pending order
     TEST_ASSERT_NOT_NULL(std::strstr(page, "if(m&&!await ask("));  // D1 serving the menu asks too
     // T6 on the board: a mount on D1 while it serves the menu only assigns the image (A boots it); D1 keeps the menu.
@@ -1047,7 +1064,7 @@ void test_the_panel_actions_follow_ui_1(void)
     // UI-1e: a pending order is kept in the tab and asked for by its rid after a reload.
     TEST_ASSERT_NOT_NULL(std::strstr(page, "op=JSON.parse(sessionStorage.getItem(\"rbop\")||\"null\")"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "fetch(\"/api/op?rid=\"+o.rid,"));
-    TEST_ASSERT_NOT_NULL(std::strstr(page, "Resultado ya no disponible (termin\\u00f3 hace m\\u00e1s de 2 minutos)."));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "Resultado ya no disponible (termin\\u00f3 hace m\\u00e1s de 2 minutos o la FujiNet se reinici\\u00f3)."));
     // UI-1f: running or unknown pauses drives and tape; "Volver al men\u00fa" stays and does not unlock.
     TEST_ASSERT_NOT_NULL(std::strstr(page, "function paused(){return !st||st.atari===\"running\"||st.atari===\"unknown\"}"));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "btn(\"Volver al men\\u00fa\",!!op,"));

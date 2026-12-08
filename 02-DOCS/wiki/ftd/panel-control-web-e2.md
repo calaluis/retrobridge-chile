@@ -36,10 +36,13 @@ Fuera: subir y borrar archivos (E3–E5), la cinta en la placa (CA7, hasta T9b),
 
 ### Tamaño (CI manual, frente a E1 `3e42a46`; tope +24 KiB = 24 576 B)
 
-| Paquete | Commit | Imagen | Frente a E1 | DRAM | IRAM |
+Medidas definitivas de la implementación de T6 (`c1ddb53`, CI manual 47996010804). Las correcciones de N2 se
+miden aparte (abajo).
+
+| Paquete | E1 `3e42a46` | E2 `c1ddb53` | Frente a E1 | DRAM | IRAM |
 |---|---|---|---|---|---|
-| `menu-sio` | `c1ddb53` | 1 299 504 B | +24 208 B | 117 107 B (+48) | 119 267 B (+0) |
-| `menu-sio-cinta` | `0c85363` | 1 299 840 B | +24 128 B | 117 107 B (+48) | 119 267 B (+0) |
+| `menu-sio` | 1 275 296 B | 1 299 504 B | +24 208 B | 117 107 B (+48) | 119 267 B (+0) |
+| `menu-sio-cinta` | 1 275 712 B | 1 299 904 B | +24 192 B | 117 107 B (+48) | 119 267 B (+0) |
 
 El tope del plan era +16 KiB. El responsable lo subió a +24 KiB el 2026-12-08 tras medir T6.
 
@@ -52,6 +55,33 @@ El tope del plan era +16 KiB. El responsable lo subió a +24 KiB el 2026-12-08 t
 | `c1ddb53` al arrancar (25 s) | 74 503 B | 1 939 680 B |
 
 Pila HTTP libre mínima: 3 188 B (≥ 1 024). Panics 0. Tarea SIO máx 1 125 µs; cerrojo retenido máx 88 µs.
+
+### Tarea SIO frente a E1 (plan §3: la captura máxima de la tarea SIO no sube más de 10 %)
+
+Línea de estado de `/logs`, exportada por el responsable con su token:
+
+| Medida | E1 `3e42a46` (1 106 s) | E2 `0c85363` (790 s, tras 3 órdenes web) | Cambio |
+|---|---|---|---|
+| Tarea SIO, captura máx | 937 µs (10 capturas) | 1 125 µs (12) | **+20 %: excede el tope** |
+| Cerrojo retenido máx | 78 µs | 88 µs | +13 % (sin tope) |
+| Pila HTTP libre mín | 2 576 B | 3 188 B | dentro (≥ 1 024) |
+
+- **Comprobado:** el exceso. **No comprobado:** la causa. Las dos sesiones no hicieron lo mismo (E2 con órdenes web
+  y líneas `web_op`), y una captura mide cuánto tarda la tarea SIO en dejar una línea de registro.
+- `serve` no espera: `take` y ahora `answer` (N2 H2) usan `lock(0)`.
+- Sin medida de `c1ddb53` ni de las correcciones N2. Decisión del exceso: **pendiente del responsable**.
+
+### UI-1 por punto
+
+| Punto | Pruebas de host | Simulador local | Placa (`0c85363`/`c1ddb53`) |
+|---|---|---|---|
+| UI-1a sin token no hay acciones; token incorrecto vuelve a bloquear | sí | sí | desbloqueo visto; token incorrecto **pendiente** |
+| UI-1b confirmar; «Cancelar» no envía | sí | sí | **pendiente** (solo vista la tarjeta D1) |
+| UI-1c una orden a la vez, mismo `rid` | sí | sí | **pendiente** |
+| UI-1d un texto por resultado; sin ruta ni token | sí | sí | `result=done` y 3 líneas `web_op` sin ruta ni token; los rechazos, **pendientes** |
+| UI-1e recarga recupera por `rid` | sí | sí antes de N2; **repetir** tras H5 | **pendiente** |
+| UI-1f pausa con programa o estado desconocido | sí | sí | **pendiente** (65XE apagado en todo T6) |
+| UI-1g estilo, íconos y anclajes de E1 | — | sí | capturas del responsable: cabecera, menú lateral, paginación |
 
 ### Órdenes en la placa
 
@@ -68,6 +98,25 @@ Pila HTTP libre mínima: 3 188 B (≥ 1 024). Panics 0. Tarea SIO máx 1 125 µs
 - El bloqueo por tokens incorrectos es uno solo, no por IP.
 - «Volver al menú» espera a que termine una descarga TNFS en curso.
 - Si la FujiNet arranca con el 65XE ya encendido, el estado queda desconocido hasta apagarlo y encenderlo.
+
+### Revisión N2 (correcciones, sin flashear)
+
+| Hallazgo | Corrección | Prueba (RED → GREEN) |
+|---|---|---|
+| H1 estado obsoleto si falla la lectura de +5 V | `onRead`: desconocido mientras falla; ≥ 100 ms a ciegas, desconocido hasta el próximo encendido o apagado. Las descargas TNFS revalidan con ese estado | `test_the_atari_state_is_unknown_while_the_power_cannot_be_read` |
+| H2 `answer` esperaba sin límite | `lock(0)`; con el cerrojo ocupado la respuesta se guarda y entra en el próximo `take` | `test_a_busy_lock_keeps_the_answer_until_the_next_take` |
+| H3 rutas y registros | `/api/op` usa `validPath` de `/api/dir`; los registros de un trabajo web llevan solo el nombre | `test_op_paths_follow_the_dir_rules`, `test_web_job_logs_never_carry_the_whole_path` |
+| H4 una lectura reiniciaba los fallos de escritura | Cuenta aparte para el token de escritura | `test_the_lockout_is_shared_and_a_good_read_keeps_write_failures` |
+| H5 reenvío automático | La página nunca reenvía; sin ticket dice «No se sabe si la orden llegó» | `test_the_panel_actions_follow_ui_1` |
+
+128 pruebas de host en verde. Sin flash: la placa sigue con `c1ddb53`. Revisión del diff correctivo (una lente,
+contexto nuevo): sin bloqueos; corregidos la medida a ciegas desde la última lectura buena, dos respuestas guardadas
+a la vez y una sola forma de enviar `POST` en la página. Quedan como límites:
+
+- Un cerrojo del ADC ocupado cuenta como lectura fallida: la página pausa ese instante (lado seguro); si dura
+  ≥ 100 ms, queda desconocido hasta el próximo encendido o apagado.
+- Al restaurar tras un reinicio, una unidad TNFS registra su ruta completa (`net start`), sea del menú o de la web:
+  comportamiento anterior a E2. Sin prueba propia: `netTapeFetched` y «not started» (usan la misma función).
 
 ### Pendiente fuera de E2
 

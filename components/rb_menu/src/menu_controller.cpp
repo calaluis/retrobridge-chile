@@ -1688,6 +1688,8 @@ void MenuController::onFolderPick(uint8_t key, int digit)
 
 void MenuController::startJob(Job job, unsigned source, const char* path, std::size_t length)
 {
+    jobFromWeb_ = webStarts_;
+    webStarts_ = false;
     if (length > kTnfsMaxPath) {
         length = kTnfsMaxPath + 1;  // the loader refuses it: NoSePudoAbrir
     } else {
@@ -1707,7 +1709,7 @@ void MenuController::startJob(Job job, unsigned source, const char* path, std::s
         jobNumber_ = 0;
         say("%s", networkText(network));
         char detail[kTnfsMaxPath + 64];
-        std::snprintf(detail, sizeof detail, "source=%u path=%s not started: %s", source, jobPath_,
+        std::snprintf(detail, sizeof detail, "source=%u path=%s not started: %s", source, loggedPath(),
                       networkName(network));
         event("menu_tnfs", detail);
         return;
@@ -1876,7 +1878,7 @@ void MenuController::failed(const LoaderStatus& status)
         event("menu_select", refused);
     }
     char detail[kTnfsMaxPath + LoaderStatus::kCauseSize + 48];
-    std::snprintf(detail, sizeof detail, "source=%u path=%s %s: %s", jobSource_, jobPath_, loaderName(status.error),
+    std::snprintf(detail, sizeof detail, "source=%u path=%s %s: %s", jobSource_, loggedPath(), loaderName(status.error),
                   status.cause);
     event("menu_tnfs", detail);
 }
@@ -1889,7 +1891,7 @@ void MenuController::fetched(const LoaderStatus& status)
         std::snprintf(sha + 2 * i, 3, "%02x", status.sha256[i]);
     }
     char detail[kTnfsMaxPath + 160];
-    std::snprintf(detail, sizeof detail, "source=%u path=%s bytes=%lu sha256=%s slot=%u", jobSource_, jobPath_,
+    std::snprintf(detail, sizeof detail, "source=%u path=%s bytes=%lu sha256=%s slot=%u", jobSource_, loggedPath(),
                   static_cast<unsigned long>(status.bytes), sha, static_cast<unsigned>(status.slot));
     event("menu_fetch", detail);
 
@@ -1930,7 +1932,7 @@ void MenuController::netTapeFetched(const LoaderStatus& status)
 {
     job_ = Job::None;
     char detail[kTnfsMaxPath + 96];
-    std::snprintf(detail, sizeof detail, "source=%u path=%s bytes=%lu slot=%u tape=1", jobSource_, jobPath_,
+    std::snprintf(detail, sizeof detail, "source=%u path=%s bytes=%lu slot=%u tape=1", jobSource_, loggedPath(),
                   static_cast<unsigned long>(status.bytes), static_cast<unsigned>(status.slot));
     event("menu_fetch", detail);
     if (webWait_ == WebWait::Job) {
@@ -2547,6 +2549,15 @@ const char* baseName(const char* path) noexcept
     return slash != nullptr ? slash + 1 : path;
 }
 
+}  // namespace
+
+const char* MenuController::loggedPath() const noexcept
+{
+    return jobFromWeb_ ? baseName(jobPath_) : jobPath_;
+}
+
+namespace {
+
 // A microSD path the menu's catalog can hold: "/NAME", the root only (the menu lists no microSD folders).
 bool atRoot(const ControlRequest& request) noexcept
 {
@@ -2664,6 +2675,7 @@ ControlResult MenuController::webMount(const ControlRequest& request, const char
     std::snprintf(jobName_, sizeof jobName_, "%s", name);
     jobDrive_ = number;
     message_[0] = '\0';
+    webStarts_ = true;
     startJob(xex ? Job::Xex : Job::Fetch, request.source, request.path, request.pathLength);
     if (job_ == Job::None) {
         return ControlResult::Failed;  // not started (no network): nothing changed
@@ -2716,6 +2728,7 @@ ControlResult MenuController::webMountTape(const ControlRequest& request, const 
     std::snprintf(jobName_, sizeof jobName_, "%s", name);
     jobDrive_ = 0;
     message_[0] = '\0';
+    webStarts_ = true;
     startJob(Job::NetTape, request.source, request.path, request.pathLength);
     if (job_ == Job::None) {
         return ControlResult::Failed;

@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "rb/diag/dir_listing.hpp"
+
 namespace rb::diag {
 
 namespace {
@@ -261,11 +263,16 @@ OpApi::Response OpApi::precheck(const Head& head, char* out, std::size_t cap) no
     }
     const bool readOk = read_.readTokenMatches(head.readToken);  // both always compared: same time
     const bool writeOk = writeMatches(head.writeToken);
-    if (!readOk || !writeOk) {
+    if (!readOk) {
         read_.noteFailure(head.nowUs);
         return reply(403, "token incorrecto\n");
     }
+    if (!writeOk) {
+        read_.noteWriteFailure(head.nowUs);  // N2 H4: counted apart; a good read never clears it
+        return reply(403, "token incorrecto\n");
+    }
     read_.noteSuccess();
+    read_.noteWriteSuccess();
     // CSRF: Origin exactly "http://" + Host, Host an IPv4 address. Absent, "null" or another: refused.
     bool originOk = !head.headerTooLong && head.origin != nullptr && head.host != nullptr && ipv4Host(head.host);
     if (originOk) {
@@ -386,11 +393,8 @@ OpApi::Response OpApi::post(const Head& head, Work& work, std::size_t length, ch
         if (!hasSource || !hasPath || order.pathLength == 0 || order.path[0] != '/') {
             return reply(400, "faltan fuente o ruta\n");
         }
-        for (std::size_t i = 0; i < order.pathLength; ++i) {
-            const auto byte = static_cast<unsigned char>(order.path[i]);
-            if (byte < 0x20 || byte == 0x7F) {
-                return reply(400, "ruta invalida\n");
-            }
+        if (order.pathLength < 2 || !validPath(order.path, order.pathLength)) {  // N2 H3: /api/dir's rule
+            return reply(400, "ruta invalida\n");
         }
         if (redactor_ != nullptr) {  // a name the listing would hide is not opened by its path either
             char clean[OpOrder::kMaxPath + 1];

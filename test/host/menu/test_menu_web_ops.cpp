@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <optional>
 #include <vector>
 
@@ -72,7 +73,20 @@ struct FakeLoader final : rb::host::MenuLoader {
     int recycled = -1;
 };
 
+// N2 H3: every event of the menu, as /logs would get it.
+struct Events final : rb::host::MenuEvents {
+    void menuEvent(const char* name, const char* detail) noexcept override
+    {
+        all += name;
+        all += ' ';
+        all += detail != nullptr ? detail : "";
+        all += '\n';
+    }
+    std::string all;
+};
+
 struct Rig {
+    Events events;
     rb::host::MenuCatalog catalog;
     rb::host::MenuSources sources;
     rb::host::MenuImage menu;
@@ -89,7 +103,7 @@ struct Rig {
         TEST_ASSERT_TRUE(rb::host::readCatalog(RB_TEST_MENU_DIR, catalog));
         repository.emplace(RB_TEST_MENU_DIR, menu);
         loader.next.kind = LoaderStatus::Kind::InProgress;
-        controller.emplace(catalog, sources, *repository, mailbox, nullptr, &loader);
+        controller.emplace(catalog, sources, *repository, mailbox, &events, &loader);
         controller->onColdReset();
         controller->service();
         step();
@@ -342,6 +356,31 @@ void test_a_tnfs_image_fetched_when_the_state_is_unknown_is_dropped()
     TEST_ASSERT_EQUAL_STRING("", rig.mounted(2));
 }
 
+// N2 H3: a web order's TNFS path never reaches the log whole: fetched, failed, not started.
+void test_web_job_logs_never_carry_the_whole_path()
+{
+    Rig rig;
+    rig.events.all.clear();
+    TEST_ASSERT_TRUE(rig.controller->startWeb(mountReq(2, 2, "/Privado/Juegos/UNO.ATR")) == ControlResult::Pending);
+    rig.loader.next.kind = LoaderStatus::Kind::Image;
+    rig.loader.next.slot = storeDemo(rig);
+    ControlResult result = ControlResult::Pending;
+    for (int i = 0; i < 20 && result == ControlResult::Pending; ++i) {
+        rig.step();
+        result = rig.controller->pollWeb();
+    }
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
+    rig.loader.next.kind = LoaderStatus::Kind::InProgress;
+    TEST_ASSERT_TRUE(rig.controller->startWeb(mountReq(2, 2, "/Privado/Juegos/NADA.ATR")) == ControlResult::Pending);
+    rig.loader.next.kind = LoaderStatus::Kind::Error;
+    rig.loader.next.error = rb::host::LoaderError::NoExiste;
+    rig.step();
+    TEST_ASSERT_TRUE(rig.controller->pollWeb() == ControlResult::NotFound);
+    TEST_ASSERT_NULL_MESSAGE(std::strstr(rig.events.all.c_str(), "/Privado"), rig.events.all.c_str());
+    TEST_ASSERT_NOT_NULL(std::strstr(rig.events.all.c_str(), "UNO.ATR"));
+    TEST_ASSERT_NOT_NULL(std::strstr(rig.events.all.c_str(), "NADA.ATR"));
+}
+
 void test_loader_errors_map_to_refused_or_failed()
 {
     Rig rig;
@@ -425,6 +464,7 @@ int main()
     RUN_TEST(test_a_tnfs_image_fetched_in_the_menu_is_placed);
     RUN_TEST(test_a_tnfs_image_fetched_when_the_state_is_unknown_is_dropped);
     RUN_TEST(test_loader_errors_map_to_refused_or_failed);
+    RUN_TEST(test_web_job_logs_never_carry_the_whole_path);
     RUN_TEST(test_a_path_with_an_inner_nul_or_a_control_byte_is_refused);
     RUN_TEST(test_a_web_unmount_with_the_65xe_off_updates_the_drive_memory);
     RUN_TEST(test_controlops_without_menu_ops_answers_unavailable);

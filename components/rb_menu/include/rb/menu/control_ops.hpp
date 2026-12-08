@@ -117,10 +117,28 @@ public:
     void onPower(bool on, uint32_t menuCommands) noexcept
     {
         powerSeen_ = true;
+        lost_ = false;  // a power event: the state is current again
         off_ = !on;
         other_ = false;
         menuAtPower_ = menuCommands;
         menuNow_ = menuCommands;
+    }
+    // N2 H1: each +5 V read the SIO task tries, `ok` false when it failed. While reads fail the state is
+    // unknown; a blind stretch of kMaxBlindUs or more could hide a power cycle, so it stays unknown until the
+    // next power event.
+    static constexpr uint64_t kMaxBlindUs = 100000;  // SioPowerWatch::kOffForUs: the shortest power-off seen
+    void onRead(bool ok, uint64_t nowUs) noexcept
+    {
+        if (!ok) {
+            failing_ = true;
+            return;
+        }
+        if (failing_ && readOnce_ && nowUs - lastOkUs_ >= kMaxBlindUs) {
+            lost_ = true;  // blind from the last good read
+        }
+        failing_ = false;
+        readOnce_ = true;
+        lastOkUs_ = nowUs;
     }
     // Each SIO loop, after the step.
     void onLoop(bool menuOnD1, bool motorOn, uint32_t menuCommands) noexcept
@@ -132,7 +150,7 @@ public:
     }
     AtariState atariState() const noexcept override
     {
-        if (!powerSeen_) {
+        if (!powerSeen_ || failing_ || lost_) {
             return AtariState::Unknown;
         }
         if (off_) {
@@ -146,6 +164,10 @@ public:
 
 private:
     bool powerSeen_ = false;
+    bool failing_ = false;  // the last +5 V read failed
+    bool lost_ = false;     // blind long enough to miss a power cycle
+    bool readOnce_ = false;
+    uint64_t lastOkUs_ = 0;  // the last good read
     bool off_ = false;
     bool other_ = false;
     uint32_t menuAtPower_ = 0;
@@ -289,15 +311,25 @@ public:
         if (!lock_.lock(0)) {
             return false;
         }
+        flushKept();
         const bool taken = inner_.take(request, ticket);
         lock_.unlock();
         return taken;
     }
+    // N2 H2: the SIO task never waits. With the lock busy the answer is kept here (SIO task only) and goes in
+    // the next time it holds the lock: never lost. At most kSlots answers are open at once.
     void answer(uint32_t ticket, ControlResult result) noexcept override
     {
-        if (!lock_.lock(ControlLock::kForever)) {
-            return;
+        if (!lock_.lock(0)) {
+            for (Kept& k : kept_) {
+                if (!k.used) {
+                    k = Kept{true, ticket, result};
+                    return;
+                }
+            }
+            return;  // more open answers than slots: cannot happen (each ticket has a slot)
         }
+        flushKept();
         inner_.answer(ticket, result);
         lock_.unlock();
     }
@@ -312,8 +344,23 @@ public:
     }
 
 private:
+    struct Kept {
+        bool used = false;
+        uint32_t ticket = 0;
+        ControlResult result = ControlResult::Idle;
+    };
+    void flushKept() noexcept  // with the lock held
+    {
+        for (Kept& k : kept_) {
+            if (k.used) {
+                inner_.answer(k.ticket, k.result);
+                k.used = false;
+            }
+        }
+    }
     ControlLock& lock_;
     InlineControlMailbox inner_;
+    Kept kept_[InlineControlMailbox::kSlots] = {};
 };
 
 class ControlOps final : public ControlRequester {

@@ -402,8 +402,8 @@ void test_names_of_operations_and_results()
     TEST_ASSERT_EQUAL_STRING("?", OpApi::resultName(12));
 }
 
-// One lockout for both tokens: a good request clears the count; a bad GET counts too.
-void test_the_lockout_is_shared_and_a_good_token_clears_it()
+// One lockout for both tokens. N2 H4: a good read token never clears the write token's failures.
+void test_the_lockout_is_shared_and_a_good_read_keeps_write_failures()
 {
     Rig rig;
     const std::string body = mountBody(kRid);
@@ -412,13 +412,27 @@ void test_the_lockout_is_shared_and_a_good_token_clears_it()
     for (int i = 0; i < 4; ++i) {
         TEST_ASSERT_EQUAL_INT(403, rig.post(body, bad).status);
     }
-    TEST_ASSERT_EQUAL_INT(200, rig.get(nullptr).status);  // good read token: the count starts again
-    for (int i = 0; i < 4; ++i) {
-        TEST_ASSERT_EQUAL_INT(403, rig.post(body, bad).status);
+    TEST_ASSERT_EQUAL_INT(200, rig.get(nullptr).status);  // good read token: the write count stays
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, bad).status);
+    TEST_ASSERT_TRUE(rig.read.lockedOut(1000001));  // the fifth write failure locks
+    TEST_ASSERT_EQUAL_INT(429, rig.post(body, rig.head(body.size(), 1000001)).status);
+
+    Rig other;  // a bad GET counts too, and locks POST
+    for (int i = 0; i < 5; ++i) {
+        TEST_ASSERT_EQUAL_INT(401, other.api.get(nullptr, "malo-malo-malo-malo", true, kLan, 2000000, other.out, sizeof other.out).status);
     }
-    TEST_ASSERT_EQUAL_INT(401, rig.api.get(nullptr, "malo-malo-malo-malo", true, kLan, 2000000, rig.out, sizeof rig.out).status);
-    TEST_ASSERT_TRUE(rig.read.lockedOut(2000001));  // the fifth failure, on GET, locks POST too
-    TEST_ASSERT_EQUAL_INT(429, rig.post(body, rig.head(body.size(), 2000001)).status);
+    TEST_ASSERT_TRUE(other.read.lockedOut(2000001));
+    TEST_ASSERT_EQUAL_INT(429, other.post(body, other.head(body.size(), 2000001)).status);
+}
+
+// N2 H3: the path follows /api/dir's rules: absolute, no empty, "." or ".." component, no '\'.
+void test_op_paths_follow_the_dir_rules()
+{
+    Rig rig;
+    for (const char* p : {"%2Fa%2F..%2Fb.atr", "%2Fa%2F%2Fb.atr", "%2Fa%5Cb.atr", "%2F", "%2F.%2Fb.atr", "%2Fa%2F"}) {
+        TEST_ASSERT_EQUAL_INT_MESSAGE(400, rig.post(mountBody(kRid, p)).status, p);
+    }
+    TEST_ASSERT_EQUAL_INT(202, rig.post(mountBody(kRid, "%2FJuegos%2Fdemo.atr")).status);
 }
 
 // Review T4 (security): the Host is an IPv4 address (a rebound name is refused), peer and read API checked.
@@ -500,7 +514,8 @@ int main()
     RUN_TEST(test_each_operation_is_accepted_with_its_fields);
     RUN_TEST(test_the_same_rid_with_any_other_field_is_422);
     RUN_TEST(test_names_of_operations_and_results);
-    RUN_TEST(test_the_lockout_is_shared_and_a_good_token_clears_it);
+    RUN_TEST(test_the_lockout_is_shared_and_a_good_read_keeps_write_failures);
+    RUN_TEST(test_op_paths_follow_the_dir_rules);
     RUN_TEST(test_host_peer_and_read_api);
     RUN_TEST(test_post_checks_the_length_it_is_given);
     RUN_TEST(test_the_write_token_file);

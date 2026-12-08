@@ -273,6 +273,7 @@ private:
     void onFolder(uint8_t code);
     void onFolderPick(uint8_t code, int digit);
     void startJob(Job job, unsigned source, const char* path, std::size_t length);
+    const char* loggedPath() const noexcept;  // N2 H3: a web job's path reaches the log as its file name
     MenuReply onLoading(uint8_t code);
     MenuReply onBreak();
     MenuReply advance();
@@ -361,6 +362,8 @@ private:
     enum class WebWait : uint8_t { None, Job, Drive, Tape };
     const AtariGate* gate_ = nullptr;
     WebWait webWait_ = WebWait::None;
+    bool webStarts_ = false;  // N2 H3: the next startJob is the web's
+    bool jobFromWeb_ = false;  // the running job is the web's
     unsigned webDrive_ = 0;
     ControlResult webResult_ = ControlResult::Idle;
     void finishWeb(ControlResult result) noexcept;

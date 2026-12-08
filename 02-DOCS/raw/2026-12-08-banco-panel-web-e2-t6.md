@@ -31,4 +31,5 @@ Por componente: `rb_diag_log` +16 317 (`.rodata` +10 422, la página; código +5
 ## Pendiente de T6
 
 - UI-1 en la placa: recorrido hecho por el responsable (2026-12-08); su resultado y las líneas `web_op`, pendientes de su informe.
-- Pila HTTP libre mínima (≥ 1 024 B): la muestra `/logs`, se lee con el token del responsable.
+- Pila HTTP libre mínima: 3 236 B (≥ 1 024: OK), del registro exportado por el responsable (261 s encendida, panics 0, descartadas 0, tarea SIO máx 1 125 µs, cerrojo retenido máx 88 µs).
+- Ese registro no tiene ninguna línea `web_op`: en esos 261 s no terminó ninguna orden web. UI-1 queda abierto.

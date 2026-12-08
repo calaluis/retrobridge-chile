@@ -32,4 +32,8 @@ Por componente: `rb_diag_log` +16 317 (`.rodata` +10 422, la página; código +5
 
 - UI-1 en la placa: recorrido hecho por el responsable (2026-12-08); su resultado y las líneas `web_op`, pendientes de su informe.
 - Pila HTTP libre mínima: 3 236 B (≥ 1 024: OK), del registro exportado por el responsable (261 s encendida, panics 0, descartadas 0, tarea SIO máx 1 125 µs, cerrojo retenido máx 88 µs).
-- Ese registro no tiene ninguna línea `web_op`: en esos 261 s no terminó ninguna orden web. UI-1 queda abierto.
+- Ese registro (261 s) no tiene ninguna línea `web_op`: aún no se había enviado ninguna orden.
+- Segundo registro del responsable (434 s, 05:29:54Z): `web_op ticket=<boot>.1 op=mount drive=1 result=done` (378,9 s) y
+  `web_op ticket=<boot>.2 op=mount drive=2 result=done` (424,7 s, `menu_mount D2=mounted`); memoria de unidades guardada
+  tras cada una (versiones 1 y 2). Las líneas no llevan ruta ni token. Pila HTTP libre mínima 3 188 B; panics 0;
+  descartadas 0. 65XE apagado durante las órdenes.

@@ -162,6 +162,22 @@ con imagen). Misma instrumentación en los dos: E1 `3e42a46` con los dos diagnó
 - Intento de optimización `8c1ebeb` (ruta de captura en IRAM): **rechazado por la CI** («IRAM within the plan»). El plan
   E2 fija IRAM +0 y E1 §3 prohíbe `IRAM_ATTR`. Revertido en `98201a0`; sin flashear.
 
+**Optimización `f1c4b49`** (sin IRAM; autorizada, USB, mismas condiciones y diagnósticos que `b677e01` y `da41cb6`): la
+tarea SIO aplica el deck al instante, pero sus dos líneas de arranque esperan a que termine `app_main` (núcleo 0).
+
+| Fase | E1 `b677e01` | E2 `da41cb6` | E2 `f1c4b49` | `f1c4b49` frente al tope 1 030,7 µs |
+|---|---|---|---|---|
+| Arranque, 7 muestras (µs) | 990–1 035, mediana 1 007 | 1 023–1 125, mediana 1 076 | 642, 643, 648, 649, 707, 720, 739; mediana 648 | **dentro en 7 de 7** |
+| Línea que fija el máximo | `cas: deck en el menu` | `cas: deck en el menu` | `SIO diag: fase drive-memory` | — |
+| Reposo, 200 s | 0 líneas | 0 líneas | 0 líneas | — |
+
+- `cas: deck en el menu` sale ahora tras `app_main stack` (1 866 frente a 1 765 ms). Ya no fija el máximo.
+- **Comprobado:** con la primera captura de la tarea SIO fuera del arranque del núcleo 0, el máximo baja ~40 % y queda
+  bajo E1 (937 µs) y bajo el tope. Esto confirma que el exceso medido venía de esa coincidencia en el arranque.
+- **No comprobado:** la operación (navegación por SIO, órdenes web con este paquete).
+- Tamaño con los dos diagnósticos: 1 299 936 B (+24 640, **64 B sobre el tope**; la CI no lo comprueba). Sin los
+  diagnósticos (−144 B) quedaría ~+24 496: hay que medirlo en la CI al quitarlos.
+
 UI-1e en el simulador con la página de `d93a0f3`: (A) recarga a mitad de una orden: retoma por `rid` y dice «Hecho»;
 (B) la FujiNet se reinicia (registro borrado) con ticket: «Resultado ya no disponible…», un solo POST; (C) sin ticket
 y registro borrado: «No se sabe si la orden llegó a la FujiNet…», ningún POST nuevo.

@@ -36,7 +36,7 @@ puertas H4/M3a/DATA-IN; GPIO. Sin IRAM_ATTR.
 - [x] RED: 5 pruebas nuevas no compilan sin los miembros (`test_panel_state.cpp`: falta `Tape::fsk`).
 - [x] GREEN: 128/128 pruebas de host (`ctest --test-dir build/host-t0 -j8`).
 - [x] Mutante: `* 99u` en lugar de `* 100u` en `runPercent()` hace fallar `test_rb_cassette_player`.
-- [ ] Tamaños de imagen en la CI del PR (margen previo 96 B `menu-sio`, 80 B `menu-sio-cinta`).
+- [ ] Tamaños de imagen: medidos, **fuera del tope** (ver Evidence). Falta compensar o decisión del responsable.
 - [ ] Ver en la placa (requiere autorización del responsable para grabar).
 
 ## Evidence
@@ -52,9 +52,17 @@ Pruebas nuevas:
 - `test_an_fsk_run_shows_its_percent`: JSON `"segment":0,"total":1,"run":43}`.
 - `test_menu_cinta` (CA4) ampliada: `buildPanel` copia `fsk` y `percent`.
 
-Tamaños: pendiente de la CI del PR.
+Tamaños (`retrobridge.bin`, CI del PR #141, run 48177742652, `806e391`):
+
+| Paquete | Tope (E1 + 24 576) | `806e391` | Frente a `180c470` | Exceso |
+|---|---|---|---|---|
+| `menu-sio` | 1 299 872 B | 1 300 096 B | +320 B | **224 B** |
+| `menu-sio-cinta` | 1 300 288 B | 1 300 496 B | +288 B | **208 B** |
+
+CI 6/6 verde (la CI no comprueba el tope).
 
 ## Next step
 
-Medir tamaños en la CI. Si el margen no alcanza, compensar o pedir decisión al responsable. Después, ver el avance
+El cambio pasa el tope por 224/208 B. Opciones: (a) recortar en otra parte ~224 B; (b) que el responsable suba
+el tope. No fusionar hasta decidir. Después, ver el avance
 en el panel con `tt_river_raid.cas` cuando el responsable autorice grabar la placa.

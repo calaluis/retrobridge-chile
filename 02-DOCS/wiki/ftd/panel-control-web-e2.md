@@ -120,6 +120,26 @@ Diagnóstico `7693975` (por USB, autorizado; el resumen nombra la línea de la t
 - Tamaño de `7693975` (`menu-sio`): 1 299 856 B (+24 560, margen 16 B). Es solo diagnóstico.
 - Decisión del tope +10 %: **pendiente del responsable**. No se amplía nada.
 
+Diagnóstico `da41cb6` (por USB, autorizado; mismo tamaño que `7693975`). El primer resumen (30 s) da el máximo del
+arranque y lo pone a cero. Desde ahí, el máximo es el de la operación:
+
+| Fase | Tarea SIO, captura máx | Líneas de la tarea SIO |
+|---|---|---|
+| Arranque (primer resumen) | 1 034 µs (`cas: deck en el menu`) | 11 |
+| Reposo, más de 3 min | 0 (ninguna línea) | 0 |
+| 5 órdenes web del responsable en D2 (montar, desmontar, montar, desmontar, montar) | **874 µs** (`menu_fetch source=2 path=Bi…`) | 2 |
+| Navegación | no medible por USB (requiere el 65XE por SIO) | — |
+
+- Con órdenes web, el máximo de la tarea SIO (874 µs) queda por debajo del de E1 (943–952 µs). Pero la cifra de E1
+  incluye su arranque: no hay medida de E1 sin arranque. **Comparación no equivalente**; decisión del responsable.
+- Cada orden dio un `web_op` con su propio ticket (`.1` a `.5`), `result=done`, y los registros llevan solo el nombre
+  (`path=Bilbo.atr`, H3).
+- Montar en D2 vacía no pide confirmación: es lo previsto (plan, «Confirmación cuando se reemplaza una imagen…»).
+- UI-1a (token incorrecto), UI-1b («Cancelar» al reemplazar) y UI-1c (doble clic): sin línea propia en la consola. No
+  se comprueban con este registro.
+- Los dos diagnósticos (`7693975`, `da41cb6`) cambian lo que muestra `/logs`. Antes de fusionar hay que decidir si se
+  quitan.
+
 UI-1e en el simulador con la página de `d93a0f3`: (A) recarga a mitad de una orden: retoma por `rid` y dice «Hecho»;
 (B) la FujiNet se reinicia (registro borrado) con ticket: «Resultado ya no disponible…», un solo POST; (C) sin ticket
 y registro borrado: «No se sabe si la orden llegó a la FujiNet…», ningún POST nuevo.

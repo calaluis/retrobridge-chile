@@ -73,7 +73,8 @@ Línea de estado de `/logs`, exportada por el responsable con su token:
 - **Comprobado:** el exceso. **No comprobado:** la causa. Las dos sesiones no hicieron lo mismo (E2 con órdenes web
   y líneas `web_op`), y una captura mide cuánto tarda la tarea SIO en dejar una línea de registro.
 - `serve` no espera: `take` y ahora `answer` (N2 H2) usan `lock(0)`.
-- Sin medida de `c1ddb53` ni de las correcciones N2. Decisión del exceso: **pendiente del responsable**.
+- Medidas en reposo de `d93a0f3` y del diagnóstico `7693975`: abajo, en «Medición N2». Decisión del exceso:
+  **pendiente del responsable**.
 
 ### UI-1 por punto
 
@@ -98,6 +99,26 @@ Línea de estado de `/logs`, exportada por el responsable con su token:
   Pero `0c85363` con `restored=0` (como E1) también dio 1 125 µs. Con una sola muestra de E1 no se puede separar
   variación de causa: falta E1 en la misma placa, varios arranques.
 - El código de captura (`line_capture.cpp`, `redactor.cpp`) no cambió desde E1.
+
+E1 en la misma placa y el mismo estado (`3e42a46` por USB, autorizado, 5 arranques): 943, 952, 947, 947 y 947 µs,
+10 líneas. E2 `d93a0f3`, segunda serie de 5: 1 066–1 106 µs, 11 líneas. Diferencia estable de +12–16 %.
+
+Diagnóstico `7693975` (por USB, autorizado; el resumen nombra la línea de la tarea SIO que fijó el máximo), 6 arranques:
+1 119, 1 054, 1 112, 1 145, 1 144 y 1 112 µs. **En los 6, la línea más lenta es la primera de la tarea SIO**:
+`cas: deck en el menu (puertas cerradas)`, a ~1,77 s del arranque.
+
+- La línea siguiente de la tarea SIO (`cas: sin M3a…`, más larga, mismo camino) sale 4 ms después y no fija el
+  máximo. El coste está en la **primera** captura de la tarea SIO, no en el texto.
+- Espera del cerrojo del anillo: 2 µs en E2 (8–9 µs en E1). No hay contención en el anillo.
+- En E2 esa primera línea coincide con el final de `app_main` en el otro núcleo: sale antes que `app_main stack`
+  (1 768 frente a 1 767 ms, orden cruzado). En E1 salía después (1 744 y 1 749 ms). E2 hace más trabajo en
+  `app_main` tras crear la tarea SIO.
+- **Causa probable (no demostrada):** primera ejecución en frío del formateo y la redacción en el núcleo 1 (caché de
+  flash vacía), mientras el núcleo 0 todavía arranca y usa el mismo bus de flash. Es un coste de arranque, una vez.
+- **No medido:** la captura máxima de la tarea SIO **después** del arranque (reposo, navegación, órdenes). La medida
+  actual solo guarda un máximo desde el encendido, y ese máximo lo fija el arranque.
+- Tamaño de `7693975` (`menu-sio`): 1 299 856 B (+24 560, margen 16 B). Es solo diagnóstico.
+- Decisión del tope +10 %: **pendiente del responsable**. No se amplía nada.
 
 UI-1e en el simulador con la página de `d93a0f3`: (A) recarga a mitad de una orden: retoma por `rid` y dice «Hecho»;
 (B) la FujiNet se reinicia (registro borrado) con ticket: «Resultado ya no disponible…», un solo POST; (C) sin ticket

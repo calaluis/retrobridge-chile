@@ -46,3 +46,12 @@ Detalle: `02-DOCS/raw/worklog/2026-12-07-panel-web-e1.md`.
   web; ante la duda se rechaza, nunca se bloquea el SIO. El MOTOR no cuenta como actividad.
 
 Detalle: `02-DOCS/raw/worklog/2026-12-08-panel-web-e2.md`.
+
+## 2026-12-08 — avance de cinta FSK en el panel (PR #141)
+
+- El responsable amplía sólo el presupuesto acumulado de flash: de +24 KiB a +25 KiB (25 600 B) frente a E1,
+  para el avance FSK. Medido: `menu-sio` 1 300 096 B (margen 800 B), `menu-sio-cinta` 1 300 496 B (margen 816 B).
+- RAM, IRAM (+0) y restricciones eléctricas sin cambio. Sin recortar funciones existentes.
+- Sin grabar la placa ni fusionar todavía. El harness no se sincroniza en este PR.
+
+Detalle: `02-DOCS/wiki/ftd/panel-cinta-fsk-avance.md`.

@@ -36,7 +36,7 @@ puertas H4/M3a/DATA-IN; GPIO. Sin IRAM_ATTR.
 - [x] RED: 5 pruebas nuevas no compilan sin los miembros (`test_panel_state.cpp`: falta `Tape::fsk`).
 - [x] GREEN: 128/128 pruebas de host (`ctest --test-dir build/host-t0 -j8`).
 - [x] Mutante: `* 99u` en lugar de `* 100u` en `runPercent()` hace fallar `test_rb_cassette_player`.
-- [ ] Tamaños de imagen: medidos, **fuera del tope** (ver Evidence). Falta compensar o decisión del responsable.
+- [x] Tamaños de imagen: dentro del tope de +25 KiB autorizado por el responsable el 2026-12-08 (ver Evidence).
 - [ ] Ver en la placa (requiere autorización del responsable para grabar).
 
 ## Evidence
@@ -54,15 +54,25 @@ Pruebas nuevas:
 
 Tamaños (`retrobridge.bin`, CI del PR #141, run 48177742652, `806e391`):
 
-| Paquete | Tope (E1 + 24 576) | `806e391` | Frente a `180c470` | Exceso |
+| Paquete | Tope nuevo (E1 + 25 600) | `806e391` | Frente a `180c470` | Margen |
 |---|---|---|---|---|
-| `menu-sio` | 1 299 872 B | 1 300 096 B | +320 B | **224 B** |
-| `menu-sio-cinta` | 1 300 288 B | 1 300 496 B | +288 B | **208 B** |
+| `menu-sio` | 1 300 896 B | 1 300 096 B | +320 B | 800 B |
+| `menu-sio-cinta` | 1 301 312 B | 1 300 496 B | +288 B | 816 B |
+
+Con el tope anterior (+24 576 B) se pasaba por 224 B y 208 B.
+
+## Decisión del responsable (2026-12-08)
+
+- Se amplía sólo el presupuesto acumulado de flash: de 24 a 25 KiB (25 600 B) frente a E1, para el avance FSK
+  de este PR.
+- RAM, IRAM (+0) y restricciones eléctricas sin cambio.
+- No se recortan funciones existentes. El harness no se sincroniza en este PR.
+- No grabar la placa ni fusionar todavía.
 
 CI 6/6 verde (la CI no comprueba el tope).
 
 ## Next step
 
-El cambio pasa el tope por 224/208 B. Opciones: (a) recortar en otra parte ~224 B; (b) que el responsable suba
-el tope. No fusionar hasta decidir. Después, ver el avance
+Revisión y aprobación del PR por el responsable. Después, cuando lo autorice, grabar `menu-sio-cinta` y ver el
+avance con `tt_river_raid.cas`. Después, ver el avance
 en el panel con `tt_river_raid.cas` cuando el responsable autorice grabar la placa.

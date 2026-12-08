@@ -650,7 +650,7 @@ void sioTask(void*)
         notePhase(rb::menusio::LoopPhase::Step, phaseStart);
         // E2 T3: D1 not the menu, or the motor on, while the 65XE is on: a program runs or may.
         g_gate.onLoop(g_station->menuOnD1(), g_motor != nullptr && g_motor->on(),
-                      g_station->stats().menuCommands.load(std::memory_order_relaxed));
+                      g_station->stats().menuCommands);
         {
             // Issue #125: what the Atari sees as "EL HOST NO RESPONDE", said when it happens.
             static uint32_t sendFailuresSeen = 0;
@@ -736,7 +736,7 @@ void sioTask(void*)
                     g_station->returnToMenu();  // ready before the next power-on reads D1; drives kept
                     poweredOnUs = 0;
                     g_atariOff = true;  // the arbiter gives DATA IN back to the disk (rule 3)
-                    g_gate.onPower(false, g_station->stats().menuCommands.load(std::memory_order_relaxed));
+                    g_gate.onPower(false, g_station->stats().menuCommands);
                     ESP_LOGI(kTag, "65XE off at %lld ms (SIO +5V %d mV): D1 back to the menu, D1-D8 kept",
                              msOf(now), sioMv);
                     break;
@@ -744,7 +744,7 @@ void sioTask(void*)
                     poweredOnUs = now;
                     g_atariOff = false;
                     // E2 T3: D1 is the menu at power-on (returned at power-off); InMenu once the menu speaks.
-                    g_gate.onPower(true, g_station->stats().menuCommands.load(std::memory_order_relaxed));
+                    g_gate.onPower(true, g_station->stats().menuCommands);
                     framesAtPowerOn = framesSoFar();
                     g_loopDiag.poweredOn();
                     ESP_LOGI(kTag, "65XE on at %lld ms (SIO +5V %d mV)", msOf(now), sioMv);

@@ -20,6 +20,11 @@ void CassettePlayer::load(TapeSource& source, rb::core::Span<const CasSegment> s
         n = 0;
     }
     cutsTotal_ = 0;
+    totalMs_ = 0;
+    for (const CasSegment& s : segments) {
+        totalMs_ += s.ms;
+    }
+    doneMs_ = 0;
     segment_ = 0;
     enterSegment();
 }
@@ -29,6 +34,8 @@ void CassettePlayer::unload(WaveOut& wave) noexcept
     cutFsk(wave);
     source_ = nullptr;
     segments_ = {};
+    totalMs_ = 0;
+    doneMs_ = 0;
     segment_ = 0;
     enterSegment();
 }
@@ -37,8 +44,27 @@ void CassettePlayer::rewind(WaveOut& wave) noexcept
 {
     cutFsk(wave);
     sentBaud_ = 0;
+    doneMs_ = 0;
     segment_ = 0;
     enterSegment();
+}
+
+uint32_t CassettePlayer::elapsedMs() const noexcept
+{
+    if (!loaded() || atEnd()) {
+        return totalMs_;
+    }
+    const CasSegment& s = segments_[segment_];
+    uint64_t us = phaseUs_;  // in the gap
+    if (phase_ == PlayerPhase::Bytes) {
+        us = uint64_t{s.gapMs} * 1000u + uint64_t{sentInRecord_} * 10000000u / s.baud;
+    } else if (phase_ == PlayerPhase::FskWait) {
+        us = uint64_t{s.gapMs} * 1000u;
+    } else if (phase_ == PlayerPhase::FskPlay || phase_ == PlayerPhase::FskDrain) {
+        us = uint64_t{s.gapMs} * 1000u + (lastNowUs_ - signalAtUs_);
+    }
+    const uint64_t ms = us / 1000u;
+    return doneMs_ + static_cast<uint32_t>(ms < s.ms ? ms : s.ms);
 }
 
 uint32_t CassettePlayer::runPercent() const noexcept
@@ -84,6 +110,7 @@ void CassettePlayer::nextSegment() noexcept
     const uint64_t carry = budgetUs_;
     const bool preloaded = preloaded_;
     preloaded_ = false;
+    doneMs_ += segments_[segment_].ms;
     ++segment_;
     enterSegment();
     budgetUs_ = carry;           // leftover tape time goes on into the next segment
@@ -199,6 +226,7 @@ void CassettePlayer::tick(uint64_t nowUs, const MotorIn& motor, ByteOut& bytes, 
                 return;
             }
             wave_.reset();
+            signalAtUs_ = lastNowUs_;
             cutsAtStart_ = wave.cuts();
             phase_ = PlayerPhase::FskPlay;
             continue;

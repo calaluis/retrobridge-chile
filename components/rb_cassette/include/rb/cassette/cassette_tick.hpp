@@ -68,6 +68,12 @@ public:
         (void)total;
         (void)run;
     }
+    // panel-cinta-tiempo: CassettePlayer::elapsedMs() and totalMs(), right after position().
+    virtual void time(uint32_t atMs, uint32_t lenMs) noexcept
+    {
+        (void)atMs;
+        (void)lenMs;
+    }
 
 protected:
     ~EndSink() = default;

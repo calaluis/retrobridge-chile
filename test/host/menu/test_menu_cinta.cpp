@@ -284,6 +284,11 @@ void test_c_mounts_the_tape_and_the_c_line_shows_it()
         rb::menusio::buildPanel(state, *rig.controller, in);
         TEST_ASSERT_TRUE(state.tape.fsk);
         TEST_ASSERT_EQUAL_UINT32(43, state.tape.percent);
+        in.tapeAt.atMs = 12345;  // panel-cinta-tiempo: the time as read
+        in.tapeAt.lenMs = 280500;
+        rb::menusio::buildPanel(state, *rig.controller, in);
+        TEST_ASSERT_EQUAL_UINT32(12345, state.tape.atMs);
+        TEST_ASSERT_EQUAL_UINT32(280500, state.tape.lenMs);
         TEST_ASSERT_FALSE(state.drives[0].present);
         in.tapeOnMenu = false;
         rb::menusio::buildPanel(state, *rig.controller, in);

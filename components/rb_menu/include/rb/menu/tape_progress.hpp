@@ -28,7 +28,16 @@ public:
         uint32_t total;
         bool fsk = false;      // panel-cinta-fsk: an FSK run plays at `segment`
         uint32_t percent = 0;  // its share handed to the output, 0..100
+        uint32_t atMs = 0;     // panel-cinta-tiempo: time played
+        uint32_t lenMs = 0;    // the tape's length (0: none)
     };
+    // panel-cinta-tiempo: display only; the length changes only with the tape, so the two words may come from
+    // two ticks without harm.
+    void publishTime(uint32_t atMs, uint32_t lenMs) noexcept
+    {
+        at_.store(atMs, std::memory_order_release);
+        len_.store(lenMs, std::memory_order_release);
+    }
     // panel-cinta-fsk: `run` is the FSK run's percent (above 100: 100), or 0xff for none. It goes in a second word
     // with its segment, and is read only with the same segment: never the percent of one segment on another.
     void publishPosition(uint32_t segment, uint32_t total, uint32_t run = 0xff) noexcept
@@ -46,6 +55,8 @@ public:
         Position p{word >> 16, word & 0xffffu};
         p.fsk = (run >> 8) == p.segment && (run & 0xffu) != 0xffu;
         p.percent = p.fsk ? (run & 0xffu) : 0;
+        p.atMs = at_.load(std::memory_order_acquire);
+        p.lenMs = len_.load(std::memory_order_acquire);
         return p;
     }
 
@@ -53,6 +64,8 @@ private:
     std::atomic<bool> ended_{false};
     std::atomic<uint32_t> position_{0};
     std::atomic<uint32_t> run_{0xff};
+    std::atomic<uint32_t> at_{0};
+    std::atomic<uint32_t> len_{0};
 };
 
 #ifndef ESP_PLATFORM

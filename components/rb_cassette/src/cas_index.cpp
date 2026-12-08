@@ -24,6 +24,23 @@ CasIndexResult fail(CasStatus status) noexcept
 {
     return CasIndexResult{status, 0};
 }
+// panel-cinta-tiempo: the sum of a chunk's 16-bit values (its signal, in 100 us units). False on a read error.
+bool sumValues(TapeSource& source, uint32_t at, uint32_t length, uint64_t& units) noexcept
+{
+    uint8_t buffer[64];
+    while (length > 0) {
+        const uint32_t n = length < sizeof buffer ? length : sizeof buffer;
+        if (!source.read(at, rb::core::Span<uint8_t>(buffer, n))) {
+            return false;
+        }
+        for (uint32_t i = 0; i + 1 < n; i += 2) {
+            units += le16(buffer + i);
+        }
+        at += n;
+        length -= n;
+    }
+    return true;
+}
 
 }  // namespace
 
@@ -37,6 +54,7 @@ CasIndexResult CasIndex::build(TapeSource& source, rb::core::Span<CasSegment> ou
     uint32_t baud = kDefaultBaud;
     bool playable = false;      // a record or an fsk run with bytes
     bool lastWasFsk = false;    // the previous chunk was `fsk ` (a zero-gap one may join it)
+    uint64_t runUnits = 0;      // the current run's values, in 100 us units
     uint32_t at = 0;
     while (at < size) {
         if (size - at < kHeaderSize) {
@@ -73,15 +91,22 @@ CasIndexResult CasIndex::build(TapeSource& source, rb::core::Span<CasSegment> ou
             segment.offset = body;
             segment.length = length;
             segment.baud = baud;
+            segment.ms = aux + static_cast<uint32_t>((uint64_t{length} * 10000u + baud / 2u) / baud);
             playable = playable || length > 0;
         } else if (isFsk) {
             if ((length & 1u) != 0) {
                 return fail(CasStatus::Invalid);  // durations are whole 16-bit values
             }
+            uint64_t units = 0;
+            if (!sumValues(source, body, length, units)) {
+                return fail(CasStatus::ReadError);
+            }
             CasSegment* run = count > 0 ? &out[count - 1] : nullptr;
             if (lastWasFsk && aux == 0 && run != nullptr && run->chunks < kMaxRunChunks) {
                 ++run->chunks;  // a continuation of the same waveform
                 run->length += length;
+                runUnits += units;
+                run->ms = run->gapMs + static_cast<uint32_t>((runUnits + 5u) / 10u);
             } else {
                 if (count == out.size()) {
                     return fail(CasStatus::Full);
@@ -94,6 +119,8 @@ CasIndexResult CasIndex::build(TapeSource& source, rb::core::Span<CasSegment> ou
                 segment.offset = at;
                 segment.length = length;
                 segment.baud = baud;
+                runUnits = units;
+                segment.ms = aux + static_cast<uint32_t>((runUnits + 5u) / 10u);
             }
             playable = playable || length > 0;
         } else if (isPwm(header)) {

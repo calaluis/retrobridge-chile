@@ -99,6 +99,12 @@ std::size_t formatState(const PanelState& s, const Redactor& redactor, char* out
             o.raw(",\"run\":");
             o.number(s.tape.percent);
         }
+        if (s.tape.lenMs != 0) {
+            o.raw(",\"at\":");
+            o.number(s.tape.atMs);
+            o.raw(",\"len\":");
+            o.number(s.tape.lenMs);
+        }
         o.raw("}");
     }
     o.raw("}");

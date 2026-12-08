@@ -587,6 +587,17 @@ void test_tape_position_travels_as_one_word()
     TEST_ASSERT_TRUE(progress.ended());
 }
 
+// panel-cinta-tiempo: the time played and the tape's length, in ms, for the panel.
+void test_play_time_travels()
+{
+    rb::host::TapeProgress progress;
+    TEST_ASSERT_EQUAL_UINT32(0, progress.position().lenMs);
+    progress.publishTime(12345, 280500);
+    const rb::host::TapeProgress::Position p = progress.position();
+    TEST_ASSERT_EQUAL_UINT32(12345, p.atMs);
+    TEST_ASSERT_EQUAL_UINT32(280500, p.lenMs);
+}
+
 // panel-cinta-fsk: the share of the FSK run travels with its segment, so a reader never puts the percent of one
 // segment on another; no run (kNoRun) or another segment's percent reads as no run.
 void test_run_percent_travels_with_its_segment()
@@ -634,5 +645,6 @@ int main(void)
     RUN_TEST(test_a_published_end_goes_back_to_false);
     RUN_TEST(test_tape_position_travels_as_one_word);
     RUN_TEST(test_run_percent_travels_with_its_segment);
+    RUN_TEST(test_play_time_travels);
     return UNITY_END();
 }

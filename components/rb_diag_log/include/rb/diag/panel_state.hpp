@@ -32,6 +32,8 @@ struct PanelState {
         uint16_t total;
         bool fsk;         // panel-cinta-fsk: an FSK run plays at `segment`
         uint8_t percent;  // its share handed to the output, 0..100
+        uint32_t atMs;    // panel-cinta-tiempo: time played
+        uint32_t lenMs;   // the tape's length (0: none)
     };
 
     char package[24];  // "menu-sio" or "menu-sio-cinta"

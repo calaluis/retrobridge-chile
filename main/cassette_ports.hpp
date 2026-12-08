@@ -31,6 +31,7 @@ public:
     explicit ProgressSink(rb::host::TapeProgress& progress) noexcept : progress_(progress) {}
     void publish(bool ended) noexcept override;
     void position(uint32_t segment, uint32_t total, uint32_t run) noexcept override;
+    void time(uint32_t atMs, uint32_t lenMs) noexcept override { progress_.publishTime(atMs, lenMs); }
 
 private:
     rb::host::TapeProgress& progress_;

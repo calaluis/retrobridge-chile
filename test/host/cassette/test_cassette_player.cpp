@@ -584,6 +584,46 @@ void test_run_percent_is_none_on_records()
     TEST_ASSERT_EQUAL_UINT32(CassettePlayer::kNoRun, rig.player.runPercent());
 }
 
+// panel-cinta-tiempo: the time the tape has played and its whole length, in ms. A record counts its gap and
+// the bytes sent; a run its gap and the real time since its signal started (never past its length).
+void test_play_time_follows_the_tape()
+{
+    Rig rig(fuji() + chunk("data", 10, {1, 2}) + chunk("fsk ", 20, values({3, 5, 7})));
+    TEST_ASSERT_EQUAL_UINT32(43 + 22, rig.player.totalMs());  // 10 + 33.3; 20 + 1.5
+    TEST_ASSERT_EQUAL_UINT32(0, rig.player.elapsedMs());
+    rig.advance(5000);
+    TEST_ASSERT_EQUAL_UINT32(5, rig.player.elapsedMs());  // half the gap
+    for (int i = 0; i < 200 && rig.player.segment() == 0; ++i) {
+        rig.advance(1000);
+    }
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.segment());
+    TEST_ASSERT_TRUE(rig.player.elapsedMs() >= 43 && rig.player.elapsedMs() < 43 + 20);
+    for (int i = 0; i < 200 && rig.player.phase() == PlayerPhase::Gap; ++i) {
+        rig.advance(1000);
+    }
+    TEST_ASSERT_TRUE(rig.player.elapsedMs() >= 63 && rig.player.elapsedMs() <= 65);
+    rig.wave.pending = 0;
+    rig.advance(1000);
+    TEST_ASSERT_TRUE(rig.player.atEnd());
+    TEST_ASSERT_EQUAL_UINT32(65, rig.player.elapsedMs());
+}
+
+// A run's time is real time since its signal started, held at its length; a replay goes back to its start.
+void test_play_time_of_a_run_and_its_replay()
+{
+    Rig rig(fuji() + chunk("fsk ", 0, values({100, 100})));
+    TEST_ASSERT_EQUAL_UINT32(20, rig.player.totalMs());
+    rig.advance(1);  // the signal starts
+    rig.advance(5000);
+    TEST_ASSERT_EQUAL_UINT32(5, rig.player.elapsedMs());
+    rig.advance(30000);
+    TEST_ASSERT_EQUAL_UINT32(20, rig.player.elapsedMs());  // the output still plays: never past the run
+    rig.motor.motor = false;
+    rig.advance(1000);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.fskRestarts());
+    TEST_ASSERT_EQUAL_UINT32(0, rig.player.elapsedMs());
+}
+
 // A full queue loses nothing: refused portions are pushed again, in order.
 void test_full_wave_queue_loses_nothing()
 {
@@ -1594,6 +1634,8 @@ int main()
     RUN_TEST(test_run_percent_follows_the_values_handed_out);
     RUN_TEST(test_run_percent_starts_again_on_a_replay);
     RUN_TEST(test_run_percent_is_none_on_records);
+    RUN_TEST(test_play_time_follows_the_tape);
+    RUN_TEST(test_play_time_of_a_run_and_its_replay);
     RUN_TEST(test_run_percent_counts_only_what_the_output_took);
     RUN_TEST(test_full_wave_queue_loses_nothing);
     RUN_TEST(test_motor_drop_in_a_run_stops_and_replays_it);

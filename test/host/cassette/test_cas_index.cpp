@@ -115,6 +115,21 @@ void test_records_default_to_600_baud()
     TEST_ASSERT_EQUAL_UINT32(12 + 8 + 132 + 8, g_table[1].offset);
 }
 
+// panel-cinta-tiempo: each segment knows how long it plays, gap included: a record is 10 bits per byte at its
+// rate, a run is the sum of its values (100 us each), chunks joined into one run add up. Rounded to the ms.
+void test_segments_know_their_play_time()
+{
+    const Bytes file = fuji() + data(20000, record(0x55)) + baud(800) + data(250, Bytes(3, 1)) + fsk(1500, pulses()) +
+                       fsk(0, pulses()) + fsk(7, Bytes{0x05, 0x00});
+    const CasIndexResult result = index(file);
+    assertStatus(CasStatus::Ok, result);
+    TEST_ASSERT_EQUAL_UINT32(4, result.count);
+    TEST_ASSERT_EQUAL_UINT32(20000 + 2200, g_table[0].ms);  // 132 bytes at 600 baud
+    TEST_ASSERT_EQUAL_UINT32(250 + 38, g_table[1].ms);      // 3 bytes at 800 baud: 37.5 ms
+    TEST_ASSERT_EQUAL_UINT32(1500 + 10, g_table[2].ms);     // (16 + 32) * 2 values: 9.6 ms
+    TEST_ASSERT_EQUAL_UINT32(7 + 1, g_table[3].ms);         // 5 * 100 us: 0.5 ms
+}
+
 void test_baud_chunks_set_the_rate_of_following_records()
 {
     const Bytes file = fuji() + data(10, record(1)) + baud(800) + data(20, record(2)) + baud(750) + data(30, record(3));
@@ -337,6 +352,7 @@ int main(void)
     RUN_TEST(test_records_default_to_600_baud);
     RUN_TEST(test_baud_chunks_set_the_rate_of_following_records);
     RUN_TEST(test_fsk_chunk_is_a_run);
+    RUN_TEST(test_segments_know_their_play_time);
     RUN_TEST(test_zero_gap_fsk_chunks_join_one_run);
     RUN_TEST(test_other_chunk_ends_a_run);
     RUN_TEST(test_run_stops_at_64_chunks);

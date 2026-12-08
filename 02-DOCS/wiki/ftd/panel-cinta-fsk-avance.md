@@ -41,6 +41,9 @@ puertas H4/M3a/DATA-IN; GPIO. Sin IRAM_ATTR.
 - [x] N2 (PR #141): `runPercent()` usaba `valueAt_` (valores preparados), que avanza antes de que `WaveOut`
   acepte la porción. Corregido (`fd7ba1c`): RED (esperado 40, daba 100), GREEN 128/128, mutante sin la resta
   del valor a medias falla (40 esperado, 60).
+- [x] Grabado en la placa (2026-12-08, autorizado por el responsable: «sí, adelante»): `menu-sio-cinta` `fd7ba1c`,
+  artefacto CI 16224983853 (run 48180164967), `firmware_package.py verify` todo OK, SHA256SUMS OK; `write_flash`
+  3/3 y `verify_flash` 3/3 por COM3 a 115200, sin `erase_flash`, NVS sin tocar. Antes: `f3f2c12`.
 - [ ] Ver en la placa (requiere autorización del responsable para grabar).
 
 ## Evidence

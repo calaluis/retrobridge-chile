@@ -149,6 +149,9 @@ public:
     void onLoop(bool menuOnD1, bool motorOn, uint32_t menuCommands) noexcept
     {
         menuNow_ = menuCommands;
+        if (off_ && menuCommands != menuAtPower_) {
+            lost_ = true;  // N2 H1: the 65XE speaks on the SIO before a sample saw it on (MOTOR: unreliable off)
+        }
         if (powerSeen_ && !off_ && (!menuOnD1 || motorOn)) {
             other_ = true;
         }

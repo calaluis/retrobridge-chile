@@ -550,6 +550,27 @@ void test_an_order_after_an_unsampled_power_on_is_refused()
     TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);  // not rewound
 }
 
+// N2 H1 (incremental, residual): the 65XE is switched on inside the 100 ms an Off state stays current. Until
+// it uses the SIO or the MOTOR nothing it read can change, so an order still acts as with the 65XE off; its
+// first menu command before the next +5 V sample makes the state unknown until the power-on event. (The MOTOR
+// read is not trusted while off: test_the_atari_state_tracker.)
+void test_the_atari_speaking_while_off_makes_the_state_unknown()
+{
+    using rb::host::AtariState;
+    rb::host::AtariStateTracker gate;
+    gate.onRead(true, 0);
+    gate.onPower(false, 7);
+    gate.onTick(20000);
+    gate.onLoop(true, false, 7);  // switched on, silent: as off
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
+    gate.onLoop(true, false, 8);  // its first menu command, before any sample sees the +5 V
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
+    gate.onRead(true, 50000);
+    gate.onPower(true, 8);
+    gate.onLoop(true, false, 9);
+    TEST_ASSERT_TRUE(gate.atariState() == AtariState::InMenu);  // the power-on event: known again
+}
+
 // E2 T3: the 65XE state, as the SIO task tells it.
 void test_the_atari_state_tracker()
 {
@@ -734,6 +755,7 @@ int main(void)
     RUN_TEST(test_the_atari_state_is_unknown_while_the_power_cannot_be_read);
     RUN_TEST(test_the_atari_state_is_unknown_without_recent_samples);
     RUN_TEST(test_an_order_after_an_unsampled_power_on_is_refused);
+    RUN_TEST(test_the_atari_speaking_while_off_makes_the_state_unknown);
     RUN_TEST(test_the_mailbox_rewind_with_motor_turning_on_is_refused);
     RUN_TEST(test_the_mailbox_waits_for_the_menus_operation);
     RUN_TEST(test_a_full_mailbox_refuses);

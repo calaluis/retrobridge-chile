@@ -78,7 +78,16 @@ Referencia de aceptación (se conserva, responsable 2026-12-08): E1 937 µs; top
 **Final `f3f2c12`** (optimización `f1c4b49`, sin diagnósticos; mismo instrumento que la referencia E1; USB, SIO
 desconectado, 65XE apagado, D1 y D2 con imagen; autorizado): 7 arranques, resumen de los 30 s: 594, 597, 639, 651, 657,
 660 y 663 µs, 12 líneas. **Dentro del tope en 7 de 7** (máx 663 µs, −29 % frente a 937). Operación (navegación por
-SIO) no medida. Detalle de la investigación: «Medición N2», abajo. Aceptación: **pendiente del responsable**.
+SIO) no medida. Detalle de la investigación: «Medición N2», abajo.
+
+- **Aceptado por el responsable (2026-12-08):** el criterio de rendimiento SIO durante el arranque del paquete final
+  `f3f2c12`. Margen de tamaño: **80 B** en los dos paquetes (+24 496 de 24 576).
+- **La medición no excluye tiempos:** el instrumento (`line_capture`, `redactor`, `log_ring`) no tiene ninguna
+  diferencia frente a E1 `3e42a46`. `f1c4b49` solo retrasa el momento de las dos líneas del deck: siguen saliendo en
+  cada arranque (7 de 7) y se miden igual; la tarea SIO deja 12 líneas en `b677e01`, `da41cb6`, `f1c4b49` y `f3f2c12`.
+  El deck se aplica en el mismo punto que antes. La métrica mide la captura de cada línea, no el resto del bucle SIO
+  (igual que en E1).
+- Evidencia cruda: [`2026-12-08-banco-tarea-sio-e1-e2.md`](../../raw/2026-12-08-banco-tarea-sio-e1-e2.md).
 
 - **Comprobado:** el exceso. **No comprobado:** la causa. Las dos sesiones no hicieron lo mismo (E2 con órdenes web
   y líneas `web_op`), y una captura mide cuánto tarda la tarea SIO en dejar una línea de registro.

@@ -89,6 +89,24 @@ SIO) no medida. Detalle de la investigación: «Medición N2», abajo.
   (igual que en E1).
 - Evidencia cruda: [`2026-12-08-banco-tarea-sio-e1-e2.md`](../../raw/2026-12-08-banco-tarea-sio-e1-e2.md).
 
+**Operación en el 65XE con `f3f2c12`** (SIO conectado y 65XE encendido por el responsable, 2026-12-08; registro
+exportado de `/logs` a 2 332 s):
+
+| Momento | Tarea SIO, captura máx | Líneas de la tarea SIO |
+|---|---|---|
+| Arranque (30 s) | 663 µs | 12 |
+| 65XE encendido, menú (1 620 s) | 853 µs | 16 |
+| Montar y desmontar D2 desde el menú, arrancar `Congo Bongo.atr` con A, apagar y encender (2 070 s) | 898 µs | 47 |
+| Navegar la fuente TNFS 2 y traer un `.ATR` de 133 136 B (2 100 s) | **1 511 µs** | 54 |
+
+- **En operación la tarea SIO supera el tope de 1 030,7 µs**, durante la navegación y la descarga por TNFS desde el menú
+  del 65XE. Sin diagnóstico no se sabe qué línea lo fijó. La aceptación del responsable cubre solo el arranque.
+- **No hay medida de E1 en operación** con el 65XE: la comparación en operación sigue pendiente.
+- Funciona: montar y desmontar D2 desde el menú, arrancar la imagen de D1 con A, apagar el 65XE con D1 de vuelta al
+  menú y D1–D8 conservadas. 0 descartadas, 0 cortadas.
+- La razón de reinicio `OtherWatchdog` sale en cada reinicio por RTS desde el USB (también en E1 `b677e01`): no es un fallo.
+- UI-1f (pausa con un programa corriendo): no hay captura del panel. **Pendiente.**
+
 - **Comprobado:** el exceso. **No comprobado:** la causa. Las dos sesiones no hicieron lo mismo (E2 con órdenes web
   y líneas `web_op`), y una captura mide cuánto tarda la tarea SIO en dejar una línea de registro.
 - `serve` no espera: `take` y ahora `answer` (N2 H2) usan `lock(0)`.

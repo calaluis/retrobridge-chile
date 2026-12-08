@@ -91,7 +91,7 @@ if(r.status===429)throw new Error("Bloqueado 60 s por intentos fallidos");
 if(!r.ok)throw new Error("HTTP "+r.status);return r}
 function ic(id){const s=$("tpl-i").cloneNode(true);s.removeAttribute("id");s.firstChild.setAttribute("href","#"+id);return s}
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
-function showLogin(m){tok="";gen++;try{sessionStorage.removeItem("rbtok")}catch(_){}$("app").hidden=true;$("login").hidden=false;
+function showLogin(m){tok="";gen++;try{sessionStorage.removeItem("rbtok");sessionStorage.removeItem("rbwtok")}catch(_){}$("app").hidden=true;$("login").hidden=false;
 $("lmsg").textContent=m;$("tok").value="";$("tok").focus();conn()}
 function logout(m){showLogin(m)}
 function showApp(){$("login").hidden=true;$("app").hidden=false;conn();start()}
@@ -127,6 +127,10 @@ constexpr const char kPanel[] = RB_PAGE_HEAD("RetroBridge panel") RB_SHELL_CSS R
 .crumbs{margin:4px 0 8px;overflow-wrap:anywhere}.crumbs a,.up,.up{display:inline-block;margin:4px 0 8px}.pager{display:flex;gap:8px;margin:4px 0 8px}.pager button{font:inherit;cursor:pointer}.pager button:disabled{opacity:.4;cursor:default}
 .bars{display:inline-flex;align-items:flex-end;gap:2px;height:14px;vertical-align:middle}.bars i{width:4px;background:var(--line);border-radius:1px}
 .bars i:nth-child(1){height:25%}.bars i:nth-child(2){height:50%}.bars i:nth-child(3){height:75%}.bars i:nth-child(4){height:100%}.bars i.on{background:var(--ok)}
+.drv{flex-wrap:wrap}.act{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;flex-basis:100%}.act .lbl{flex-basis:100%}
+.act button,.ub button{font:inherit;cursor:pointer;padding:4px 10px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:4px}.act button:disabled{opacity:.4;cursor:default}.ub input{padding:6px;font:inherit;border:1px solid var(--line);border-radius:4px;margin:8px 6px 0 0}
+.drv.hi{outline:2px solid var(--ok)}.msg{padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--mut);border-radius:6px;margin:8px 0}.msg.ok{border-left-color:var(--ok)}.msg.err{border-left-color:var(--err)}.msg.warn{border-left-color:var(--warn)}
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}.dlg .card{max-width:420px;width:100%}
 )CSS" "</style></head><body>" RB_SHELL_SPRITE R"HTML(<div id="view"></div><footer id="foot">RetroBridge</footer>)HTML"
     RB_PAGE_END R"JS(
 const WIFI={connected:["Conectado","ok"],connecting:["Conectando","warn"],no_file:["Sin configurar","warn"],
@@ -144,10 +148,10 @@ function link(v,parts){return "#"+v+parts.map(x=>"/"+encodeURIComponent(x)).join
 function card(lbl,icon,val,cls){const c=el("div","card"),h=el("div","lbl");h.append(ic(icon)," "+lbl);c.append(h,el("div","val "+cls,val));return c}
 function wifiWord(s){return WIFI[s.wifi]||[s.wifi,"warn"]}
 function kind(n){const m=/\.(atr|xex|cas)$/i.exec(n);return m?m[1].toUpperCase():""}
-function drive(d,full){const c=el("div","card drv"+(full?" full":"")),l=el("span","dn");l.append(ic("i-disc"),el("b",null,"D"+d.n+":"));
-const v=el("span","dv",d.present?d.name:"Vac\u00eda");if(d.present&&full&&kind(d.name))v.append(" ",el("span","tag",kind(d.name)));
+function drive(d,full){const c=el("div","card drv"+(full?" full":"")+(hi===d.n?" hi":"")),l=el("span","dn");l.append(ic("i-disc"),el("b",null,"D"+d.n+":"));
+const v=el("span","dv",d.n===1&&st&&st.d1_menu?"Men\u00fa RetroBridge":d.present?d.name:"Vac\u00eda");if(d.present&&full&&kind(d.name))v.append(" ",el("span","tag",kind(d.name)));
 if(d.present&&d.ro)v.append(el("span","ro","solo lectura"));c.append(l,v);return c}
-function tapeCard(t){const c=el("div","card drv"),l=el("span","dn");l.append(ic("i-tape"),el("b",null,"C:"));
+function tapeCard(t){const c=el("div","card drv"+(hi===9?" hi":"")),l=el("span","dn");l.append(ic("i-tape"),el("b",null,"C:"));
 const v=el("span","dv",t.mounted?t.name:"Vac\u00eda");if(t.mounted&&t.total>0)v.append(el("span","ro","bloque "+Math.min(t.segment+1,t.total)+"/"+t.total));
 v.append(el("span","mot"+(t.motor?" on":""),"MOTOR "+(t.motor?"encendido":"apagado")));
 if(!t.plays)v.append(el("span","ro","No se reproduce en este paquete"));c.append(l,v);return c}
@@ -179,16 +183,83 @@ root.append(crumbs);if(r.path.length){const up=el("a","up","\u2191 Subir");up.hr
 const c=el("div","card rows");
 for(const x of e.entries){const row=el("div","row");
 if(x.dir){const a=el("a","go");a.href=link(base[0],base[1].concat(r.path,[x.name]));a.append(ic("i-folder"),el("span","fn",x.name));row.append(a)}
-else{const k=kind(x.name);row.append(ic(k==="CAS"?"i-tape":"i-disc"),el("span","fn",x.name),el("span","tag",k))}c.append(row)}
+else{const k=kind(x.name);row.append(ic(k==="CAS"?"i-tape":"i-disc"),el("span","fn",x.name),el("span","tag",k));const id=key+"/"+x.name;
+if(can()&&k&&(r.src>1||!r.path.length))row.append(btn("Montar en\u2026",!!op,()=>{pick=pick===id?"":id;render()}));c.append(row);if(pick===id)c.append(picker(r,x.name));continue}c.append(row)}
 if(!e.entries.length&&!e.loading&&!e.err)c.append(el("p","note","Carpeta vac\u00eda"));if(c.firstChild)root.append(c);
 root.append(el("p","note",e.loading?(r.src>1?"Cargando\u2026 una carpeta grande del servidor puede tardar hasta 10 s":"Cargando\u2026"):e.err?e.err:e.entries.length?"P\u00e1gina "+(e.page+1)+" \u00b7 "+(e.off[e.page]+1)+"\u2013"+(e.off[e.page]+e.entries.length)+" de "+e.total:"0 de "+e.total));
 if(e.page>0||e.more){const n=el("div","pager"),b=(t,s,ok)=>{const a=el("button",null,t);a.type="button";a.disabled=e.loading||!ok;
 a.onclick=()=>{explore(r.src,r.path,s);window.scrollTo(0,0)};n.append(a)};b("\u00ab Anteriores",-1,e.page>0);b("Siguientes \u00bb",1,e.more);root.append(n)}}
+const RES={atari_busy:["err","Rechazada: un programa corre en el 65XE (o la descarga termin\u00f3 cuando ya no estaba en el men\u00fa). Apaga y enciende el 65XE con D1 en el men\u00fa y repite. Nada cambi\u00f3."],
+atari_unknown:["err","Rechazada: no se sabe qu\u00e9 corre en el 65XE. Apaga y enciende el 65XE con D1 en el men\u00fa y repite. Nada cambi\u00f3."],
+tape_in_use:["err","Rechazada: la cinta est\u00e1 sonando (MOTOR encendido). Det\u00e9n la carga en el 65XE. La cinta no se toc\u00f3."],
+not_found:["err","No se encontr\u00f3: la imagen ya no est\u00e1 en la carpeta. Recarga la carpeta. Nada cambi\u00f3."],
+refused:["err","Rechazada: esa unidad o ese archivo no sirve para esta acci\u00f3n. Nada cambi\u00f3."],
+busy:["err","Ocupada: el men\u00fa o una descarga est\u00e1n en curso. Repite en unos segundos. Nada cambi\u00f3."],
+no_tape:["err","No hay cinta en C:. Nada cambi\u00f3."],unavailable:["err","No disponible en este paquete. Nada cambi\u00f3."],
+failed:["err","Fall\u00f3: no se pudo confirmar. Mira el estado de las unidades: es el que vale."]};
+const HERR={409:"Otra orden est\u00e1 en curso: espera su resultado.",413:"Orden demasiado grande.",414:"Ruta demasiado larga.",
+422:"Esta orden ya se envi\u00f3 con otros datos: no se hizo nada.",429:"Bloqueado 60 s por intentos fallidos.",503:"No disponible ahora (cola ocupada o sin cinta). Nada cambi\u00f3."};
+const GATE={menu:["ok","65XE en el men\u00fa de RetroBridge: se puede montar y desmontar."],off:["ok","65XE apagado: se puede montar y desmontar."],
+running:["warn","Un programa corre en el 65XE. Montar, desmontar y la cinta quedan en pausa hasta apagar y encender el 65XE con D1 en el men\u00fa. \u00abVolver al men\u00fa\u00bb no las desbloquea."],
+unknown:["warn","No se sabe qu\u00e9 corre en el 65XE (estaba encendido antes que la FujiNet). Las acciones quedan en pausa hasta apagarlo y encenderlo con D1 en el men\u00fa."]};
+let wtok="",acts=null,op=null,msg=null,pick="",hi=0,trk=0,ub=null;
+try{op=JSON.parse(sessionStorage.getItem("rbop")||"null")}catch(_){}
+function keep(k,v){try{v?sessionStorage.setItem(k,v):sessionStorage.removeItem(k)}catch(_){}}
+function saveOp(){keep("rbop",op&&JSON.stringify(op))}
+function can(){return !!wtok&&acts===true}
+function paused(){return !st||st.atari==="running"||st.atari==="unknown"}
+function num(o){return o.n?" Orden n.\u00ba "+o.n.split(".")[1]+".":""}
+function btn(t,off,f){const b=el("button",null,t);b.type="button";b.disabled=off;b.onclick=f;return b}
+async function actions(){try{acts=(await (await get("/api/op")).json()).actions===true}catch(_){acts=null}render()}
+function newRid(){const a=new Uint8Array(16);crypto.getRandomValues(a);return Array.from(a,b=>b.toString(16).padStart(2,"0")).join("")}
+function postOp(o){return fetch("/api/op",{method:"POST",cache:"no-store",headers:{"X-RB-Token":tok,"X-RB-Write":wtok,"Content-Type":"application/x-www-form-urlencoded"},body:o.body})}
+async function act(f,label,drv){if(op)return;const b=new URLSearchParams(f);b.set("rid",newRid());
+const o=op={rid:b.get("rid"),body:b.toString(),label,drv,t:Date.now(),n:""};saveOp();msg=null;pick="";render();
+let r=null;try{r=await postOp(o)}catch(_){}
+if(op!==o)return;
+if(!r||r.status===202){if(r)try{o.n=(await r.json()).ticket;saveOp()}catch(_){}track();return}
+const t=await r.text().catch(()=>"");op=null;saveOp();
+if(r.status===403&&/token/.test(t)){wtok="";keep("rbwtok","");if(ub)ub.querySelector("input").value="";msg=["err","Token de escritura incorrecto. Las acciones vuelven a quedar bloqueadas."]}
+else if(r.status===403){acts=false;msg=["err","Acciones no permitidas por la FujiNet. Nada cambi\u00f3."]}
+else msg=["err",HERR[r.status]||"Error HTTP "+r.status+". Nada cambi\u00f3."];render()}
+async function track(){clearTimeout(trk);const o=op;if(!o||!tok)return;let j=null,c=0;
+try{const r=await fetch("/api/op?rid="+o.rid,{headers:{"X-RB-Token":tok},cache:"no-store"});c=r.status;if(c===200)j=await r.json()}catch(_){}
+if(op!==o)return;
+if(j&&j.state==="done"){op=null;saveOp();if(j.result==="done"){msg=["ok","Hecho: "+o.label+"."+num(o)];hi=o.drv;setTimeout(()=>{hi=0;render()},5000);poll()}
+else msg=RES[j.result]||["err","Resultado: "+j.result+"."];render();return}
+if(j&&!o.n){o.n=j.ticket;saveOp()}
+if(c===404){if(!o.n&&Date.now()-o.t<15000)postOp(o).catch(()=>{});
+else{op=null;saveOp();msg=["warn","Resultado ya no disponible (termin\u00f3 hace m\u00e1s de 2 minutos). Mira el estado de las unidades: es el que vale."];render();return}}
+render();trk=setTimeout(track,800)}
+function ask(h,p,ok){return new Promise(res=>{const bg=el("div","dlg"),c=el("div","card"),row=el("div","act"),no=btn("Cancelar",false,()=>end(false)),yes=btn(ok,false,()=>end(true));
+const end=v=>{bg.remove();res(v)};bg.onclick=e=>{if(e.target===bg)end(false)};row.append(no,yes);c.append(el("h3",null,h),el("p",null,p),row);bg.append(c);document.body.append(bg);no.focus()})}
+function banner(root){if(op)root.append(el("p","msg warn","Aplicando\u2026 "+op.label+"."+num(op)+(Date.now()-op.t>15000?" Sin respuesta en 15 s: se sigue consultando. No la repitas: la FujiNet no la hace dos veces.":" Si cierras la p\u00e1gina, la orden se sigue consultando.")));
+else if(msg)root.append(el("p","msg "+msg[0],msg[1]))}
+function unlock(root){if(acts===false){root.append(el("p","msg warn","Acciones apagadas en la FujiNet: falta el archivo retrobridge-diag-escritura.txt en la microSD, o tiene el mismo texto que el token de lectura."));return}
+if(!ub){ub=el("div","card ub");const i=el("input"),b=btn("Desbloquear",false,()=>{const t=i.value.trim();if(!t)return;wtok=t;keep("rbwtok",t);msg=null;render()});
+i.type="password";i.autocomplete="off";i.placeholder="token de escritura";i.setAttribute("aria-label","Token de escritura");i.onkeydown=e=>{if(e.key==="Enter")b.click()};
+ub.append(el("p",null,"Acciones bloqueadas. Para montar, desmontar o rebobinar, escribe el token de escritura (archivo retrobridge-diag-escritura.txt de la microSD)."),i,b)}root.append(ub)}
+function drvActs(c,d){if(!can())return;const a=el("div","act");
+if(d.n===1){if(!st.d1_menu)a.append(btn("Volver al men\u00fa",!!op,async()=>{if(await ask("\u00bfVolver al men\u00fa?","D1 servir\u00e1 el men\u00fa de RetroBridge. El programa actual sigue hasta que apagues y enciendas el 65XE; hasta entonces las acciones siguen en pausa. D2\u2013D8 y C: se conservan.","Volver al men\u00fa"))act({op:"menu"},"D1 al men\u00fa",1)}))}
+else if(d.present)a.append(btn("Desmontar",!!op||paused(),()=>act({op:"unmount",drive:d.n},"desmontar D"+d.n,d.n)));
+if(a.firstChild)c.append(a)}
+function tapeActs(c,t){if(!can()||!t.mounted||!t.plays)return;const a=el("div","act"),off=!!op||paused();
+a.append(btn("Rebobinar",off,()=>act({op:"rewind"},"rebobinar C:",9)),btn("Expulsar",off,async()=>{if(await ask("\u00bfExpulsar C:?","Se saca "+t.name+" de C:. Para volver a usarla hay que montarla otra vez.","Expulsar"))act({op:"eject"},"expulsar C:",9)}));c.append(a)}
+function picker(r,name){const k=kind(name),b=el("div","act"),full="/"+r.path.concat([name]).join("/"),off=paused()||!!op;
+b.append(el("span","lbl","Montar "+name+" en:"));
+if(k==="CAS"){const t=st.tape;if(t&&t.plays)b.append(btn("C: "+(t.mounted?t.name+" \u00b7 se reemplaza":"vac\u00eda"),off,async()=>{
+if(t.mounted&&!await ask("\u00bfMontar "+name+" en C:?","Reemplaza a "+t.name+".","Montar"))return;act({op:"tape",src:r.src,path:full},name+" en C:",9)}));
+else b.append(el("span","lbl","C: no se reproduce en este paquete"))}
+else for(const d of st.drives){if(k==="XEX"&&d.n!==1)continue;const menu=d.n===1&&st.d1_menu,re=d.present&&!menu;
+b.append(btn("D"+d.n+" "+(menu?"men\u00fa \u00b7 arranca al encender":re?d.name+" \u00b7 se reemplaza":"vac\u00eda"),off,async()=>{
+if(re&&!await ask("\u00bfMontar "+name+" en D"+d.n+"?","Reemplaza a "+d.name+". El 65XE la ver\u00e1 la pr\u00f3xima vez que lea D"+d.n+". Se guarda como el men\u00fa (memoria de unidades).","Montar"))return;
+act({op:"mount",drive:d.n,src:r.src,path:full},name+" en D"+d.n,d.n)}))}
+if(paused())b.append(el("span","lbl",(GATE[st.atari]||GATE.unknown)[1]));return b}
 function render(){const r=route(),v=r.v,root=$("view");root.textContent="";seen=false;
 for(const a of nav.querySelectorAll("a[data-v]")){const k=a.dataset.v,off=!st&&!!STAGE[k];
 a.classList.toggle("on",k===v);if(off){a.setAttribute("aria-disabled","true");a.title="Sin datos de la FujiNet"}else{a.removeAttribute("aria-disabled");a.removeAttribute("title")}}
 const titles={panel:"Panel de control",unidades:"Unidades",fuentes:"Fuentes",microsd:"microSD",wifi:"Wi-Fi"};
-root.append(el("h1",null,titles[v]));
+root.append(el("h1",null,titles[v]));banner(root);
 if(!st){ex=null;root.append(el("p","note",err||"Cargando\u2026"));$("foot").textContent="RetroBridge";return}
 const s=st;
 if(v==="panel"){const g=el("div","grid"),w=wifiWord(s);
@@ -196,8 +267,9 @@ g.append(card("Wi-Fi","i-wifi",w[0],w[1]),card("microSD","i-folder",s.sd?"Dispon
 root.append(el("h2",null,"Unidades virtuales"));const d=el("div","grid");for(const x of s.drives)d.append(drive(x,false));root.append(d);
 if("tape"in s){root.append(el("h2",null,"Cinta C:"));root.append(tapeCard(s.tape))}
 root.append(el("h2",null,"Fuentes disponibles"));root.append(sources(s,false))}
-else{root.append(el("p","note","Solo lectura. "+LATER[v]));
-if(v==="unidades"){const d=el("div","grid");for(const x of s.drives)d.append(drive(x,true));root.append(d);if("tape"in s){root.append(el("h2",null,"Cinta C:"));root.append(tapeCard(s.tape))}}
+else{if(v==="unidades"){if(can()){const g=GATE[s.atari]||GATE.unknown;root.append(el("p","msg "+g[0],g[1]))}else unlock(root)}
+else root.append(el("p","note",(can()&&v!=="wifi"?"":"Solo lectura. ")+LATER[v]));
+if(v==="unidades"){const d=el("div","grid");for(const x of s.drives){const c=drive(x,true);drvActs(c,x);d.append(c)}root.append(d);if("tape"in s){root.append(el("h2",null,"Cinta C:"));const c=tapeCard(s.tape);tapeActs(c,s.tape);root.append(c)}}
 if(v==="fuentes"){if(!r.src)root.append(sources(s,true));
 else if(r.src<2||r.src>s.sources.length)root.append(el("p","note","Esa fuente no existe"));
 else explorer(root,r,s.sources[r.src-1])}
@@ -214,7 +286,7 @@ try{j=await (await get("/api/state")).json()}catch(e){x=e}finally{busy=false}
 if(g!==gen){if(tok)poll();return}if(!tok)return;
 if(x){st=null;err=x.message==="HTTP 503"?"Estado no disponible, reintentando":x.message}else{st=j;err=""}
 render();if(!document.hidden)timer=setTimeout(poll,2000)}
-function start(){st=null;err="";ex=null;render();poll()}
+function start(){try{wtok=sessionStorage.getItem("rbwtok")||""}catch(_){}st=null;err="";ex=null;render();poll();actions();if(op)track()}
 function wake(){poll()}
 window.addEventListener("hashchange",render);
 )JS" RB_SHELL_JS "</script></body></html>\n";

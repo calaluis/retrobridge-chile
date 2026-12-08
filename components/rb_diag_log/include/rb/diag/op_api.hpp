@@ -48,8 +48,6 @@ protected:
 class OpApi {
 public:
     static constexpr std::size_t kMaxBody = 1024;  // worst case 835 B (plan 2.4)
-    static constexpr uint32_t kMaxFailures = 5;
-    static constexpr uint64_t kLockoutUs = 60u * 1000u * 1000u;
 
     enum class Config { Enabled, NoToken, BadToken, SameAsRead };
 
@@ -57,7 +55,7 @@ public:
         const char* readToken = nullptr;   // X-RB-Token
         const char* writeToken = nullptr;  // X-RB-Write
         const char* origin = nullptr;
-        const char* host = nullptr;
+        const char* host = nullptr;        // an IPv4 address, optionally with :port (no names: DNS rebinding)
         bool headerTooLong = false;        // a header did not fit the firmware's buffer: refused
         bool peerKnown = false;
         uint32_t peerIpv4 = 0;
@@ -74,7 +72,8 @@ public:
     using Response = DiagApi::Response;
     using FinishLog = void (*)(uint32_t boot, uint32_t ticket, uint8_t op, uint8_t drive, uint8_t result);
 
-    OpApi(const DiagApi& read, OpRegistry& registry, OpSink& sink) noexcept
+    // `read` holds the read token and the one lockout both tokens share.
+    OpApi(DiagApi& read, OpRegistry& registry, OpSink& sink) noexcept
         : read_(read), registry_(registry), sink_(sink)
     {
     }
@@ -102,19 +101,15 @@ public:
 
 private:
     bool writeMatches(const char* token) const noexcept;
-    bool lockedOut(uint64_t nowUs) const noexcept { return nowUs < lockedUntilUs_; }
-    void fail(uint64_t nowUs) noexcept;
     std::size_t viewJson(const OpRegistry::View& view, char* out, std::size_t cap) const noexcept;
 
-    const DiagApi& read_;
+    DiagApi& read_;
     OpRegistry& registry_;
     OpSink& sink_;
     const Redactor* redactor_ = nullptr;
     FinishLog log_ = nullptr;
     char token_[DiagApi::kMaxToken + 1] = {};
     std::size_t tokenLength_ = 0;
-    uint32_t failures_ = 0;
-    uint64_t lockedUntilUs_ = 0;
     bool pending_ = false;
     uint32_t pendingTicket_ = 0;
     uint32_t pendingBox_ = 0;

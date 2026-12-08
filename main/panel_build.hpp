@@ -22,6 +22,8 @@ struct PanelInputs {
     bool tapePlays;                            // the deck's gates are open (DATA IN driven)
     bool motorOn;                              // the MOTOR line, as read
     rb::host::TapeProgress::Position tapeAt;   // read by the caller (tapePosition())
+    uint8_t atari;                             // E2 T5: rb::host::AtariState, as the gate tells it
+    bool d1Menu;                               // E2 T5: D1 serves the menu now
 };
 
 // Fills every field of `state` but `wifi` (diag_web fills it). `state` is cleared first.

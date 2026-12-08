@@ -167,11 +167,11 @@ void test_bad_tokens_lock_out_for_a_minute()
     const std::string body = mountBody(kRid);
     auto h = rig.head(body.size());
     h.writeToken = "otro-token-de-escritura";
-    for (uint32_t i = 0; i < OpApi::kMaxFailures; ++i) {
+    for (uint32_t i = 0; i < DiagApi::kMaxFailures; ++i) {
         TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
     }
     TEST_ASSERT_EQUAL_INT(429, rig.post(body, rig.head(body.size())).status);  // even the right ones
-    TEST_ASSERT_EQUAL_INT(202, rig.post(body, rig.head(body.size(), 1000000 + OpApi::kLockoutUs)).status);
+    TEST_ASSERT_EQUAL_INT(202, rig.post(body, rig.head(body.size(), 1000000 + DiagApi::kLockoutUs)).status);
 }
 
 void test_a_write_token_like_the_read_token_turns_actions_off()
@@ -314,6 +314,175 @@ void test_a_path_the_redactor_would_hide_is_refused()
     TEST_ASSERT_EQUAL_INT(202, rig.post(mountBody(kRid, "%2Fdemo.atr")).status);
 }
 
+// Review T4 (tests): every operation reaches the sink with its own code and drive; empty drive or source refused.
+void test_each_operation_is_accepted_with_its_fields()
+{
+    struct Case {
+        const char* body;
+        uint8_t op;
+        uint8_t drive;
+        uint16_t source;
+        const char* path;
+    };
+    const Case cases[] = {
+        {"op=menu", 0, 0, 0, ""},
+        {"op=menu&drive=0", 0, 0, 0, ""},
+        {"op=rewind", 1, 0, 0, ""},
+        {"op=mount&drive=1&src=8&path=%2Fa+b.atr", 2, 1, 8, "/a b.atr"},
+        {"op=mount&drive=8&src=2&path=%2Fx.xex", 2, 8, 2, "/x.xex"},
+        {"op=unmount&drive=2", 3, 2, 0, ""},
+        {"op=unmount&drive=8", 3, 8, 0, ""},
+        {"op=tape&src=1&path=%2Fjuego.cas", 4, 0, 1, "/juego.cas"},
+        {"op=eject", 5, 0, 0, ""},
+    };
+    int n = 0;
+    for (const Case& c : cases) {
+        Rig rig;
+        char rid[33];
+        std::snprintf(rid, sizeof rid, "%032x", ++n);
+        const std::string body = std::string("rid=") + rid + "&" + c.body;
+        const auto r = rig.post(body);
+        if (r.status != 202) {
+            TEST_FAIL_MESSAGE(c.body);
+        }
+        TEST_ASSERT_EQUAL_UINT8(c.op, rig.sink.last.op);
+        TEST_ASSERT_EQUAL_UINT8(c.drive, rig.sink.last.drive);
+        TEST_ASSERT_EQUAL_UINT16(c.source, rig.sink.last.source);
+        TEST_ASSERT_EQUAL_STRING(c.path, rig.sink.last.path);
+    }
+    const char* refused[] = {
+        "op=mount&src=1&path=%2Fa.atr",           // no drive
+        "op=mount&drive=0&src=1&path=%2Fa.atr",
+        "op=mount&drive=&src=1&path=%2Fa.atr",    // empty number
+        "op=mount&drive=2&src=&path=%2Fa.atr",
+        "op=mount&drive=2&src=1&path=",           // empty path
+        "op=tape&src=1",                          // no path
+        "op=unmount",
+        "op=menu%00x",                            // an inner NUL
+        "op=menu&op=menu",
+        "op=menu&drive=0&drive=0",
+        "op=mount&drive=2&src=1&src=1&path=%2Fa.atr",
+    };
+    Rig rig;
+    for (const char* body : refused) {
+        const auto r = rig.post(std::string("rid=") + kRid + "&" + body);
+        if (r.status != 400) {
+            TEST_FAIL_MESSAGE(body);
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(400, rig.post(std::string("rid=") + kRid + "&rid=" + kRid + "&op=menu").status);
+    TEST_ASSERT_EQUAL_INT(400, rig.post("rid=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz&op=menu").status);
+    TEST_ASSERT_EQUAL_INT(0, rig.sink.posts);
+}
+
+// Each field is in the fingerprint: the same rid with another drive, source, operation or last byte is 422.
+void test_the_same_rid_with_any_other_field_is_422()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL_INT(202, rig.post(mountBody(kRid, "%2Fdemo-uno.atr", "2")).status);
+    TEST_ASSERT_EQUAL_INT(422, rig.post(mountBody(kRid, "%2Fdemo-uno.atr", "3")).status);
+    TEST_ASSERT_EQUAL_INT(422, rig.post(mountBody(kRid, "%2Fdemo-uno.atx", "2")).status);
+    TEST_ASSERT_EQUAL_INT(422, rig.post(std::string("rid=") + kRid + "&op=mount&drive=2&src=2&path=%2Fdemo-uno.atr").status);
+    TEST_ASSERT_EQUAL_INT(422, rig.post(std::string("rid=") + kRid + "&op=tape&src=1&path=%2Fdemo-uno.atr").status);
+    TEST_ASSERT_EQUAL_INT(1, rig.sink.posts);
+}
+
+void test_names_of_operations_and_results()
+{
+    const char* ops[] = {"menu", "rewind", "mount", "unmount", "tape", "eject"};
+    for (uint8_t i = 0; i < 6; ++i) {
+        TEST_ASSERT_EQUAL_STRING(ops[i], OpApi::opName(i));
+    }
+    TEST_ASSERT_EQUAL_STRING("?", OpApi::opName(6));
+    const char* results[] = {"idle",     "pending", "done",      "no_tape",    "tape_in_use", "busy",
+                             "unavailable", "failed", "not_found", "refused", "atari_busy", "atari_unknown"};
+    for (uint8_t i = 0; i < 12; ++i) {
+        TEST_ASSERT_EQUAL_STRING(results[i], OpApi::resultName(i));
+    }
+    TEST_ASSERT_EQUAL_STRING("?", OpApi::resultName(12));
+}
+
+// One lockout for both tokens: a good request clears the count; a bad GET counts too.
+void test_the_lockout_is_shared_and_a_good_token_clears_it()
+{
+    Rig rig;
+    const std::string body = mountBody(kRid);
+    auto bad = rig.head(body.size());
+    bad.writeToken = "otro-token-de-escritura";
+    for (int i = 0; i < 4; ++i) {
+        TEST_ASSERT_EQUAL_INT(403, rig.post(body, bad).status);
+    }
+    TEST_ASSERT_EQUAL_INT(200, rig.get(nullptr).status);  // good read token: the count starts again
+    for (int i = 0; i < 4; ++i) {
+        TEST_ASSERT_EQUAL_INT(403, rig.post(body, bad).status);
+    }
+    TEST_ASSERT_EQUAL_INT(401, rig.api.get(nullptr, "malo-malo-malo-malo", true, kLan, 2000000, rig.out, sizeof rig.out).status);
+    TEST_ASSERT_TRUE(rig.read.lockedOut(2000001));  // the fifth failure, on GET, locks POST too
+    TEST_ASSERT_EQUAL_INT(429, rig.post(body, rig.head(body.size(), 2000001)).status);
+}
+
+// Review T4 (security): the Host is an IPv4 address (a rebound name is refused), peer and read API checked.
+void test_host_peer_and_read_api()
+{
+    Rig rig;
+    const std::string body = mountBody(kRid);
+    auto h = rig.head(body.size());
+    rig.host = "atacante.example";
+    rig.origin = "http://atacante.example";
+    h = rig.head(body.size());
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    for (const char* host : {"", "1.2.3", "1.2.3.4.5", "1.2.3.4:", "1.2.3.4:abc", "1..2.3", "1234.1.1.1"}) {
+        rig.host = host;
+        rig.origin = std::string("http://") + host;
+        h = rig.head(body.size());
+        if (rig.post(body, h).status != 403) {
+            TEST_FAIL_MESSAGE(host);
+        }
+    }
+    rig.host = "192.168.1.9:80";
+    rig.origin = "http://192.168.1.9:80";
+    TEST_ASSERT_EQUAL_INT(202, rig.post(body).status);
+    h = rig.head(body.size());
+    h.host = nullptr;
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    h = rig.head(body.size());
+    h.peerKnown = false;
+    TEST_ASSERT_EQUAL_INT(403, rig.post(body, h).status);
+    TEST_ASSERT_EQUAL_INT(1, rig.sink.posts);
+    TEST_ASSERT_TRUE(rig.read.configure("", 0) == DiagApi::Config::NoToken);
+    TEST_ASSERT_EQUAL_INT(503, rig.post(body).status);
+    TEST_ASSERT_EQUAL_INT(503, rig.get(nullptr).status);
+}
+
+// The firmware's length is checked again: a body longer than kMaxBody is never written past the buffer.
+void test_post_checks_the_length_it_is_given()
+{
+    Rig rig;
+    auto h = rig.head(10);
+    TEST_ASSERT_EQUAL_INT(413, rig.api.post(h, rig.work, OpApi::kMaxBody + 1, rig.out, sizeof rig.out).status);
+    TEST_ASSERT_EQUAL_INT(0, rig.sink.posts);
+}
+
+void test_the_write_token_file()
+{
+    Rig rig;
+    TEST_ASSERT_TRUE(rig.api.configure("escritura-token-abcdefgh\r\n", 26) == OpApi::Config::Enabled);
+    TEST_ASSERT_EQUAL_INT(202, rig.post(mountBody(kRid)).status);
+    TEST_ASSERT_TRUE(rig.api.configure("escritura token abcdefgh", 24) == OpApi::Config::BadToken);
+    const std::string longToken(65, 'a');
+    TEST_ASSERT_TRUE(rig.api.configure(longToken.c_str(), longToken.size()) == OpApi::Config::BadToken);
+    TEST_ASSERT_FALSE(rig.api.enabled());
+}
+
+void test_get_queries_must_be_whole()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL_INT(400, rig.get("ticket=77.").status);
+    TEST_ASSERT_EQUAL_INT(400, rig.get("ticket=.1").status);
+    TEST_ASSERT_EQUAL_INT(400, rig.get("rid=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz").status);
+    TEST_ASSERT_EQUAL_INT(404, rig.get("rid=00112233445566778899aabbccddeeff").status);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -328,5 +497,13 @@ int main()
     RUN_TEST(test_the_result_is_found_by_ticket_and_by_rid);
     RUN_TEST(test_the_finished_order_is_logged_without_its_path);
     RUN_TEST(test_a_path_the_redactor_would_hide_is_refused);
+    RUN_TEST(test_each_operation_is_accepted_with_its_fields);
+    RUN_TEST(test_the_same_rid_with_any_other_field_is_422);
+    RUN_TEST(test_names_of_operations_and_results);
+    RUN_TEST(test_the_lockout_is_shared_and_a_good_token_clears_it);
+    RUN_TEST(test_host_peer_and_read_api);
+    RUN_TEST(test_post_checks_the_length_it_is_given);
+    RUN_TEST(test_the_write_token_file);
+    RUN_TEST(test_get_queries_must_be_whole);
     return UNITY_END();
 }

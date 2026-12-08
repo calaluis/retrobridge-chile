@@ -446,7 +446,7 @@ const char* statusLine(int code)
     }
 }
 
-esp_err_t send(httpd_req_t* req, const rb::diag::DiagApi::Response& response);
+esp_err_t sendResponse(httpd_req_t* req, const rb::diag::DiagApi::Response& response);
 
 esp_err_t serve(httpd_req_t* req)
 {
@@ -494,7 +494,7 @@ esp_err_t serve(httpd_req_t* req)
     const rb::diag::StatusInfo status = currentStatus();
     const rb::diag::DiagApi::Response response = g_api.handle(request, status, g_out, sizeof g_out);
     std::memset(token, 0, sizeof token);
-    return send(req, response);
+    return sendResponse(req, response);
 }
 
 // A header into `out`. False and `tooLong` set when it does not fit; absent: out = "".
@@ -531,6 +531,7 @@ esp_err_t servePost(httpd_req_t* req)
     head.nowUs = nowUs();
     head.contentLength = req->content_len;
     rb::diag::DiagApi::Response response = g_ops->precheck(head, g_out, sizeof g_out);
+    bool bodyRead = false;
     if (response.status == 0) {
         OpWork* work = inPsram<OpWork>();
         if (work == nullptr) {
@@ -551,6 +552,7 @@ esp_err_t servePost(httpd_req_t* req)
                 got += static_cast<std::size_t>(n);
             }
             if (readOk) {
+                bodyRead = true;
                 g_sink.scratch = &work->request;
                 response = g_ops->post(head, work->api, got, g_out, sizeof g_out);
                 g_sink.scratch = nullptr;
@@ -564,7 +566,13 @@ esp_err_t servePost(httpd_req_t* req)
     std::memset(token, 0, sizeof token);
     std::memset(write, 0, sizeof write);
     g_httpStackFreeMin.store(static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)), std::memory_order_relaxed);
-    return send(req, response);
+    if (!bodyRead) {
+        // Review T4: a body not read (refused head, or cut) is never drained: the socket closes after the answer.
+        httpd_resp_set_hdr(req, "Connection", "close");
+        sendResponse(req, response);
+        return ESP_FAIL;
+    }
+    return sendResponse(req, response);
 }
 
 // E2 T4: GET /api/op (actions on?), ?ticket=<boot>.<n> or ?rid=<32 hex>. The read token only.
@@ -584,10 +592,10 @@ esp_err_t serveOpGet(httpd_req_t* req)
     const rb::diag::DiagApi::Response response =
         g_ops->get(q, hasToken ? token : nullptr, peerKnown, peer, nowUs(), g_out, sizeof g_out);
     std::memset(token, 0, sizeof token);
-    return send(req, response);
+    return sendResponse(req, response);
 }
 
-esp_err_t send(httpd_req_t* req, const rb::diag::DiagApi::Response& response)
+esp_err_t sendResponse(httpd_req_t* req, const rb::diag::DiagApi::Response& response)
 {
     httpd_resp_set_status(req, statusLine(response.status));
     httpd_resp_set_type(req, response.type);

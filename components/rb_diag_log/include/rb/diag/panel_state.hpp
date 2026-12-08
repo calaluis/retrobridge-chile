@@ -43,6 +43,10 @@ struct PanelState {
     bool tapeCapable;  // the package plays tapes (CONFIG_RB_MENU_SIO_TAPE_OUTPUT): "tape_capable"
     bool hasTape;      // the deck reached the menu, in either package (owner, T4): only then is `tape` written
     Tape tape;
+    // E2 T5: the 65XE state the web operations are refused by (rb::host::AtariState: 0 unknown, 1 off,
+    // 2 in the menu, 3 a program runs or may), and whether D1 serves the menu now.
+    uint8_t atari;
+    bool d1Menu;
     // Filled by the HTTP task when it answers (never by the SIO task): the signal of the access point.
     bool hasRssi;
     int8_t rssi;  // dBm

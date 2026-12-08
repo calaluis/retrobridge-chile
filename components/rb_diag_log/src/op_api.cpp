@@ -134,6 +134,39 @@ uint64_t fingerprintOf(const OpOrder& order) noexcept
     return h;
 }
 
+// "a.b.c.d" or "a.b.c.d:port", digits only: a rebound name (attacker.example) is never the panel's Host.
+bool ipv4Host(const char* host) noexcept
+{
+    int dots = 0;
+    int digits = 0;
+    const char* p = host;
+    for (; *p != '\0' && *p != ':'; ++p) {
+        if (*p == '.') {
+            if (digits == 0) {
+                return false;
+            }
+            ++dots;
+            digits = 0;
+        } else if (*p >= '0' && *p <= '9' && digits < 3) {
+            ++digits;
+        } else {
+            return false;
+        }
+    }
+    if (dots != 3 || digits == 0) {
+        return false;
+    }
+    if (*p == ':') {
+        ++p;
+        int port = 0;
+        for (; *p >= '0' && *p <= '9' && port < 6; ++p) {
+            ++port;
+        }
+        return port > 0 && *p == '\0';
+    }
+    return true;
+}
+
 bool needsPath(uint8_t op) noexcept
 {
     return op == static_cast<uint8_t>(OpCode::Mount) || op == static_cast<uint8_t>(OpCode::Tape);
@@ -148,8 +181,6 @@ OpApi::Config OpApi::configure(const char* fileText, std::size_t length) noexcep
 {
     std::memset(token_, 0, sizeof token_);
     tokenLength_ = 0;
-    failures_ = 0;
-    lockedUntilUs_ = 0;
     while (length > 0 && (fileText[length - 1] == '\n' || fileText[length - 1] == '\r')) {
         --length;
     }
@@ -193,14 +224,6 @@ bool OpApi::writeMatches(const char* token) const noexcept
     return diff == 0;
 }
 
-void OpApi::fail(uint64_t nowUs) noexcept
-{
-    if (++failures_ >= kMaxFailures) {
-        failures_ = 0;
-        lockedUntilUs_ = nowUs + kLockoutUs;
-    }
-}
-
 void OpApi::collect(uint32_t nowMs) noexcept
 {
     if (!pending_) {
@@ -230,18 +253,21 @@ OpApi::Response OpApi::precheck(const Head& head, char* out, std::size_t cap) no
     if (!head.peerKnown || !isLocalIpv4(head.peerIpv4)) {
         return reply(403, "solo red local\n");
     }
-    if (lockedOut(head.nowUs)) {
+    if (head.contentLength > kMaxBody) {
+        return reply(413, "cuerpo demasiado grande\n");  // before anything else: the firmware closes, never drains
+    }
+    if (read_.lockedOut(head.nowUs)) {
         return reply(429, "bloqueado: demasiados tokens incorrectos\n");
     }
     const bool readOk = read_.readTokenMatches(head.readToken);  // both always compared: same time
     const bool writeOk = writeMatches(head.writeToken);
     if (!readOk || !writeOk) {
-        fail(head.nowUs);
+        read_.noteFailure(head.nowUs);
         return reply(403, "token incorrecto\n");
     }
-    failures_ = 0;
-    // CSRF: Origin exactly "http://" + Host. Absent, "null" or another: refused. Referer is not used.
-    bool originOk = !head.headerTooLong && head.origin != nullptr && head.host != nullptr && head.host[0] != '\0';
+    read_.noteSuccess();
+    // CSRF: Origin exactly "http://" + Host, Host an IPv4 address. Absent, "null" or another: refused.
+    bool originOk = !head.headerTooLong && head.origin != nullptr && head.host != nullptr && ipv4Host(head.host);
     if (originOk) {
         const std::size_t hostLength = std::strlen(head.host);
         originOk = std::strlen(head.origin) == 7 + hostLength && std::strncmp(head.origin, "http://", 7) == 0 &&
@@ -249,9 +275,6 @@ OpApi::Response OpApi::precheck(const Head& head, char* out, std::size_t cap) no
     }
     if (!originOk) {
         return reply(403, "origen no permitido\n");
-    }
-    if (head.contentLength > kMaxBody) {
-        return reply(413, "cuerpo demasiado grande\n");
     }
     return Response{0, kText, out, 0};
 }
@@ -315,6 +338,9 @@ OpApi::Response OpApi::post(const Head& head, Work& work, std::size_t length, ch
                 return reply(400, "valor invalido\n");
             }
             small[written] = '\0';
+            if (std::strlen(small) != written) {
+                return reply(400, "valor invalido\n");  // an inner NUL: op=menu%00x is not menu
+            }
             uint32_t number = 0;
             if (is("rid")) {
                 if (hasRid || !parseRid(small, written, rid)) {
@@ -435,13 +461,14 @@ OpApi::Response OpApi::get(const char* query, const char* readToken, bool peerKn
     if (!peerKnown || !isLocalIpv4(peerIpv4)) {
         return reply(403, kText, "solo red local\n");
     }
-    if (lockedOut(nowUs)) {
+    if (read_.lockedOut(nowUs)) {
         return reply(429, kText, "bloqueado: demasiados tokens incorrectos\n");
     }
     if (!read_.readTokenMatches(readToken)) {
-        fail(nowUs);
+        read_.noteFailure(nowUs);
         return reply(401, kText, "token incorrecto\n");
     }
+    read_.noteSuccess();
     const uint32_t nowMs = static_cast<uint32_t>(nowUs / 1000u);
     collect(nowMs);
     if (query == nullptr || query[0] == '\0') {

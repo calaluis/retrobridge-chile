@@ -578,6 +578,8 @@ __attribute__((noinline)) void publishPanelState()
     in.tapePlays = g_tape != nullptr && g_tape->deck().gatesOpen();
     in.motorOn = g_motor != nullptr && g_motor->on();  // the same read as the SIO diag lines
     in.tapeAt = rb::menusio::tapePosition(g_progress);
+    in.atari = static_cast<uint8_t>(g_gate.atariState());  // E2 T5: why the page pauses its actions
+    in.d1Menu = g_station->menuOnD1();
     rb::menusio::buildPanel(state, g_station->controller(), in);
     rb::menusio::diagweb::publishPanel(state);
 }

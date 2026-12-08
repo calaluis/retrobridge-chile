@@ -90,6 +90,16 @@ public:
     bool enabled() const noexcept { return tokenLength_ != 0; }
     // E2 T4: the read token, for /api/op (constant time). Never a way to learn it.
     bool readTokenMatches(const char* token) const noexcept { return tokenMatches(token); }
+    // E2 T4 (review): one lockout for every token check, /api/op included: 5 failures in a row, 60 s.
+    bool lockedOut(uint64_t nowUs) const noexcept { return nowUs < lockedUntilUs_; }
+    void noteFailure(uint64_t nowUs) noexcept
+    {
+        if (++failures_ >= kMaxFailures) {
+            failures_ = 0;
+            lockedUntilUs_ = nowUs + kLockoutUs;
+        }
+    }
+    void noteSuccess() noexcept { failures_ = 0; }
 
     // `status` is read only for /api/status. `out` gets every body but the page (terminated when cap allows).
     Response handle(const Request& request, const StatusInfo& status, char* out, std::size_t cap) noexcept;

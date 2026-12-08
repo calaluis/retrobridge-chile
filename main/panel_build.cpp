@@ -45,6 +45,8 @@ void buildPanel(rb::diag::PanelState& state, const rb::host::MenuController& men
         }
     }
     state.tapeCapable = in.tapeOutput;
+    state.atari = in.atari;
+    state.d1Menu = in.d1Menu;
     state.hasTape = in.tapeOutput || in.tapeOnMenu;  // menu-sio-cinta: C: even before its deck, empty
     if (in.tapeOnMenu) {
         const char* tape = menu.tapeName();

@@ -1101,6 +1101,7 @@ bool start(const rb::board::BoardProfile& board)
         return false;
     }
     g_station->controller().setGate(&g_gate);
+    g_station->setActivity(&g_gate);  // N2 H1: frames reach the gate before a web job applies
     g_control->setMenuOps(&g_station->controller());
     rb::menusio::diagweb::setControlMailbox(g_controlBox);  // E2 T4: /api/op posts here
     g_station->start();  // D1 = menu: the next boot of the Atari loads it

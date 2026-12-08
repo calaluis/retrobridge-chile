@@ -17,6 +17,8 @@
 #include "rb/menu/menu_station.hpp"
 #include "rb/sio/sio_checksum.hpp"
 #include "rb/menu/control_ops.hpp"
+#include "rb/menu/drive_memory.hpp"
+#include "rb/menu/menu_loader.hpp"
 #include "unity.h"
 
 #ifndef RB_TEST_MENU_DIR
@@ -207,6 +209,68 @@ void test_return_to_menu_through_the_common_layer_is_the_same()
     }
 }
 
+// N2 H1 (integral): the real order of one step. The 65XE is believed off (fresh) and a web mount waits for
+// its TNFS image. In the same step the Atari sends its first frame (session_.step()) and the image arrives
+// (controller_.service()): the station tells the gate about the frame first, so the image is dropped as
+// unknown, never placed as with the 65XE off.
+struct WebLoader final : rb::host::MenuLoader {
+    uint32_t startList(unsigned, const char*, std::size_t) noexcept override { return 0; }
+    uint32_t startFetch(unsigned, const char*, std::size_t) noexcept override { return 7; }
+    uint32_t startXex(unsigned, const char*, std::size_t) noexcept override { return 0; }
+    uint32_t startTape(unsigned, const char*, std::size_t) noexcept override { return 0; }
+    uint32_t startFetchAt(const char*, const char*, std::size_t) noexcept override { return 0; }
+    uint32_t startXexAt(const char*, const char*, std::size_t) noexcept override { return 0; }
+    rb::host::LoaderStatus poll(uint32_t, rb::host::TnfsFolder&) noexcept override { return next; }
+    void cancel(uint32_t) noexcept override {}
+    void await(uint32_t, uint32_t) noexcept override {}
+    void recycle(std::size_t slot) noexcept override { recycled = static_cast<int>(slot); }
+    void changeServer(unsigned, const char*) noexcept override {}
+    rb::host::LoaderStatus next{};
+    int recycled = -1;
+};
+
+void test_an_atari_frame_reaches_the_gate_before_a_web_job_applies()
+{
+    rb::host::MenuCatalog catalog;
+    rb::host::MenuSources sources;
+    rb::host::MenuImage menu;
+    TEST_ASSERT_TRUE(rb::host::readCatalog(RB_TEST_MENU_DIR, catalog));
+    rb::host::HostImageRepository repository(RB_TEST_MENU_DIR, menu);
+    rb::test::FakeClock clock;
+    rb::test::ScriptedSioTransport inner{clock};
+    WebLoader loader;
+    loader.next.kind = rb::host::LoaderStatus::Kind::InProgress;
+    rb::host::MenuStationParts parts{catalog, sources, repository};
+    parts.loader = &loader;
+    rb::host::MenuStation station(inner, clock, parts);
+    station.start();
+    station.controller().beginRestore();
+    station.controller().restore(rb::host::DriveMemory{});
+    for (int i = 0; i < 20 && station.controller().restoring(); ++i) {
+        station.step();
+    }
+    rb::host::AtariStateTracker gate;
+    gate.onRead(true, 0);
+    gate.onPower(false, 0);
+    station.controller().setGate(&gate);
+    station.setActivity(&gate);
+    rb::host::ControlRequest request;
+    request.op = rb::host::ControlOp::MountDrive;
+    request.drive = 2;
+    request.source = 2;
+    std::snprintf(request.path, sizeof request.path, "/Juegos/BRUCELEE.ATR");
+    request.pathLength = static_cast<uint16_t>(std::strlen(request.path));
+    TEST_ASSERT_TRUE(station.controller().startWeb(request) == rb::host::ControlResult::Pending);
+    station.step();
+    TEST_ASSERT_TRUE(station.controller().pollWeb() == rb::host::ControlResult::Pending);
+    loader.next.kind = rb::host::LoaderStatus::Kind::Image;
+    loader.next.slot = 4;
+    inner.push_frame(frame(0x31, 0x52, 1, 0));  // the 65XE's first frame, before any +5 V sample
+    TEST_ASSERT_EQUAL(StepOutcome::Completed, station.step());
+    TEST_ASSERT_TRUE(station.controller().pollWeb() == rb::host::ControlResult::AtariUnknown);
+    TEST_ASSERT_EQUAL_INT(4, loader.recycled);
+}
+
 void test_writes_are_refused_by_default()
 {
     StationRig rig;
@@ -229,5 +293,6 @@ int main()
     RUN_TEST(test_return_to_menu_gives_d1_back_to_the_menu_before_the_next_boot);
     RUN_TEST(test_return_to_menu_through_the_common_layer_is_the_same);
     RUN_TEST(test_writes_are_refused_by_default);
+    RUN_TEST(test_an_atari_frame_reaches_the_gate_before_a_web_job_applies);
     return UNITY_END();
 }

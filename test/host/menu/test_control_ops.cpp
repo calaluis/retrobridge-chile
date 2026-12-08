@@ -563,7 +563,8 @@ void test_the_atari_speaking_while_off_makes_the_state_unknown()
     gate.onTick(20000);
     gate.onLoop(true, false, 7);  // switched on, silent: as off
     TEST_ASSERT_TRUE(gate.atariState() == AtariState::Off);
-    gate.onLoop(true, false, 8);  // its first menu command, before any sample sees the +5 V
+    gate.onFrame();  // its first frame, before any sample sees the +5 V
+    gate.onLoop(true, false, 8);
     TEST_ASSERT_TRUE(gate.atariState() == AtariState::Unknown);
     gate.onRead(true, 50000);
     gate.onPower(true, 8);

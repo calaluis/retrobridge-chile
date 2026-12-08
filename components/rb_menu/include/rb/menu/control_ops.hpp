@@ -145,13 +145,14 @@ public:
     // (none tried, or all failed) is not a current state: unknown until the next good read. Reads are skipped
     // only while the 65XE answers frames, so that gap hides no power cycle (failed reads do: onRead).
     void onTick(uint64_t nowUs) noexcept { stale_ = !readOnce_ || nowUs - lastOkUs_ >= kMaxBlindUs; }
+    // N2 H1 (integral): any Atari frame of the step (answered, refused or for another device, menu keys
+    // included), before that step applies an order or a web job. While believed off, the 65XE spoke before a
+    // sample saw it on: unknown until the next power event (MOTOR: unreliable off).
+    void onFrame() noexcept { lost_ = lost_ || off_; }
     // Each SIO loop, after the step.
     void onLoop(bool menuOnD1, bool motorOn, uint32_t menuCommands) noexcept
     {
         menuNow_ = menuCommands;
-        if (off_ && menuCommands != menuAtPower_) {
-            lost_ = true;  // N2 H1: the 65XE speaks on the SIO before a sample saw it on (MOTOR: unreliable off)
-        }
         if (powerSeen_ && !off_ && (!menuOnD1 || motorOn)) {
             other_ = true;
         }

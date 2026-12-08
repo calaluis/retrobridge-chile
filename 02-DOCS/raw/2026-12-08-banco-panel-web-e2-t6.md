@@ -21,6 +21,8 @@ Por componente: `rb_diag_log` +16 317 (`.rodata` +10 422, la página; código +5
 |---|---|---|---|
 | Reinicio, `mem` a los 12 s | 70 175 | 1 944 136 | — (aún arrancando) |
 | Reinicio, `mem` a los 25 s (igual que E1) | 74 719 | 1 942 468 | ≥ 74 000 / ≥ 1 920 000: OK |
+| Con `retrobridge-diag-escritura.txt` (`actions on`), reinicio, 25 s | 74 503 | 1 941 440 | ≥ 74 000 / ≥ 1 920 000: OK |
+| Tras el recorrido UI-1 del responsable, sin reiniciar | 74 471 | 1 939 696 | ≥ 73 000 / ≥ 1 920 000: OK |
 
 - Panics 0. Motivo de arranque «OtherWatchdog» tras el reinicio por RTS, igual que en E1.
 - `diag web: actions off (no /sd/retrobridge-diag-escritura.txt)`: sin archivo de escritura, acciones apagadas.
@@ -28,5 +30,5 @@ Por componente: `rb_diag_log` +16 317 (`.rodata` +10 422, la página; código +5
 
 ## Pendiente de T6
 
-- UI-1 en la placa: lo recorre el responsable con su archivo de escritura en la microSD.
-- Medida tras uso (`internal` ≥ 73 000) y pila HTTP libre (≥ 1 024 B).
+- UI-1 en la placa: recorrido hecho por el responsable (2026-12-08); su resultado y las líneas `web_op`, pendientes de su informe.
+- Pila HTTP libre mínima (≥ 1 024 B): la muestra `/logs`, se lee con el token del responsable.

@@ -155,6 +155,9 @@ target_link_libraries(test_diag_log PRIVATE rb_diag_log Threads::Threads)
 rb_add_host_test(test_panel_state diagnostics/test_panel_state.cpp)
 target_link_libraries(test_panel_state PRIVATE rb_diag_log)
 rb_add_host_test(test_dir_listing diagnostics/test_dir_listing.cpp)
+# panel-control-web E2, T1: the web's orders by request id and ticket
+rb_add_host_test(test_op_registry diagnostics/test_op_registry.cpp)
+target_link_libraries(test_op_registry PRIVATE rb_diag_log)
 target_link_libraries(test_dir_listing PRIVATE rb_diag_log)
 # panel-control-web E1 rev. 4, T3d: TNFS folders for the explorer, against FakeTnfsServer.
 rb_add_host_test(test_panel_tnfs diagnostics/test_panel_tnfs.cpp ${rb_root}/main/panel_tnfs.cpp)

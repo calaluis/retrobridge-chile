@@ -24,14 +24,34 @@ ControlResult fromRewind(RewindState state) noexcept
 
 }  // namespace
 
+uint64_t fingerprint(const ControlRequest& request) noexcept
+{
+    uint64_t hash = 14695981039346656037ULL;
+    const auto mix = [&hash](uint8_t byte) {
+        hash ^= byte;
+        hash *= 1099511628211ULL;
+    };
+    mix(static_cast<uint8_t>(request.op));
+    mix(request.drive);
+    mix(static_cast<uint8_t>(request.source & 0xFF));
+    mix(static_cast<uint8_t>(request.source >> 8));
+    const std::size_t length = request.pathLength <= ControlRequest::kMaxPath ? request.pathLength : 0;
+    mix(static_cast<uint8_t>(length & 0xFF));  // the length first: "a" + "" never equals "" + "a"
+    mix(static_cast<uint8_t>(length >> 8));
+    for (std::size_t i = 0; i < length; ++i) {
+        mix(static_cast<uint8_t>(request.path[i]));
+    }
+    return hash;
+}
+
 // ---- InlineControlMailbox ----
 
-bool InlineControlMailbox::post(ControlOp op, uint32_t& ticket) noexcept
+bool InlineControlMailbox::post(const ControlRequest& request, uint32_t& ticket) noexcept
 {
     for (Entry& entry : entries_) {
         if (entry.slot == Slot::Free) {
             entry.slot = Slot::Asked;
-            entry.op = op;
+            entry.request = request;
             entry.ticket = next_;
             entry.result = ControlResult::Idle;
             ticket = next_;
@@ -42,7 +62,7 @@ bool InlineControlMailbox::post(ControlOp op, uint32_t& ticket) noexcept
     return false;
 }
 
-bool InlineControlMailbox::take(ControlOp& op, uint32_t& ticket) noexcept
+bool InlineControlMailbox::take(ControlRequest& request, uint32_t& ticket) noexcept
 {
     Entry* oldest = nullptr;
     for (Entry& entry : entries_) {
@@ -55,7 +75,7 @@ bool InlineControlMailbox::take(ControlOp& op, uint32_t& ticket) noexcept
         return false;
     }
     oldest->slot = Slot::Taken;
-    op = oldest->op;
+    request = oldest->request;
     ticket = oldest->ticket;
     return true;
 }
@@ -162,14 +182,14 @@ void ControlOps::serve(ControlMailbox& box, bool motorOn) noexcept
     if (inFlight_) {
         return;  // the menu's operation runs: the mailbox waits
     }
-    ControlOp op = ControlOp::ReturnToMenu;
+    ControlRequest request;
     uint32_t ticket = 0;
-    if (!box.take(op, ticket)) {
+    if (!box.take(request, ticket)) {
         return;
     }
     fromBox_ = true;
     ticket_ = ticket;
-    const ControlResult result = start(op, motorOn);
+    const ControlResult result = start(request.op, motorOn);
     if (result != ControlResult::Pending) {
         box.answer(ticket, result);
     }

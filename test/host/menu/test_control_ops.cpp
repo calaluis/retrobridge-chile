@@ -378,6 +378,66 @@ void test_a_full_mailbox_refuses()
     TEST_ASSERT_FALSE(box.post(ControlOp::ReturnToMenu, ticket));
 }
 
+// panel-control-web E2, T1: an operation travels with its data (drive, source, path).
+void test_the_mailbox_carries_the_request_data()
+{
+    rb::host::InlineControlMailbox box;
+    rb::host::ControlRequest sent;
+    sent.op = ControlOp::MountDrive;
+    sent.drive = 2;
+    sent.source = 3;
+    std::snprintf(sent.path, sizeof sent.path, "/Juegos/BRUCELEE.ATR");
+    sent.pathLength = 20;
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(box.post(sent, ticket));
+    rb::host::ControlRequest got;
+    uint32_t taken = 0;
+    TEST_ASSERT_TRUE(box.take(got, taken));
+    TEST_ASSERT_EQUAL_UINT32(ticket, taken);
+    TEST_ASSERT_TRUE(got.op == ControlOp::MountDrive);
+    TEST_ASSERT_EQUAL_UINT8(2, got.drive);
+    TEST_ASSERT_EQUAL_UINT16(3, got.source);
+    TEST_ASSERT_EQUAL_UINT16(20, got.pathLength);
+    TEST_ASSERT_EQUAL_STRING("/Juegos/BRUCELEE.ATR", got.path);
+}
+
+void test_the_fingerprint_tells_requests_apart()
+{
+    rb::host::ControlRequest a;
+    a.op = ControlOp::MountDrive;
+    a.drive = 2;
+    a.source = 1;
+    std::snprintf(a.path, sizeof a.path, "/A.ATR");
+    a.pathLength = 6;
+    rb::host::ControlRequest b = a;
+    TEST_ASSERT_TRUE(rb::host::fingerprint(a) == rb::host::fingerprint(b));
+    b.drive = 3;
+    TEST_ASSERT_TRUE(rb::host::fingerprint(a) != rb::host::fingerprint(b));
+    b = a;
+    b.source = 2;
+    TEST_ASSERT_TRUE(rb::host::fingerprint(a) != rb::host::fingerprint(b));
+    b = a;
+    b.path[1] = 'B';
+    TEST_ASSERT_TRUE(rb::host::fingerprint(a) != rb::host::fingerprint(b));
+    b = a;
+    b.op = ControlOp::MountTape;
+    TEST_ASSERT_TRUE(rb::host::fingerprint(a) != rb::host::fingerprint(b));
+    b = a;
+    b.path[6] = 'X';  // past the length: not part of the request
+    TEST_ASSERT_TRUE(rb::host::fingerprint(a) == rb::host::fingerprint(b));
+}
+
+// Until T2 gives the menu's operations to the layer, they answer "not available" and nothing runs.
+void test_a_new_operation_without_its_menu_is_unavailable()
+{
+    FakeMenu menu;
+    rb::host::ControlOps ops(nullptr, menu);
+    for (ControlOp op : {ControlOp::MountDrive, ControlOp::UnmountDrive, ControlOp::MountTape, ControlOp::EjectTape}) {
+        TEST_ASSERT_TRUE(ops.request(op, false) == ControlResult::Unavailable);
+    }
+    TEST_ASSERT_EQUAL_INT(0, menu.returns);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -394,5 +454,8 @@ int main(void)
     RUN_TEST(test_the_mailbox_waits_for_the_menus_operation);
     RUN_TEST(test_a_full_mailbox_refuses);
     RUN_TEST(test_the_tape_can_be_given_later);
+    RUN_TEST(test_the_mailbox_carries_the_request_data);
+    RUN_TEST(test_the_fingerprint_tells_requests_apart);
+    RUN_TEST(test_a_new_operation_without_its_menu_is_unavailable);
     return UNITY_END();
 }

@@ -30,6 +30,11 @@ namespace rb::host {
 enum class ControlOp : uint8_t {
     ReturnToMenu,  // D1 serves the menu again (ButtonA, the console `menu`)
     RewindTape,    // the tape on C: back to its beginning, still mounted
+    // panel-control-web E2 (plan rev. 3, 2.1): what the menu does with its keys, asked by the web.
+    MountDrive,    // an image (source, path) on D1-D8
+    UnmountDrive,  // D2-D8 empty
+    MountTape,     // a .cas (source, path) on C:
+    EjectTape,     // C: empty
 };
 
 enum class ControlResult : uint8_t {
@@ -41,7 +46,26 @@ enum class ControlResult : uint8_t {
     Busy,         // another operation runs: nothing done
     Unavailable,  // this package cannot do it (no cassette in menu-sio)
     Failed,       // not confirmed: no reply in time, or a reply that confirms nothing
+    // panel-control-web E2 (plan rev. 3, 2.1-2.2)
+    NotFound,      // the image or the folder is not there any more
+    Refused,       // not a valid drive or kind of file for this operation
+    AtariBusy,     // a program runs (or may run) on the 65XE: nothing changed
+    AtariUnknown,  // the 65XE state is not known yet: nothing changed
 };
+
+// One operation with its data (E2). Fixed size, no allocation (ADR-011). `drive` 1-8 for D1-D8, 0 for C:;
+// `source` 1 = microSD, 2.. = TNFS server; `path` the decoded path of the image, NUL-terminated.
+struct ControlRequest {
+    static constexpr std::size_t kMaxPath = 255;  // as /api/dir and rb::net_tnfs::kMaxPath
+    ControlOp op = ControlOp::ReturnToMenu;
+    uint8_t drive = 0;
+    uint16_t source = 0;
+    uint16_t pathLength = 0;
+    char path[kMaxPath + 1] = {};
+};
+
+// FNV-1a, 64 bits, over (op, drive, source, path): "the same data" for a repeated request id (plan 2.3).
+uint64_t fingerprint(const ControlRequest& request) noexcept;
 
 // What the Atari menu asks through (MenuController::setControl): only a header, so the menu does not
 // link ControlOps itself. ControlOps implements it.
@@ -80,9 +104,15 @@ public:
     ControlMailbox& operator=(const ControlMailbox&) = delete;
 
     // Asker. False: full, nothing posted.
-    virtual bool post(ControlOp op, uint32_t& ticket) noexcept = 0;
+    virtual bool post(const ControlRequest& request, uint32_t& ticket) noexcept = 0;
+    bool post(ControlOp op, uint32_t& ticket) noexcept
+    {
+        ControlRequest request;
+        request.op = op;
+        return post(request, ticket);
+    }
     // SIO task: the oldest request not yet taken. False: none.
-    virtual bool take(ControlOp& op, uint32_t& ticket) noexcept = 0;
+    virtual bool take(ControlRequest& request, uint32_t& ticket) noexcept = 0;
     // SIO task: the final result of `ticket`.
     virtual void answer(uint32_t ticket, ControlResult result) noexcept = 0;
     // Asker: true, once, when `ticket` has its result.
@@ -100,8 +130,9 @@ public:
     static constexpr std::size_t kSlots = 4;
 
     InlineControlMailbox() = default;
-    bool post(ControlOp op, uint32_t& ticket) noexcept override;
-    bool take(ControlOp& op, uint32_t& ticket) noexcept override;
+    using ControlMailbox::post;
+    bool post(const ControlRequest& request, uint32_t& ticket) noexcept override;
+    bool take(ControlRequest& request, uint32_t& ticket) noexcept override;
     void answer(uint32_t ticket, ControlResult result) noexcept override;
     bool result(uint32_t ticket, ControlResult& out) noexcept override;
 
@@ -109,7 +140,7 @@ private:
     enum class Slot : uint8_t { Free, Asked, Taken, Answered };
     struct Entry {
         Slot slot = Slot::Free;
-        ControlOp op = ControlOp::ReturnToMenu;
+        ControlRequest request;
         uint32_t ticket = 0;
         ControlResult result = ControlResult::Idle;
     };

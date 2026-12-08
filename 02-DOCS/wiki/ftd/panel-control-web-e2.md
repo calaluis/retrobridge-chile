@@ -99,7 +99,7 @@ SIO) no medida. Detalle de la investigación: «Medición N2», abajo.
 
 | Punto | Pruebas de host | Simulador local | Placa (`0c85363`/`c1ddb53`) |
 |---|---|---|---|
-| UI-1a sin token no hay acciones; token incorrecto vuelve a bloquear | sí | sí | desbloqueo visto; token incorrecto **pendiente** |
+| UI-1a sin token no hay acciones; token incorrecto vuelve a bloquear | sí | sí | desbloqueo visto; token incorrecto **no probado en la placa por decisión del responsable** (2026-12-08; lo considera excesivo en una red local) |
 | UI-1b confirmar; «Cancelar» no envía | sí | sí | **pendiente** (solo vista la tarjeta D1) |
 | UI-1c una orden a la vez, mismo `rid` | sí | sí | **pendiente** |
 | UI-1d un texto por resultado; sin ruta ni token | sí | sí | `result=done` y 3 líneas `web_op` sin ruta ni token; los rechazos, **pendientes** |

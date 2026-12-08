@@ -23,3 +23,17 @@ Detalle: `02-DOCS/raw/worklog/2026-11-20-menu-xex.md`.
 - Fusión como integración parcial: H5 (teléfono), CA11 y validación física SIO siguen pendientes.
 
 Detalle: `02-DOCS/raw/worklog/2026-12-07-panel-web-e1.md`.
+
+## 2026-12-08 — panel-control-web E2 (acciones)
+
+- Token de escritura en `/sd/retrobridge-diag-escritura.txt`, aparte del de lectura; si son iguales, sin acciones.
+- Compuerta por el estado del 65XE (`AtariStateTracker`): solo apagado o en el menú; desconocido y con programa se
+  rechazan; «Volver al menú» nunca desbloquea.
+- Un solo bloqueo por tokens incorrectos para lectura y escritura; `Host` solo como dirección IPv4.
+- Orden rechazada antes de leer el cuerpo: `Connection: close`, nunca se drena.
+- `/api/state` informa `atari` y `d1_menu`.
+- Montar en D1 con el menú solo asigna la imagen (arranca con A); el panel lo dice así.
+- Tope de imagen de E2 subido por el responsable a +24 KiB por paquete (antes +16 KiB).
+- T7 (CA6b) queda pendiente: sin decisión eléctrica escrita sobre R2, R6 y R7.
+
+Detalle: `02-DOCS/raw/worklog/2026-12-08-panel-web-e2.md`.

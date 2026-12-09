@@ -35,7 +35,14 @@ preguntar al responsable (decidido el 2026-12-08). Tablas de segmentos en PSRAM:
   valores FSK falla el índice (1500 en vez de 1510).
 - [x] Tamaños en la CI: dentro del tope de +26 KiB autorizado por el responsable el 2026-12-08 (ver Evidence).
 - [x] RAM: IRAM +0, DRAM estática +48 B, PSRAM +8 192 B (ver Evidence).
-- [ ] Ver en la placa (con autorización).
+- [x] N2 (PR #142): el tiempo redondea a décimas antes de partir en minutos (`3ab5eb6`). RED: `0:60.0` y `9:60.0`;
+  GREEN con `tools/tests/test_panel_tape_time.py` (node ejecuta `T()` de la página), 373 pruebas de `tools/tests`.
+  Tamaños (CI 48192808377): `menu-sio` 1 301 408 B (margen 512 B), `menu-sio-cinta` 1 301 792 B (margen 544 B);
+  IRAM 119 267 B, DRAM 117 203 B.
+- [x] Grabado `3ab5eb6` (artefacto 16231358912, `verify` OK, SHA256SUMS OK; `write_flash` y `verify_flash` 3/3 por
+  COM3, sin `erase_flash`), autorizado por el responsable con SIO desconectado y Atari apagado.
+- [ ] RAM real (`/logs`), barra, tiempo y carga de `tt_river_raid.cas` en la placa.
+- [ ] Aparte (pedido del responsable): los textos dicen «65XE»; deben decir «Atari» (sirve a toda la línea XL/XE).
 
 ## Evidence
 

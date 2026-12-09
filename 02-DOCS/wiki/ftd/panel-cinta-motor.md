@@ -31,13 +31,14 @@ IRAM (+0).
    regla 3, que ya existe.
 3. Carrera al expulsar: ver «Paso 4».
 
-## Paso 4 (aprobado; no implementado, pendiente del responsable)
+## Paso 4 (descartado por el responsable el 2026-12-08)
 
 Se aprobó que la casetera vuelva a leer el MOTOR al expulsar. Al implementarlo se vio que no cierra la carrera:
 el SIO task borra C: del deck (`CasTapeDeck::eject`, `loaded_`) en el mismo paso, y el árbitro de DATA IN suelta la
 línea en ese mismo bucle (`tapeOnC` falso, regla 3). Un «motor on» de la casetera llegaría después y dejaría la
 casetera con la cinta y el menú con C: vacía. La lectura del MOTOR y la expulsión ya ocurren en el mismo paso del
-SIO task (`serve` lee el MOTOR justo antes); la ventana es la duración de `serve`, microsegundos.
+SIO task (`serve` lee el MOTOR justo antes); la ventana es la duración de `serve`, microsegundos. El responsable
+lo descarta (2026-12-08): la casetera no relee el MOTOR al expulsar.
 
 ## Checklist
 
@@ -63,4 +64,4 @@ Tamaños (`retrobridge.bin`, trabajos Firmware package del PR #145):
 
 ## Next step
 
-PR #145: el responsable decide el paso 4, autoriza o no el banco, y fusiona.
+PR #145: el responsable autoriza o no el banco, y fusiona.

@@ -73,5 +73,7 @@ Detalle: `02-DOCS/wiki/ftd/panel-cinta-tiempo.md`.
   la compuerta del estado del Atari; el único requisito es el MOTOR apagado. Con el MOTOR encendido se rechazan.
 - Montar cinta, D1–D8 y «Volver al menú» siguen con la compuerta de E2 sin cambios.
 - Riesgos aceptados: rebobinar o expulsar entre partes de una carga. Puertas H4/M3a/DATA-IN, GPIO e IRAM sin cambio.
+- Paso 4 descartado: la casetera no relee el MOTOR al expulsar (no cierra la carrera; la ventana es de
+  microsegundos en la tarea SIO).
 
 Detalle: `02-DOCS/wiki/ftd/panel-cinta-motor.md`.

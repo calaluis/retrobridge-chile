@@ -1053,7 +1053,9 @@ void test_the_panel_actions_follow_ui_1(void)
     // T6 on the board: a mount on D1 while it serves the menu only assigns the image (A boots it); D1 keeps the menu.
     TEST_ASSERT_NOT_NULL(std::strstr(page, "\"Men\\u00fa RetroBridge \\u00b7 arranca \"+d.name+\" con A\""));
     TEST_ASSERT_NOT_NULL(std::strstr(page, "\"men\\u00fa \\u00b7 arranca con A\""));
-    TEST_ASSERT_NOT_NULL(std::strstr(page, "queda asignada y arranca al pulsar A en el men\\u00fa del 65XE."));
+    TEST_ASSERT_NOT_NULL(std::strstr(page, "queda asignada y arranca al pulsar A en el men\\u00fa del Atari."));
+    // panel-textos-atari: the FN32ROV-1.3-Q24 serves every Atari XL/XE, so the page never names one model.
+    TEST_ASSERT_NULL(std::strstr(page, "65XE"));
     TEST_ASSERT_NULL(std::strstr(page, "deja de servir el men"));
     TEST_ASSERT_NULL(std::strstr(page, "arranca al encender"));
     // UI-1d: one text per result; none shows a path, an address or a token.

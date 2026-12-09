@@ -1,0 +1,34 @@
+---
+author: Calaluis
+branch: feat/panel-textos-atari
+status: review
+---
+# Panel web: «Atari» en lugar de «65XE»
+
+## Intent
+
+El FN32ROV-1.3-Q24 sirve a toda la línea Atari XL/XE, no sólo al 65XE (responsable, 2026-12-08). La página del
+panel no debe nombrar un modelo.
+
+## Scope
+
+Dentro: los 13 textos de `components/rb_diag_log/src/diag_page.cpp` (avisos de la compuerta, respuestas de
+acciones, diálogos de montaje): «65XE» → «Atari».
+
+Fuera: registros internos (`ESP_LOGI`, eventos `web_op`) y la consola, que no se ven en el panel como texto de
+interfaz; comentarios y documentos. Sin cambio de lógica.
+
+## Checklist
+
+- [x] RED: `test_the_panel_actions_follow_ui_1` exige «… del Atari.» y ningún «65XE» en la página; falla.
+- [x] GREEN: 13 reemplazos; 128/128 pruebas de host, 373 de `tools/tests`.
+- [ ] Tamaños en la CI (+13 B esperados; margen previo 512/544 B, tope +26 KiB).
+- [ ] Ver en la placa (con autorización).
+
+## Evidence
+
+(CI pendiente)
+
+## Next step
+
+CI y tamaños; la rama sale de `feat/panel-cinta-tiempo` (PR #142, sin fusionar).

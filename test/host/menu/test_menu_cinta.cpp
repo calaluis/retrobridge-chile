@@ -1380,6 +1380,71 @@ void test_r_without_a_cassette_does_nothing()
     TEST_ASSERT_FALSE(rig.events.has("rewound"));
 }
 
+using rb::host::ControlResult;
+
+struct RunningGate final : rb::host::AtariGate {
+    rb::host::AtariState state = rb::host::AtariState::Running;
+    rb::host::AtariState atariState() const noexcept override { return state; }
+};
+
+ControlResult askWeb(rb::host::ControlOps& ops, rb::host::InlineControlMailbox& box, const rb::host::ControlRequest& request,
+                     bool motorOn)
+{
+    uint32_t ticket = 0;
+    TEST_ASSERT_TRUE(box.post(request, ticket));
+    ControlResult result = ControlResult::Pending;
+    for (int i = 0; i < 8 && !box.result(ticket, result); ++i) {
+        ops.serve(box, motorOn);
+    }
+    return result;
+}
+
+rb::host::ControlRequest webOp(rb::host::ControlOp op)
+{
+    rb::host::ControlRequest request;
+    request.op = op;
+    return request;
+}
+
+// panel-cinta-motor (FTD panel-cinta-motor): the web rewinds and ejects C: with the MOTOR off, whatever runs on
+// the Atari (running or unknown) and wherever the menu stands; with the MOTOR on both are refused and the tape is
+// not touched. Mounting a tape and the drives keep the E2 gate.
+void test_the_web_rewinds_and_ejects_c_with_the_motor_off_while_a_program_runs()
+{
+    using rb::host::ControlOp;
+    Rig rig;
+    FakeTapeDeck deck;
+    FakeReturn back;
+    rb::host::ControlOps ops(&deck, back);
+    rb::host::InlineControlMailbox box;
+    RunningGate gate;
+    rig.start();
+    rig.controller->setTapeDeck(&deck);
+    rig.controller->setControl(&ops);
+    ops.setMenuOps(&*rig.controller);
+    mountTape(rig, KC);
+    rig.controller->setGate(&gate);
+    TEST_ASSERT_TRUE(askWeb(ops, box, webOp(ControlOp::RewindTape), true) == ControlResult::TapeInUse);
+    TEST_ASSERT_TRUE(askWeb(ops, box, webOp(ControlOp::EjectTape), true) == ControlResult::TapeInUse);
+    TEST_ASSERT_EQUAL_INT(0, deck.rewinds);
+    TEST_ASSERT_EQUAL_INT(0, deck.ejects);
+    deck.rewindsTo({RewindState::Pending, RewindState::Rewound});
+    TEST_ASSERT_TRUE(askWeb(ops, box, webOp(ControlOp::RewindTape), false) == ControlResult::Done);
+    TEST_ASSERT_EQUAL_INT(1, deck.rewinds);
+    rb::host::ControlRequest mount = webOp(ControlOp::MountTape);
+    mount.source = 1;
+    std::snprintf(mount.path, sizeof mount.path, "/nave.Cas");
+    mount.pathLength = static_cast<uint16_t>(std::strlen(mount.path));
+    TEST_ASSERT_TRUE(askWeb(ops, box, mount, false) == ControlResult::AtariBusy);
+    TEST_ASSERT_EQUAL_STRING("KARATE.CAS", rig.controller->tapeName());
+    gate.state = rb::host::AtariState::Unknown;
+    rig.press(K1);  // the menu left in a list: the tape is not the person's list
+    TEST_ASSERT_TRUE(askWeb(ops, box, webOp(ControlOp::EjectTape), false) == ControlResult::Done);
+    TEST_ASSERT_EQUAL_INT(1, deck.ejects);
+    TEST_ASSERT_NULL(rig.controller->tapeName());
+    TEST_ASSERT_TRUE(askWeb(ops, box, webOp(ControlOp::EjectTape), false) == ControlResult::Refused);  // C: empty
+}
+
 int main(void)
 {
     writeFolder();
@@ -1438,6 +1503,7 @@ int main(void)
     RUN_TEST(test_esc_and_break_wait_for_the_rewind);
     RUN_TEST(test_r_without_a_cassette_does_nothing);
     RUN_TEST(test_the_footer_shows_r_only_with_the_cassette);
+    RUN_TEST(test_the_web_rewinds_and_ejects_c_with_the_motor_off_while_a_program_runs);
     RUN_TEST(test_a_deck_without_the_rewind_capability_shows_no_r);
     return UNITY_END();
 }

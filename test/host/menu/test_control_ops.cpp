@@ -349,24 +349,37 @@ void test_the_mailbox_rewind_with_motor_turning_on_is_refused()
     TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);
 }
 
-// E2 (plan 2.2), security review T2: a mailbox rewind asks the gate; with no gate it is refused.
-void test_the_mailbox_rewind_asks_the_gate()
+// panel-cinta-motor (replaces E2 plan 2.2 for the tape): a mailbox rewind asks only the MOTOR. With no gate,
+// with the 65XE running or unknown, MOTOR off rewinds; MOTOR on refuses and the tape stays where it is.
+void test_the_mailbox_rewind_asks_only_the_motor()
 {
-    Rig rig;
+    for (ControlResult answer : {ControlResult::AtariUnknown, ControlResult::AtariBusy}) {
+        Rig rig;
+        GateOnly running;
+        running.answer = answer;
+        rig.ops.setMenuOps(&running);
+        uint32_t ticket = 0;
+        ControlResult result = ControlResult::Pending;
+        TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
+        rig.ops.serve(rig.box, true);
+        TEST_ASSERT_TRUE(rig.box.result(ticket, result));
+        TEST_ASSERT_TRUE(result == ControlResult::TapeInUse);
+        TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);  // not rewound
+        TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
+        for (int i = 0; i < 4 && !rig.box.result(ticket, result); ++i) {
+            rig.ops.serve(rig.box, false);
+        }
+        TEST_ASSERT_TRUE(result == ControlResult::Done);
+        TEST_ASSERT_EQUAL_UINT(0, rig.cassette.player.segment());
+    }
+    Rig bare;  // no menu ops at all: no gate is asked
     uint32_t ticket = 0;
     ControlResult result = ControlResult::Pending;
-    TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
-    rig.ops.serve(rig.box, false);
-    TEST_ASSERT_TRUE(rig.box.result(ticket, result));
-    TEST_ASSERT_TRUE(result == ControlResult::AtariUnknown);
-    GateOnly running;
-    running.answer = ControlResult::AtariBusy;
-    rig.ops.setMenuOps(&running);
-    TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
-    rig.ops.serve(rig.box, false);
-    TEST_ASSERT_TRUE(rig.box.result(ticket, result));
-    TEST_ASSERT_TRUE(result == ControlResult::AtariBusy);
-    TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);  // not rewound
+    TEST_ASSERT_TRUE(bare.box.post(ControlOp::RewindTape, ticket));
+    for (int i = 0; i < 4 && !bare.box.result(ticket, result); ++i) {
+        bare.ops.serve(bare.box, false);
+    }
+    TEST_ASSERT_TRUE(result == ControlResult::Done);
 }
 
 // E2 T3: the mailbox shared by the web task and the SIO task, behind a lock.
@@ -530,24 +543,17 @@ struct TrackerOps final : rb::host::MenuOps {
     const rb::host::AtariGate& gate_;
 };
 
-// N2 H1: the 65XE is switched on and the order comes before any +5 V read: it is refused as unknown, never
-// applied as with the 65XE off.
+// N2 H1: the 65XE is switched on and the order comes before any +5 V read: the gate the menu asks for a drive
+// or for mounting a tape says unknown, never off. (The tape's rewind and eject ask only the MOTOR.)
 void test_an_order_after_an_unsampled_power_on_is_refused()
 {
-    Rig rig;
     rb::host::AtariStateTracker tracker;
     TrackerOps ops(tracker);
-    rig.ops.setMenuOps(&ops);
     tracker.onRead(true, 0);
     tracker.onPower(false, 0);
+    TEST_ASSERT_TRUE(ops.gate() == ControlResult::Idle);  // off and current
     tracker.onTick(200000);  // switched on meanwhile; frames answered, no sample taken
-    uint32_t ticket = 0;
-    ControlResult result = ControlResult::Pending;
-    TEST_ASSERT_TRUE(rig.box.post(ControlOp::RewindTape, ticket));
-    rig.ops.serve(rig.box, false);
-    TEST_ASSERT_TRUE(rig.box.result(ticket, result));
-    TEST_ASSERT_TRUE(result == ControlResult::AtariUnknown);
-    TEST_ASSERT_TRUE(rig.cassette.player.segment() > 0);  // not rewound
+    TEST_ASSERT_TRUE(ops.gate() == ControlResult::AtariUnknown);
 }
 
 // N2 H1 (incremental, residual): the 65XE is switched on inside the 100 ms an Off state stays current. Until
@@ -747,7 +753,7 @@ int main(void)
     RUN_TEST(test_a_second_rewind_is_busy_but_return_to_menu_is_not);
     RUN_TEST(test_step_finishes_the_menus_rewind_without_the_menu);
     RUN_TEST(test_the_mailbox_gives_each_asker_its_own_result);
-    RUN_TEST(test_the_mailbox_rewind_asks_the_gate);
+    RUN_TEST(test_the_mailbox_rewind_asks_only_the_motor);
     RUN_TEST(test_the_guarded_mailbox_takes_nothing_while_the_lock_is_busy);
     RUN_TEST(test_the_guarded_mailbox_serves_through_controlops);
     RUN_TEST(test_the_guarded_mailbox_gives_the_lock_back_when_full);

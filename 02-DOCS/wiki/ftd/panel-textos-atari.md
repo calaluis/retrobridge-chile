@@ -1,7 +1,7 @@
 ---
 author: Calaluis
 branch: feat/panel-textos-atari
-status: review
+status: done
 ---
 # Panel web: «Atari» en lugar de «65XE»
 
@@ -26,7 +26,7 @@ interfaz; comentarios y documentos. Sin cambio de lógica.
   (+16, margen 528 B), tope +26 KiB.
 - [x] Grabado `5a0c634` (artefacto 16234932961, `verify` OK, SHA256SUMS OK; `write_flash` y `verify_flash` 3/3 por
   COM3, sin `erase_flash`), autorizado («Sí, graba»).
-- [ ] Ver los textos en la placa.
+- [x] Textos vistos en la placa por el responsable (2026-12-08): «Revisé todo y quedó perfecto.»
 
 ## Evidence
 
@@ -34,4 +34,4 @@ CI del PR #143 en verde (run 48198899733).
 
 ## Next step
 
-CI y tamaños; la rama sale de `feat/panel-cinta-tiempo` (PR #142, sin fusionar).
+Fusión por el responsable: primero PR #142, luego PR #143 (GitHub lo pasa a `main`).

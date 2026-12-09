@@ -22,12 +22,13 @@ interfaz; comentarios y documentos. Sin cambio de lógica.
 
 - [x] RED: `test_the_panel_actions_follow_ui_1` exige «… del Atari.» y ningún «65XE» en la página; falla.
 - [x] GREEN: 13 reemplazos; 128/128 pruebas de host, 373 de `tools/tests`.
-- [ ] Tamaños en la CI (+13 B esperados; margen previo 512/544 B, tope +26 KiB).
+- [x] Tamaños (CI 48198899733, verde): `menu-sio` 1 301 424 B (+16, margen 496 B), `menu-sio-cinta` 1 301 808 B
+  (+16, margen 528 B), tope +26 KiB.
 - [ ] Ver en la placa (con autorización).
 
 ## Evidence
 
-(CI pendiente)
+CI del PR #143 en verde (run 48198899733).
 
 ## Next step
 

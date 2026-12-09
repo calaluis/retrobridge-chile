@@ -2588,11 +2588,15 @@ ControlResult MenuController::startWeb(const ControlRequest& request) noexcept
     if (webWait_ != WebWait::None || webResult_ != ControlResult::Idle) {
         return ControlResult::Busy;
     }
-    const ControlResult allowed = gate();
+    // panel-cinta-motor: ejecting C: asks only the MOTOR (ControlOps, MOTOR off), whatever runs on the 65XE and
+    // wherever the menu stands; drives and mounting a tape keep the E2 gate.
+    const bool eject = request.op == ControlOp::EjectTape;
+    const ControlResult allowed = eject ? ControlResult::Idle : gate();
     if (allowed != ControlResult::Idle) {
         return allowed;  // AtariUnknown or AtariBusy: nothing changes
     }
-    if (job_ != Job::None || inFlight_ != InFlight::None || restoring_ || remountDrive_ != 0 || view_ != View::Main) {
+    if (job_ != Job::None || inFlight_ != InFlight::None || restoring_ || remountDrive_ != 0
+        || (!eject && view_ != View::Main)) {
         return ControlResult::Busy;  // the person is in a list, a folder or an edit: the menu stays theirs
     }
     if (request.pathLength > ControlRequest::kMaxPath || request.path[request.pathLength] != '\0') {

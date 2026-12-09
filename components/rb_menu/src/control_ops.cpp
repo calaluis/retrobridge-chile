@@ -121,16 +121,8 @@ ControlResult ControlOps::start(const ControlRequest& request, bool motorOn) noe
         if (tape_ == nullptr) {
             return ControlResult::Unavailable;
         }
-        if (fromBox_) {
-            // E2 (plan 2.2): the web rewinds only with the 65XE off or in the menu, as the menu's R.
-            if (menuOps_ == nullptr) {
-                return ControlResult::AtariUnknown;  // no gate to ask: refuse
-            }
-            const ControlResult gate = menuOps_->gate();
-            if (gate != ControlResult::Idle) {
-                return gate;
-            }
-        }
+        // panel-cinta-motor: the MOTOR alone decides, from the web too, whatever runs on the 65XE (the E2 gate
+        // stays for drives and for mounting a tape).
         if (motorOn) {
             return ControlResult::TapeInUse;  // quick refusal; the cassette checks again when it runs
         }

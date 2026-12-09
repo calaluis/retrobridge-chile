@@ -55,3 +55,14 @@ Detalle: `02-DOCS/raw/worklog/2026-12-08-panel-web-e2.md`.
 - Sin grabar la placa ni fusionar todavía. El harness no se sincroniza en este PR.
 
 Detalle: `02-DOCS/wiki/ftd/panel-cinta-fsk-avance.md`.
+
+## 2026-12-08 — barra y tiempo de la cinta en el panel (PR #142)
+
+- El responsable amplía sólo el presupuesto acumulado de flash: de +25 a +26 KiB (26 624 B) frente a E1. Medido:
+  `menu-sio` 1 301 392 B (margen 528 B), `menu-sio-cinta` 1 301 776 B (margen 560 B).
+- Se mantienen la barra, las décimas de segundo y las funciones existentes.
+- PSRAM +8 192 B (tablas de segmentos); IRAM +0; DRAM estática +48 B; RAM interna y restricciones eléctricas sin
+  cambio.
+- Sin grabar la placa ni fusionar todavía.
+
+Detalle: `02-DOCS/wiki/ftd/panel-cinta-tiempo.md`.

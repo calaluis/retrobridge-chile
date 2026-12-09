@@ -147,6 +147,18 @@ void test_an_fsk_run_shows_its_percent(void)
     TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(j.c_str(), "\"segment\":0,\"total\":1,\"run\":43}"), j.c_str());
 }
 
+// panel-cinta-tiempo: a tape with a length adds the time played and its length (ms); none keeps the JSON as before.
+void test_the_tape_shows_its_time(void)
+{
+    Redactor r;
+    PanelState s = sample(true);
+    s.tape.atMs = 12345;
+    s.tape.lenMs = 280500;
+    const std::string j = format(s, r);
+    TEST_ASSERT_TRUE_MESSAGE(looksLikeJson(j), j.c_str());
+    TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(j.c_str(), "\"total\":347,\"at\":12345,\"len\":280500}"), j.c_str());
+}
+
 void test_menu_sio_cinta_shows_the_tape(void)
 {
     Redactor r;
@@ -350,6 +362,7 @@ int main(void)
     RUN_TEST(test_a_full_field_hides_a_secret_cut_at_its_end);
     RUN_TEST(test_the_document_fits_exactly_its_length_plus_one);
     RUN_TEST(test_an_fsk_run_shows_its_percent);
+    RUN_TEST(test_the_tape_shows_its_time);
     RUN_TEST(test_names_of_html_characters_give_nothing_rather_than_a_cut_document);
     return UNITY_END();
 }

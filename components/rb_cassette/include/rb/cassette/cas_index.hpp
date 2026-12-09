@@ -43,6 +43,7 @@ struct CasSegment {
     uint32_t offset = 0;    // Data: first record byte; Fsk: header of the first chunk
     uint32_t length = 0;    // Data: record bytes; Fsk: payload bytes of the whole run
     uint32_t baud = 600;    // Data: rate of the record
+    uint32_t ms = 0;        // panel-cinta-tiempo: play time, gap included (Data: 10 bits a byte; Fsk: values * 100 us)
 };
 
 struct CasIndexResult {

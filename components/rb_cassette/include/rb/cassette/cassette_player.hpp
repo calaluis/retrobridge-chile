@@ -130,6 +130,11 @@ public:
     // WaveOut (N2, PR #141) less the portions still in its queue (queued(), of the last tick's output); 0 in its
     // gap, before its gate or after a replay restarts it. kNoRun on a record, at the end or with no tape.
     static constexpr uint32_t kNoRun = 0xff;
+    // panel-cinta-tiempo (display only), in ms: the tape's length (CasSegment::ms, gaps included) and the time it
+    // has played: segments done, plus the current one's gap, its bytes sent, or the real time since its FSK signal
+    // started (never past the segment). A run played again starts again; the end gives the length.
+    uint32_t totalMs() const noexcept { return totalMs_; }
+    uint32_t elapsedMs() const noexcept;
     uint32_t runPercent() const noexcept;
     PlayerPhase phase() const noexcept { return atEnd() ? PlayerPhase::End : phase_; }
     uint32_t fskRestarts() const noexcept { return fskRestarts_; }
@@ -193,6 +198,9 @@ private:
     uint32_t fskUnderruns_ = 0;
     FskCutLog* cutLog_ = nullptr;
     const WaveOut* lastWave_ = nullptr;  // the last tick's output, read by runPercent() only
+    uint32_t totalMs_ = 0;       // panel-cinta-tiempo: sum of the segments' ms
+    uint32_t doneMs_ = 0;        // ms of the segments before segment_
+    uint64_t signalAtUs_ = 0;    // when the current run's signal started (lastNowUs_)
     uint32_t cuts_[kFskCutCauses] = {};
     uint32_t cutsTotal_ = 0;
     bool blocked_ = false;

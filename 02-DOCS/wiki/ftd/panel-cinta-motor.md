@@ -48,14 +48,19 @@ SIO task (`serve` lee el MOTOR justo antes); la ventana es la duración de `serv
   `test_an_order_after_an_unsampled_power_on_is_refused` comprueba la compuerta que siguen usando discos y montar cinta.
 - [x] Mutantes: volver a comprobar la vista al expulsar, o la compuerta al expulsar: la prueba nueva falla.
 - [x] `node --check` del JavaScript de las dos páginas: OK.
-- [ ] Tamaños en la CI (tope +26 KiB sobre E1; margen previo 496 B / 528 B).
-- [ ] CI verde.
+- [x] Tamaños en la CI: dentro del tope de +26 KiB sobre E1 (ver Evidence).
+- [x] CI verde (runs 48208033346 y 48208007003).
 - [ ] Banco en la placa: sólo con autorización.
 
 ## Evidence
 
-Pendiente de la CI.
+Tamaños (`retrobridge.bin`, trabajos Firmware package del PR #145):
+
+| Paquete | Tope (E1 + 26 624) | Medido | Frente a `f92edd5` | Margen |
+|---|---|---|---|---|
+| `menu-sio` | 1 301 920 B | 1 301 616 B | +192 B | 304 B |
+| `menu-sio-cinta` | 1 302 336 B | 1 302 016 B | +208 B | 320 B |
 
 ## Next step
 
-Abrir el PR, leer tamaños de la CI y decidir el paso 4 con el responsable.
+PR #145: el responsable decide el paso 4, autoriza o no el banco, y fusiona.

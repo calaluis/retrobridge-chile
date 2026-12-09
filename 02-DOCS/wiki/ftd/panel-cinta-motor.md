@@ -1,7 +1,7 @@
 ---
 author: Calaluis
 branch: claude/panel-cinta-motor-570456
-status: in-progress
+status: done
 ---
 # Panel web: Rebobinar y Expulsar C: sólo con el MOTOR apagado
 
@@ -51,7 +51,12 @@ lo descarta (2026-12-08): la casetera no relee el MOTOR al expulsar.
 - [x] `node --check` del JavaScript de las dos páginas: OK.
 - [x] Tamaños en la CI: dentro del tope de +26 KiB sobre E1 (ver Evidence).
 - [x] CI verde (runs 48208033346 y 48208007003).
-- [ ] Banco en la placa: sólo con autorización.
+- [x] Grabado `67137c4` (artefacto 16239224306, digest `635a8d32…0a6f0` igual al de la CI; `verify` OK, SHA256SUMS
+  OK; `write_flash` y `verify_flash` 3/3 por COM3 a 115200, sin `erase_flash`), autorizado por el responsable con SIO
+  desconectado y Atari apagado.
+- [x] Banco (`67137c4`, 2026-12-08), visto por el responsable: «Todo bien». Pasos: MOTOR encendido en la carga, botones
+  de C: desactivados con aviso; programa corriendo y MOTOR apagado, Rebobinar hecho y Expulsar deja C: vacía; montar en
+  D2 sigue en pausa por la compuerta.
 
 ## Evidence
 
@@ -64,4 +69,4 @@ Tamaños (`retrobridge.bin`, trabajos Firmware package del PR #145):
 
 ## Next step
 
-PR #145: el responsable autoriza o no el banco, y fusiona.
+Fusión del PR #145 por el responsable. La placa corre `67137c4`.

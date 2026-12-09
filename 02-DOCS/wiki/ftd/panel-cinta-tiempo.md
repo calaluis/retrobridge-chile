@@ -1,7 +1,7 @@
 ---
 author: Calaluis
 branch: feat/panel-cinta-tiempo
-status: in-progress
+status: done
 ---
 # Panel web: barra y tiempo de la cinta (control de casete)
 
@@ -41,7 +41,9 @@ preguntar al responsable (decidido el 2026-12-08). Tablas de segmentos en PSRAM:
   IRAM 119 267 B, DRAM 117 203 B.
 - [x] Grabado `3ab5eb6` (artefacto 16231358912, `verify` OK, SHA256SUMS OK; `write_flash` y `verify_flash` 3/3 por
   COM3, sin `erase_flash`), autorizado por el responsable con SIO desconectado y Atari apagado.
-- [ ] RAM real (`/logs`), barra, tiempo y carga de `tt_river_raid.cas` en la placa.
+- [x] Banco (`3ab5eb6`, 2026-12-08): barra, tiempo y carga de `tt_river_raid.cas` y de otra cinta vistos por el
+  responsable: «quedó perfecto», «Perfecto. Aprobado.»
+- [ ] RAM real en la placa: sin `/logs` exportado tras el banco (sólo medida estática de la CI).
 - [ ] Aparte (pedido del responsable): los textos dicen «65XE»; deben decir «Atari» (sirve a toda la línea XL/XE).
 
 ## Evidence
@@ -73,4 +75,4 @@ RAM (`reports/size.txt` de `menu-sio-cinta`, `04cf451` frente a este PR):
 
 ## Next step
 
-Revisión del PR #142. Grabar en la placa sólo con autorización expresa y ver la barra con `tt_river_raid.cas`.
+Fusión del PR #142 por el responsable. Pendiente aparte: textos «65XE» → «Atari»; RAM real con `/logs`.

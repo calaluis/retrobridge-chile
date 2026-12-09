@@ -24,7 +24,9 @@ interfaz; comentarios y documentos. Sin cambio de lógica.
 - [x] GREEN: 13 reemplazos; 128/128 pruebas de host, 373 de `tools/tests`.
 - [x] Tamaños (CI 48198899733, verde): `menu-sio` 1 301 424 B (+16, margen 496 B), `menu-sio-cinta` 1 301 808 B
   (+16, margen 528 B), tope +26 KiB.
-- [ ] Ver en la placa (con autorización).
+- [x] Grabado `5a0c634` (artefacto 16234932961, `verify` OK, SHA256SUMS OK; `write_flash` y `verify_flash` 3/3 por
+  COM3, sin `erase_flash`), autorizado («Sí, graba»).
+- [ ] Ver los textos en la placa.
 
 ## Evidence
 
